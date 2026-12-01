@@ -76,6 +76,8 @@ describe("LoginPage", () => {
     fill("anna@example.com", "wrong-password");
 
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("Wrong email or password");
+    expect(screen.queryByText(/session has expired/i)).not.toBeInTheDocument();
     expect(getAuth()).toBeNull();
   });
 });
