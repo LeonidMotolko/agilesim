@@ -1,0 +1,80 @@
+"""Joining a game as a player, and what a player may not do."""
+
+import re
+from collections.abc import Callable
+
+from playwright.sync_api import Page, expect
+
+from tests.e2e.conftest import (
+    Account,
+    add_team,
+    create_session,
+    join_code,
+    join_game,
+    unique,
+)
+
+
+def test_a_join_code_must_have_six_characters(page: Page) -> None:
+    page.goto("/join")
+
+    page.get_by_label("Join code", exact=True).fill("AB1")
+    page.get_by_role("button", name="Find my game").click()
+
+    expect(page.get_by_text("The join code has 6 letters or digits")).to_be_visible()
+
+
+def test_an_unknown_join_code_is_explained(page: Page) -> None:
+    page.goto("/join")
+
+    page.get_by_label("Join code", exact=True).fill("ZZZZZZ")
+    page.get_by_role("button", name="Find my game").click()
+
+    expect(page.get_by_role("alert")).to_contain_text("Not found")
+
+
+def test_joining_needs_a_name_and_consent(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    create_session(page, unique("Group"))
+    add_team(page, "Rockets")
+    code = join_code(page)
+
+    player = new_player_page()
+    player.goto("/join")
+    player.get_by_label("Join code", exact=True).fill(code)
+    player.get_by_role("button", name="Find my game").click()
+    player.get_by_role("button", name="Join", exact=True).click()
+
+    expect(player.get_by_text("Enter the name")).to_be_visible()
+    expect(player.get_by_text("Agree to the processing of the game data to play")).to_be_visible()
+    expect(player).to_have_url(re.compile(r"/join$"))
+
+
+def test_a_player_joins_a_team_and_sees_an_empty_board_before_the_start(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    create_session(page, unique("Group"))
+    add_team(page, "Rockets")
+    code = join_code(page)
+
+    player = new_player_page()
+    join_game(player, code, "Rockets", "Ann")
+
+    expect(player.get_by_text("Playing as Ann")).to_be_visible()
+    expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_disabled()
+    expect(player.get_by_text("My rejoin code")).to_be_visible()
+
+
+def test_a_player_cannot_open_the_facilitator_pages(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    create_session(page, unique("Group"))
+    add_team(page, "Rockets")
+    code = join_code(page)
+
+    player = new_player_page()
+    join_game(player, code, "Rockets", "Ann")
+    player.goto("/sessions")
+
+    expect(player.get_by_text("You do not have access to this page.")).to_be_visible()
