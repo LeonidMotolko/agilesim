@@ -1,0 +1,87 @@
+"""A game played from both sides: the facilitator runs the days, a player works the board."""
+
+import re
+from collections.abc import Callable
+
+from playwright.sync_api import Page, expect
+
+from tests.e2e.conftest import (
+    SLOW,
+    Account,
+    add_team,
+    create_session,
+    join_code,
+    join_game,
+    unique,
+)
+
+
+def test_a_day_of_the_game(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    # --- the facilitator prepares the game ---
+    team = unique("Rockets")
+    create_session(page, unique("Group"))
+    add_team(page, team)
+    code = join_code(page)
+
+    # --- a player joins and waits; the dice are locked until the game starts ---
+    player = new_player_page()
+    join_game(player, code, team, "Ann")
+    roll_analysis = player.get_by_role("button", name="Roll the Analysis die")
+    expect(roll_analysis).to_be_disabled()
+
+    # --- the facilitator starts: day 1, five cards are pulled into Analysis ---
+    page.get_by_role("button", name="Start the game").click()
+    expect(page.get_by_role("button", name="Close day 1")).to_be_visible()
+    analysis = player.locator('section[aria-label="Analysis"]')
+    expect(analysis.locator("li.card")).to_have_count(5, timeout=SLOW)
+    expect(roll_analysis).to_be_enabled(timeout=SLOW)
+
+    # --- the player rolls the Analysis die: a face from 1 to 6 appears ---
+    roll_analysis.click()
+    face = player.get_by_role("img", name=re.compile(r"^Analysis die shows [1-6]$"))
+    expect(face).to_be_visible()
+    label = face.get_attribute("aria-label") or ""
+    rolled = int(label.rsplit(" ", 1)[1])
+    source = player.get_by_role("radio", name=f"Analysis, {rolled} points left")
+    expect(source).to_be_visible()
+
+    # --- and spends one point on the first card ---
+    analysis.locator("li.card").first.get_by_role("button", name="Work on it").click()
+    player.get_by_role("button", name="Spend", exact=True).click()
+    expect(player.get_by_role("radio", name=f"Analysis, {rolled - 1} points left")).to_be_visible()
+
+    # --- a die can be rolled once per day: the button does not come back today ---
+    expect(player.get_by_role("button", name="Roll the Analysis die")).to_have_count(0)
+
+    # --- the facilitator sees the team in the results and closes the day ---
+    expect(page.get_by_role("heading", name="Results")).to_be_visible()
+    expect(page.get_by_role("cell", name=team)).to_be_visible(timeout=SLOW)
+    page.get_by_role("button", name="Close day 1").click()
+    expect(page.get_by_role("button", name="Close day 2")).to_be_visible()
+
+    # --- day 2: the player's dice are fresh again (the board is polled) ---
+    expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_enabled(timeout=SLOW)
+
+
+def test_the_end_of_the_game_is_shown_to_the_player(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    team = unique("Rockets")
+    create_session(page, unique("Group"))
+    add_team(page, team)
+    code = join_code(page)
+    player = new_player_page()
+    join_game(player, code, team, "Ann")
+    page.get_by_role("button", name="Start the game").click()
+
+    for day in range(1, 8):
+        page.get_by_role("button", name=f"Close day {day}").click()
+        next_label = f"Close day {day + 1}" if day < 7 else "Finish the game"
+        expect(page.get_by_role("button", name=next_label)).to_be_visible()
+    page.get_by_role("button", name="Finish the game").click()
+
+    expect(page.locator(".session-head .status")).to_have_text("finished")
+    expect(player.get_by_text("The game is over.")).to_be_visible(timeout=SLOW)
+    expect(player.get_by_role("button", name=re.compile(r"^Move to "))).to_have_count(0)

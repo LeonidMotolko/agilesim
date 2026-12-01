@@ -1,0 +1,121 @@
+# Testing strategy
+
+This document describes what is tested in AgileSim, with which tools, how to run it, what the
+numbers are, and what is deliberately not covered.
+
+## Test pyramid
+
+| Layer | What it proves | Tool | Where | Needs |
+| --- | --- | --- | --- | --- |
+| **Unit: rules** | The game rules are right: WIP limits, half-value help, the blocked card, the emergency card, lead time | pytest | `backend/tests/rules/` | nothing |
+| **Unit: core** | Password hashing (Argon2), JWT, error mapping, logging, configuration | pytest | `backend/tests/core/` | nothing |
+| **Database** | Every constraint, trigger, view and role privilege of the schema; migrations apply to a clean database; the data dictionary matches the models | pytest + PostgreSQL 17 | `backend/tests/db/` | PostgreSQL |
+| **API integration** | Every endpoint with the real application, real database, real roles: status codes, error bodies, authorization, idempotency, game flow | pytest + FastAPI `TestClient` | `backend/tests/api/` | PostgreSQL |
+| **Frontend unit and component** | Pure functions (validation, error texts, table sort and filter), the HTTP client, hooks, components as a user sees them | Vitest + Testing Library | `frontend/src/**/*.test.ts(x)` | nothing |
+| **End-to-end** | The whole product in a real browser: register, create a session, join as a player, play a day, finish the game | pytest + Playwright (Chromium) | `backend/tests/e2e/` | the running stack |
+
+The base of the pyramid is large and fast (seconds); the top is small and slow (about a minute)
+and covers the journeys a user takes, not every branch.
+
+## Numbers
+
+Measured in CI on `main` (run of 27 November 2026, workflow `backend` and `frontend`):
+
+| Measure | Result | Gate |
+| --- | --- | --- |
+| Backend tests | **255 passed** | all must pass |
+| Backend line coverage (`pytest-cov`, the `agilesim` package) | **96.34 %** (1802 statements, 66 not covered) | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
+| Frontend tests | **59 passed** in 13 files | all must pass |
+| End-to-end tests | **24 browser tests** in 5 files | all must pass (workflow `e2e`) |
+
+Coverage per layer (backend): routers 95–100 %, services 87–100 %, repositories 94–100 %,
+rules 100 %, models and schemas 100 %. The lowest files are `services/sessions.py` (87 %) and
+the Alembic `env.py` (73 %, the offline-mode branch, which CI exercises through the
+`schema.sql` check instead).
+
+Where to see the report: open the run of the `backend` workflow on GitHub Actions, step
+"Unit tests (pytest)" shows the table with the missing lines; the artifact `backend-reports`
+holds `coverage.xml` and `junit.xml`. The `e2e-reports` artifact holds the JUnit file and, for
+a failed test, a screenshot and a Playwright trace.
+
+## How to run
+
+```bash
+# Backend: unit, database and API tests (PostgreSQL 17 must run)
+cd backend
+export AGILESIM_TEST_DATABASE_URL=postgresql://owner:password@localhost:5432/agilesim_test
+uv run pytest                      # prints the coverage table; fails below 80 %
+
+# Without the variable the database tests are skipped, the rest still runs.
+
+# Frontend
+cd frontend
+pnpm test                          # Vitest, once
+pnpm lint && pnpm typecheck        # static checks
+
+# End-to-end: start the stack, load the backlog cards, run the browser tests
+cp .env.example .env               # set the two passwords
+docker compose up --build --detach --wait
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -q -U agilesim -d agilesim < db/demo/demo_data.sql
+cd backend
+uv run playwright install chromium            # once
+E2E_BASE_URL=http://localhost:8080 uv run pytest tests/e2e --no-cov
+# add --headed --slowmo 300 to watch the browser
+```
+
+The end-to-end tests are skipped when `E2E_BASE_URL` is not set, so a plain `pytest` never
+needs a browser.
+
+## What runs in CI
+
+| Workflow | Steps that test or check quality |
+| --- | --- |
+| `backend` | ruff (lint and format), ty (types), pytest with PostgreSQL service and the coverage gate, `schema.sql` and demo data are up to date, pip-audit of runtime dependencies |
+| `frontend` | ESLint, Prettier, TypeScript, Vitest, production build, `pnpm audit` |
+| `compose` | The Docker images build; the stack becomes healthy; the API role is not a superuser; the API process does not hold the migration credentials; the proxy `/api` works |
+| `e2e` | The stack starts with Docker Compose, demo data is loaded, the browser tests run; reports, screenshots and traces are uploaded |
+
+Tests run on every push to `main` and `dev` and on every pull request, and nothing is merged
+with a red check.
+
+## Principles
+
+**FIRST.** Tests are *fast* (the backend suite takes about 20 s), *isolated* (every database
+test runs in a transaction that is rolled back; e2e tests create their own accounts and
+sessions with random names), *repeatable* (the die is injected into the game service, so API
+tests choose the roll; e2e tests read the rolled value from the page instead of assuming one),
+*self-validating* (plain asserts) and *timely* (written together with the feature; a bug found
+in a manual test gets a test of its own).
+
+**Normal cases and boundaries.** For each rule: the allowed case, the limit and the violation.
+Examples: WIP limit at 2 and 3 cards, one roll per stage and day, help from another stage
+rounded down, a card that skips a stage, a player of another team, a team added after the
+start, names that differ only in case, a password that is too short.
+
+**Authorization and errors are tested as features.** The API tests assert more than 60
+error answers: 401 (no or wrong credentials), 403 (wrong role or someone else's session), 404,
+409 (conflict) and 422 (invalid input or a rule of the game), and the error body has the same
+shape everywhere (`{"error": {"code", "message"}}`).
+
+**The API runs with production privileges.** API tests switch to the limited role
+`app_write`, so a statement the production role may not run fails in the test, not only in
+Docker.
+
+**Mocks only where there is something to mock.** The system has no external service, so there
+is almost nothing to mock: the die (random number) and the HTTP layer in frontend unit tests.
+Database, rules and API are always real, which avoids tests that pass while the product is
+broken.
+
+**Naming and structure.** Files are `test_<unit>.py` / `<Unit>.test.tsx`; test names say the
+behaviour (`test_a_team_name_can_be_used_only_once`). Folders mirror the layers above.
+
+## Known gaps
+
+| Gap | Why it is acceptable now |
+| --- | --- |
+| Frontend line coverage is not measured; component and e2e tests cover the screens | Frontend logic is thin (state is local to pages). Measuring it with Vitest coverage is a planned addition |
+| E2E tests cover the main journeys, not every rule in the browser | Rules are tested at the API level, where each case is cheap and exact |
+| Two browser tests share one stack and database | They use unique names, so they do not collide; the data of earlier runs stays |
+| No load or performance test, no mutation or property-based tests, no contract tests | Out of scope for the minimum; the requirement for 36 simultaneous users (NFR) is planned as a separate load test |
+| Event days 2–7 are tested through the API; the browser test only plays day 1 | Events are applied by the facilitator and covered by `tests/api/test_events.py` |
+| The LegoScrum scenario has no tests | It is not implemented yet |
