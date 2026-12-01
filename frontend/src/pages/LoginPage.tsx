@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { FormField } from "../components/FormField";
 import { api } from "../services/api";
+import { ApiError } from "../services/http";
 import { useAuth } from "../state/AuthContext";
 import { fieldErrors } from "../utils/errors";
 import { validateLogin, type FormErrors } from "../utils/validation";
@@ -34,7 +35,8 @@ export function LoginPage() {
       navigate(from ?? "/sessions", { replace: true });
     } catch (error) {
       setErrors(fieldErrors(error));
-      setFailure(error);
+      // A 401 here means wrong credentials: say that, not "your session has expired".
+      setFailure(error instanceof ApiError && error.status === 401 ? error.message : error);
     } finally {
       setBusy(false);
     }
