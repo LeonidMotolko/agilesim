@@ -9,6 +9,9 @@ on:
       - "backend/**"
       - "frontend/**"
       - ".github/workflows/compose.yml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "render.yaml"
       - "db/**"
   pull_request:
     paths:
@@ -17,6 +20,9 @@ on:
       - "backend/**"
       - "frontend/**"
       - ".github/workflows/compose.yml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "render.yaml"
       - "db/**"
   workflow_dispatch:
 
@@ -95,3 +101,69 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down --volumes --remove-orphans
+
+  # The all-in-one image of the root Dockerfile (what Render runs): the API and the built
+  # frontend behind one address. Compose above tests the multi-container setup.
+  site-image:
+    name: all-in-one image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Throw-away database; the password exists only inside this CI job.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: agilesim
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build --tag agilesim-site .
+
+      - name: Start the site (migrations first, then the web process)
+        run: |
+          docker run --detach --name site --network host \
+            -e AGILESIM_APP_ENV=production \
+            -e AGILESIM_JWT_SECRET=ci-only-secret-not-for-production-0123456789 \
+            -e AGILESIM_MIGRATION_DATABASE_URL=postgresql://postgres:ci-only-password@127.0.0.1:5432/agilesim \
+            -e AGILESIM_DATABASE_URL=postgresql://postgres:ci-only-password@127.0.0.1:5432/agilesim \
+            -e PORT=10000 \
+            agilesim-site
+          for attempt in $(seq 1 60); do
+            curl --fail --silent http://127.0.0.1:10000/api/health/db && exit 0
+            sleep 2
+          done
+          echo "::error::the site did not become ready"
+          exit 1
+
+      - name: The address serves the app
+        run: curl --fail --silent --show-error http://127.0.0.1:10000/ | grep -q '<div id="root">'
+
+      - name: A route of the app opens the app
+        run: curl --fail --silent --show-error http://127.0.0.1:10000/sessions | grep -q '<div id="root">'
+
+      - name: The API answers under /api
+        run: |
+          body="$(curl --fail --silent --show-error http://127.0.0.1:10000/api/health)"
+          test "$body" = '{"status":"ok"}'
+
+      - name: A facilitator can register through the single address
+        run: |
+          code="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --request POST http://127.0.0.1:10000/api/v1/auth/register \
+            --header 'Content-Type: application/json' \
+            --data '{"email":"ci@example.com","display_name":"CI","password":"a-long-ci-password"}')"
+          test "$code" = 201
+
+      - name: Print logs on failure
+        if: failure()
+        run: docker logs site

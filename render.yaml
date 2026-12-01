@@ -1,0 +1,39 @@
+# Render Blueprint: one web service (API + built frontend) and one PostgreSQL database.
+# Setup steps: docs/deployment.md.
+
+databases:
+  - name: agilesim-db
+    plan: free
+    databaseName: agilesim
+    user: agilesim
+    region: frankfurt
+
+services:
+  - type: web
+    name: agilesim
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health/db
+    # Deploy a commit of main only after its GitHub checks (CI) have passed.
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: AGILESIM_APP_ENV
+        value: production
+      # A random value created once; never stored in the repository.
+      - key: AGILESIM_JWT_SECRET
+        generateValue: true
+      # The schema owner: used only by the migrations at start-up.
+      - key: AGILESIM_MIGRATION_DATABASE_URL
+        fromDatabase:
+          name: agilesim-db
+          property: connectionString
+      # The web process. Until the limited role agilesim_app exists (docs/deployment.md, step 4)
+      # it uses the same connection as the migrations; then this value is replaced.
+      - key: AGILESIM_DATABASE_URL
+        fromDatabase:
+          name: agilesim-db
+          property: connectionString
