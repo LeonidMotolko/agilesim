@@ -1,0 +1,63 @@
+"""The all-in-one site: the API under /api, the frontend everywhere else."""
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agilesim.main import create_app
+from agilesim.site import build_site
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text('<div id="root"></div>')
+    (tmp_path / "assets" / "app-1a2b3c.js").write_text("console.log('app')")
+    return TestClient(build_site(create_app(), tmp_path))
+
+
+def test_the_root_opens_the_app_and_is_never_cached(client: TestClient) -> None:
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert '<div id="root">' in response.text
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_bundle_files_are_cached_for_ever(client: TestClient) -> None:
+    response = client.get("/assets/app-1a2b3c.js")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_a_route_of_the_app_opens_the_app(client: TestClient) -> None:
+    response = client.get("/sessions/some-id")
+
+    assert response.status_code == 200
+    assert '<div id="root">' in response.text
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_a_missing_bundle_file_is_not_found(client: TestClient) -> None:
+    assert client.get("/assets/missing.js").status_code == 404
+
+
+def test_the_api_answers_under_the_api_prefix(client: TestClient) -> None:
+    response = client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_the_api_documentation_is_served_under_the_api_prefix(client: TestClient) -> None:
+    assert client.get("/api/docs").status_code == 200
+    assert client.get("/api/openapi.json").status_code == 200
+
+
+def test_an_unknown_api_route_is_a_json_error_not_the_app(client: TestClient) -> None:
+    response = client.get("/api/v1/nothing-here")
+
+    assert response.status_code == 404
+    assert "application/json" in response.headers["content-type"]

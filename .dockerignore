@@ -1,0 +1,21 @@
+# Build context of the all-in-one image (Dockerfile in the repository root).
+.git
+.github
+.idea
+.vscode
+.env
+.env.*
+!.env.example
+docs
+db
+**/node_modules
+**/dist
+**/coverage
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.coverage
+backend/reports
+backend/tests

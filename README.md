@@ -9,9 +9,10 @@ Web platform for Agile simulations (Startup Flow, LegoScrum) - diploma project.
 | `backend/` | FastAPI service and the simulation rule engine (Python 3.13, [uv](https://docs.astral.sh/uv/)) |
 | `frontend/` | React + TypeScript single-page app (Vite, pnpm) |
 | `docker-compose.yml` | The whole stack: PostgreSQL, backend, frontend |
+| `Dockerfile`, `render.yaml` | The all-in-one image and the Render Blueprint used in production |
 | `db/init/` | PostgreSQL first-start script: creates the limited login role of the API |
 | `db/demo/` | Demo data: a played session with two teams ([how to load it](docs/database.md#test-data)) |
-| `docs/` | [Database](docs/database.md) (ER diagram, data dictionary, roles, indexes), [frontend](docs/frontend.md) (architecture, routes, state, user flows), [testing strategy](docs/testing.md) (layers, numbers, how to run, gaps) |
+| `docs/` | [Database](docs/database.md) (ER diagram, data dictionary, roles, indexes), [frontend](docs/frontend.md) (architecture, routes, state, user flows), [testing strategy](docs/testing.md) (layers, numbers, how to run, gaps), [deployment](docs/deployment.md) (Render) |
 | `.github/workflows/` | CI: one workflow per component, a Compose smoke test and the browser (e2e) tests |
 
 Branching model, commit rules and quality gates: see [CONTRIBUTING.md](CONTRIBUTING.md).

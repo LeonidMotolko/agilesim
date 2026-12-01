@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,8 @@ class Settings(BaseSettings):
     jwt_secret: str = DEFAULT_JWT_SECRET
     access_token_minutes: int = 480
     log_level: str = "INFO"
+    # Folder with the built frontend. Set only in the all-in-one image (see ``agilesim.site``).
+    static_dir: Path | None = None
 
     @property
     def access_token_ttl(self) -> timedelta:
