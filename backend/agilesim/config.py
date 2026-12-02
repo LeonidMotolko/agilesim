@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # Folder with the built frontend. Set only in the all-in-one image (see ``agilesim.site``).
     static_dir: Path | None = None
+    # Load the demo data (it brings the scenario's backlog cards) once, when the database has no
+    # cards yet. For hosts where nobody can run a SQL script by hand; see ``agilesim.db.migrate``.
+    load_demo_data: bool = False
+    demo_data_file: Path = Path("db/demo/demo_data.sql")
 
     @property
     def access_token_ttl(self) -> timedelta:

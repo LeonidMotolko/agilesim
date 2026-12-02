@@ -26,6 +26,10 @@ services:
       # A random value created once; never stored in the repository.
       - key: AGILESIM_JWT_SECRET
         generateValue: true
+      # A game cannot start without the scenario's backlog cards: load them once, at start-up,
+      # when the database has none (nothing to run by hand).
+      - key: AGILESIM_LOAD_DEMO_DATA
+        value: "true"
       # The schema owner: used only by the migrations at start-up.
       - key: AGILESIM_MIGRATION_DATABASE_URL
         fromDatabase:

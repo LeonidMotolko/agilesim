@@ -33,19 +33,13 @@ web process, which does not inherit the owner's connection string (see the last 
    Render creates the database and the web service from `render.yaml` and starts the first
    build (about 5–8 minutes). The service gets an address such as
    `https://agilesim.onrender.com`; the page of the service shows the real one.
-3. **Backlog cards.** A game cannot start without the scenario's cards. Load them once into
-   the new database. On the database page copy *External Database URL*, then from any machine
-   with Docker (a Codespace works):
-
-   ```bash
-   git switch main && git pull
-   docker run --rm -i postgres:17-alpine psql "EXTERNAL_DATABASE_URL" \
-     -v ON_ERROR_STOP=1 -q < db/demo/demo_data.sql
-   ```
-
-   (This is the same file as in [database.md](database.md#test-data); running it again is safe.)
-4. **Limited database role (recommended).** The web process should not run as the schema
-   owner. Connect the same way (`docker run --rm -it postgres:17-alpine psql "EXTERNAL_DATABASE_URL"`)
+3. **Backlog cards.** A game cannot start without the scenario's cards. Nothing to do by hand:
+   `render.yaml` sets `AGILESIM_LOAD_DEMO_DATA=true`, and at start-up the container loads
+   `db/demo/demo_data.sql` (which brings the cards) once, only when the database has none
+   (`agilesim.db.migrate.load_demo_data`). The log of the first deploy says
+   `demo data loaded`; later starts say `demo data skipped`.
+4. **Limited database role (recommended, optional).** The web process should not run as the
+   schema owner (on Render the owner is not a superuser, but it can still change the schema). Connect the same way (`docker run --rm -it postgres:17-alpine psql "EXTERNAL_DATABASE_URL"`)
    and run, with a password of your own (letters and digits only, it goes into a URL):
 
    ```sql
@@ -88,4 +82,5 @@ web process, which does not inherit the owner's connection string (see the last 
 
 The `compose` workflow has a job `all-in-one image`: it builds the root `Dockerfile`, starts it
 against a PostgreSQL service, and checks that the app, a route of the app (`/sessions`), the
-API under `/api` and a registration through the single address all work.
+API under `/api` all work, and that a game can be created and started (which proves that the
+backlog cards were loaded).
