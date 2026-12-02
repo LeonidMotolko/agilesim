@@ -17,6 +17,20 @@ Web platform for Agile simulations (Startup Flow, LegoScrum) - diploma project.
 
 Branching model, commit rules and quality gates: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Live demo
+
+https://agilesim.onrender.com (API description: `/api/docs`). The hosting is free: after 15 minutes
+without requests the service sleeps, and the first request then takes about a minute.
+It is deployed automatically from `main` after the CI checks pass ([deployment](docs/deployment.md)).
+
+## Where each diploma criterion is implemented
+
+| Criterion | Where to look |
+| --- | --- |
+| **Back-end** | `backend/agilesim/`: `api/routers/` (presentation), `services/` (business logic), `repositories/` (data access), `rules/` (game rule engine), `schemas/`, `core/` (errors, logging, security). OpenAPI at `/api/docs`; error handling in `core/errors.py`; structured logging in `core/logging.py`; migrations in `backend/agilesim/db/`; database design in [docs/database.md](docs/database.md); deployment in [docs/deployment.md](docs/deployment.md) |
+| **Front-end** | `frontend/src/` (pages, components, hooks, services); architecture diagram, user flows and the stack justification in [docs/frontend.md](docs/frontend.md) |
+| **Automated tests** | Strategy, numbers and how to run: [docs/testing.md](docs/testing.md). Backend tests `backend/tests/`, frontend tests `frontend/src/**/*.test.ts(x)`, browser tests `backend/tests/e2e/`. Coverage report: step "Unit tests (pytest)" and artifact `backend-reports` (`coverage.xml`) of the `backend` workflow on GitHub Actions; `uv run pytest` prints it locally (backend 96 %, gate 80 %) |
+
 ## Quick start (Docker)
 
 ```bash
