@@ -7,7 +7,7 @@
 .env.*
 !.env.example
 docs
-db
+db/init
 **/node_modules
 **/dist
 **/coverage

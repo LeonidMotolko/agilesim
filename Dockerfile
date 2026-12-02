@@ -30,6 +30,8 @@ RUN useradd --system --create-home --uid 10001 app
 WORKDIR /app
 COPY --from=api --chown=app:app /app /app
 COPY --from=web --chown=app:app /app/dist /app/static
+# The demo data brings the scenario's backlog cards; loaded once when AGILESIM_LOAD_DEMO_DATA=true.
+COPY --chown=app:app db/demo/demo_data.sql /app/db/demo/demo_data.sql
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     AGILESIM_STATIC_DIR=/app/static
