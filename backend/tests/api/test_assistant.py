@@ -4,6 +4,7 @@ import copy
 import json
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -380,6 +381,13 @@ def test_an_answer_without_the_tool_is_repaired_once(game, use_llm):
     llm = use_llm(text_reply("Here is an idea..."), tool_reply("submit_event", EVENT))
     assert propose(game).status_code == 201
     assert "did not call submit_event" in llm.requests[1]["messages"][-1]["content"]
+
+
+def test_an_answer_cut_off_at_the_token_limit_is_repaired(game, use_llm):
+    cut = replace(tool_reply("submit_event", {"title": EVENT["title"]}), stop_reason="max_tokens")
+    llm = use_llm(cut, tool_reply("submit_event", EVENT, "tu_2"))
+    assert propose(game).status_code == 201
+    assert "cut off" in llm.requests[1]["messages"][-1]["content"][0]["content"]
 
 
 def test_an_event_that_stays_invalid_is_not_saved(client: TestClient, game, use_llm):
