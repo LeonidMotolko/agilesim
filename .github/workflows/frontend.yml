@@ -30,14 +30,16 @@ jobs:
         with:
           package_json_file: frontend/package.json
 
-      # TODO(lock): add `cache: pnpm` here and use `pnpm install --frozen-lockfile`
-      # once frontend/pnpm-lock.yaml is committed.
+      # Caches the pnpm store, keyed by the lockfile.
       - uses: actions/setup-node@v7
         with:
           node-version-file: frontend/.node-version
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
+      # Exactly the versions of the lockfile; fails if package.json and the lockfile disagree.
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Lint (eslint)
         run: pnpm lint
