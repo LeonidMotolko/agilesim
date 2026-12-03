@@ -351,7 +351,8 @@ def test_an_event_proposal_waits_for_the_facilitator(client: TestClient, game, u
     assert body["reason"] == EVENT["reason"]
     request = llm.requests[0]
     assert request["model"] == get_settings().assistant_fast_model
-    assert request["tool_choice"] == {"type": "tool", "name": "submit_event"}
+    assert request["tool_choice"] is None  # asked for in the prompt, not forced
+    assert [tool["name"] for tool in request["tools"]] == ["submit_event"]
     prompt = request["messages"][0]["content"]
     assert "something about focus" in prompt
     assert '"team": "Alpha"' in prompt
@@ -426,7 +427,8 @@ def test_a_retro_draft_with_correct_numbers_is_verified(client: TestClient, game
     assert body["team_name"] == "Alpha"
     assert body["content"]["experiments"] == ["Try a WIP limit of 2 in Analysis."]
     request = llm.requests[0]
-    assert request["tool_choice"] == {"type": "tool", "name": "submit_retro"}
+    assert request["tool_choice"] is None
+    assert [tool["name"] for tool in request["tools"]] == ["submit_retro"]
     assert request["model"] == get_settings().assistant_chat_model
     assert '"card_flow"' in request["messages"][0]["content"]
     assert "Anna" not in request["messages"][0]["content"]  # no player names go to the model
