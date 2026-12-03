@@ -61,7 +61,9 @@ class ScriptedLlm:
         step = self.steps.pop(0)
         if isinstance(step, Exception):
             raise step
-        return step(request) if callable(step) else step
+        if isinstance(step, LlmReply):
+            return step
+        return step(request)
 
 
 def app_of(client: TestClient) -> FastAPI:
