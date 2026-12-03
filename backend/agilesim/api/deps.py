@@ -2,12 +2,16 @@
 
 import uuid
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from agilesim.assistant.checks import RateLimiter
+from agilesim.assistant.llm import AnthropicClient, LlmClient
+from agilesim.assistant.service import AssistantService
 from agilesim.config import Settings, get_settings
 from agilesim.core.constants import ROLE_FACILITATOR, ROLE_PARTICIPANT
 from agilesim.core.errors import ForbiddenError, UnauthorizedError
@@ -72,6 +76,33 @@ def get_event_service(session: DbSession) -> EventService:
     return EventService(session)
 
 
+def get_llm_client(settings: AppSettings) -> LlmClient | None:
+    """The language model client, or None when no API key is configured."""
+    if not settings.assistant_enabled or settings.anthropic_api_key is None:
+        return None
+    return AnthropicClient(
+        settings.anthropic_api_key.get_secret_value(),
+        base_url=settings.anthropic_base_url,
+        timeout=settings.assistant_timeout_seconds,
+    )
+
+
+@lru_cache
+def get_rate_limiter() -> RateLimiter:
+    """One limiter per process, so the counts survive between requests."""
+    settings = get_settings()
+    return RateLimiter(settings.assistant_rate_limit, settings.assistant_rate_window_seconds)
+
+
+def get_assistant_service(
+    session: DbSession,
+    settings: AppSettings,
+    client: Annotated[LlmClient | None, Depends(get_llm_client)],
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+) -> AssistantService:
+    return AssistantService(session, settings, client, limiter)
+
+
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
 CurrentFacilitator = Annotated[Principal, Depends(require_facilitator)]
 CurrentParticipant = Annotated[Principal, Depends(require_participant)]
@@ -79,3 +110,4 @@ AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
 GameServiceDep = Annotated[GameService, Depends(get_game_service)]
 EventServiceDep = Annotated[EventService, Depends(get_event_service)]
+AssistantServiceDep = Annotated[AssistantService, Depends(get_assistant_service)]

@@ -4,7 +4,7 @@ from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_DEVELOPMENT = "development"
@@ -31,6 +31,26 @@ class Settings(BaseSettings):
     # cards yet. For hosts where nobody can run a SQL script by hand; see ``agilesim.db.migrate``.
     load_demo_data: bool = False
     demo_data_file: Path = Path("db/demo/demo_data.sql")
+
+    # AI assistant (docs/ai-assistant.md). Without a key the assistant is switched off and the
+    # game works as before. The key lives only in the environment (Render), never in the code.
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str = "https://api.anthropic.com"
+    # Tool use and the retrospective draft need reasoning; the event proposal is a short,
+    # structured task, so a faster and cheaper model is enough.
+    assistant_chat_model: str = "claude-sonnet-5-5"
+    assistant_fast_model: str = "claude-haiku-5-5"
+    assistant_timeout_seconds: float = 45.0
+    assistant_max_tool_rounds: int = 6
+    # Requests per facilitator in a sliding window: protects the budget and the provider limits.
+    assistant_rate_limit: int = 30
+    assistant_rate_window_seconds: int = 600
+
+    @property
+    def assistant_enabled(self) -> bool:
+        return self.anthropic_api_key is not None and bool(
+            self.anthropic_api_key.get_secret_value().strip()
+        )
 
     @property
     def access_token_ttl(self) -> timedelta:

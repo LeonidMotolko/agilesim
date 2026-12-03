@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useParams } from "react-router-dom";
 
+import { AssistantPanel } from "../components/AssistantPanel";
 import { DayStrip } from "../components/DayStrip";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
@@ -94,6 +95,8 @@ export function SessionPage() {
         />
         <EventsPanel sessionId={game.id} running={running} />
       </div>
+
+      <AssistantPanel sessionId={game.id} status={game.status} teams={teamList} />
 
       {game.status !== "lobby" ? (
         <>
