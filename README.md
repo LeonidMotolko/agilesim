@@ -12,7 +12,7 @@ Web platform for Agile simulations (Startup Flow, LegoScrum) - diploma project.
 | `Dockerfile`, `render.yaml` | The all-in-one image and the Render Blueprint used in production |
 | `db/init/` | PostgreSQL first-start script: creates the limited login role of the API |
 | `db/demo/` | Demo data: a played session with two teams ([how to load it](docs/database.md#test-data)) |
-| `docs/` | [Database](docs/database.md) (ER diagram, data dictionary, roles, indexes), [frontend](docs/frontend.md) (architecture, routes, state, user flows), [testing strategy](docs/testing.md) (layers, numbers, how to run, gaps), [deployment](docs/deployment.md) (Render) |
+| `docs/` | [Database](docs/database.md) (ER diagram, data dictionary, roles, indexes), [frontend](docs/frontend.md) (architecture, routes, state, user flows), [testing strategy](docs/testing.md) (layers, numbers, how to run, gaps), [CI/CD pipeline](docs/ci-cd.md) (stages, quality gates, runs), [deployment](docs/deployment.md) (Render) |
 | `.github/workflows/` | CI: one workflow per component, a Compose smoke test and the browser (e2e) tests |
 
 Branching model, commit rules and quality gates: see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -30,6 +30,7 @@ It is deployed automatically from `main` after the CI checks pass ([deployment](
 | **Back-end** | `backend/agilesim/`: `api/routers/` (presentation), `services/` (business logic), `repositories/` (data access), `rules/` (game rule engine), `schemas/`, `core/` (errors, logging, security). OpenAPI at `/api/docs`; error handling in `core/errors.py`; structured logging in `core/logging.py`; migrations in `backend/agilesim/db/`; database design in [docs/database.md](docs/database.md); deployment in [docs/deployment.md](docs/deployment.md) |
 | **Front-end** | `frontend/src/` (pages, components, hooks, services); architecture diagram, user flows and the stack justification in [docs/frontend.md](docs/frontend.md) |
 | **Automated tests** | Strategy, numbers and how to run: [docs/testing.md](docs/testing.md). Backend tests `backend/tests/`, frontend tests `frontend/src/**/*.test.ts(x)`, browser tests `backend/tests/e2e/`. Coverage report: step "Unit tests (pytest)" and artifact `backend-reports` (`coverage.xml`) of the `backend` workflow on GitHub Actions; `uv run pytest` prints it locally (backend 96 %, gate 80 %) |
+| **CI/CD** | `.github/workflows/` (backend, frontend, compose, e2e), `render.yaml` and `Dockerfile` (versioned image on ghcr.io and automatic deployment after the checks pass). Description, quality gates, the table "claimed -> where -> how to check" and links to successful and failed runs: [docs/ci-cd.md](docs/ci-cd.md) |
 
 ## Quick start (Docker)
 
