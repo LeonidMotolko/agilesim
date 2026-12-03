@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../services/api";
 import { ApiError } from "../services/http";
 import type { AssistantStatus, RetroDraft } from "../types/api";
-import { AssistantPanel, DAY_SUMMARY_PROMPT, assistantErrorText } from "./AssistantPanel";
+import { AssistantPanel, DAY_SUMMARY_PROMPT, RichText, assistantErrorText } from "./AssistantPanel";
 
 vi.mock("../services/api", () => ({
   api: {
@@ -197,5 +197,15 @@ describe("assistantErrorText", () => {
     expect(assistantErrorText(new ApiError(500, "internal_error", "boom"))).toBe(
       "Something went wrong on the server. Please try again in a moment.",
     );
+  });
+});
+
+describe("RichText", () => {
+  it("shows **bold** as bold and keeps markup out of the text", () => {
+    const { container } = render(<RichText text={"**Why:** 7 cards <b>in</b> Analysis"} />);
+
+    expect(container.querySelector("strong")).toHaveTextContent("Why:");
+    expect(container).toHaveTextContent("Why: 7 cards <b>in</b> Analysis");
+    expect(container.querySelector("b")).toBeNull();
   });
 });

@@ -36,7 +36,7 @@ flowchart TD
     subgraph Components["components/ — reusable, mostly presentational"]
       Layout --- RequireAuth --- ErrorBoundary --- Toasts
       BoardView --- Dice --- DayStrip --- SortableTable
-      TeamsPanel --- EventsPanel --- ResultsPanel --- TeamBoardViewer
+      TeamsPanel --- EventsPanel --- ResultsPanel --- TeamBoardViewer --- AssistantPanel
       FormField --- ErrorBanner --- LoadingState
     end
     subgraph Hooks["hooks/ and state/ — behaviour"]
@@ -75,7 +75,7 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/register` | `RegisterPage` | public | Create a facilitator account |
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
 | `/sessions` | `SessionsPage` | facilitator | List and create game sessions |
-| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, live team boards, results |
+| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results |
 | `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day |
 | `*` | `NotFoundPage` | public | Unknown address |
 
