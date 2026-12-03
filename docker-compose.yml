@@ -27,6 +27,8 @@ services:
     build: ./backend
     environment:
       AGILESIM_APP_ENV: ${AGILESIM_APP_ENV:-development}
+      # Optional: switches the AI assistant on (docs/ai-assistant.md). Empty = off.
+      AGILESIM_ANTHROPIC_API_KEY: ${AGILESIM_ANTHROPIC_API_KEY:-}
       # Run time: the limited role agilesim_app (member of app_write), never the superuser.
       AGILESIM_DATABASE_URL: postgresql://agilesim_app:${POSTGRES_APP_PASSWORD}@db:5432/${POSTGRES_DB:-agilesim}
       # Migrations only: the schema owner. The container runs them before the API starts.

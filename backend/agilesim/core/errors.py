@@ -52,6 +52,25 @@ class ForbiddenError(DomainError):
     code = "forbidden"
 
 
+class TooManyRequestsError(DomainError):
+    status_code = 429
+    code = "too_many_requests"
+
+
+class AssistantDisabledError(DomainError):
+    """The AI assistant has no API key in this environment; the game itself still works."""
+
+    status_code = 503
+    code = "assistant_disabled"
+
+
+class AssistantUnavailableError(DomainError):
+    """The language model did not answer, or its answer could not be used."""
+
+    status_code = 503
+    code = "assistant_unavailable"
+
+
 def error_body(code: str, message: str, details: object | None = None) -> dict[str, object]:
     body: dict[str, object] = {"code": code, "message": message}
     if details is not None:

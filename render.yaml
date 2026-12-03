@@ -30,6 +30,10 @@ services:
       # when the database has none (nothing to run by hand).
       - key: AGILESIM_LOAD_DEMO_DATA
         value: "true"
+      # The AI assistant's key: entered once in the Render dashboard (sync: false), never stored
+      # in the repository. Empty means the assistant is switched off.
+      - key: AGILESIM_ANTHROPIC_API_KEY
+        sync: false
       # The schema owner: used only by the migrations at start-up.
       - key: AGILESIM_MIGRATION_DATABASE_URL
         fromDatabase:
