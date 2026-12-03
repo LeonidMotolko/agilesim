@@ -388,7 +388,7 @@ class AssistantService:
         *,
         accept_after_repair: bool = False,
     ) -> tuple[T, LlmReply]:
-        """Force the model to answer through ``tool``, validate, and repair once if needed.
+        """Make the model answer through ``tool``, validate, and repair once if needed.
 
         With ``accept_after_repair`` an answer that is well-formed but still fails ``check``
         after the repair is returned anyway (the caller reports the problem to the user).
@@ -405,7 +405,10 @@ class AssistantService:
                     max_tokens=RETRO_MAX_TOKENS
                     if tool is prompts.SUBMIT_RETRO_TOOL
                     else EVENT_MAX_TOKENS,
-                    tool_choice={"type": "tool", "name": tool["name"]},
+                    # Not forced with tool_choice: the chat model refuses a forced tool (the API
+                    # answers 400, seen in production). The prompt asks for the tool, it is the
+                    # only one offered, and an answer without it is repaired once below.
+                    tool_choice=None,
                 )
             except AssistantUnavailableError:
                 self._session.rollback()
