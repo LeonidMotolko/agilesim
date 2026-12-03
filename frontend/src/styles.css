@@ -479,7 +479,8 @@ legend {
 }
 
 input:not([type="checkbox"]):not([type="radio"]),
-select {
+select,
+textarea {
   padding: 0.6rem 0.8rem;
   font: inherit;
   color: var(--ink);
@@ -490,12 +491,14 @@ select {
 }
 
 input:not([type="checkbox"]):not([type="radio"]):hover,
-select:hover {
+select:hover,
+textarea:hover {
   border-color: var(--muted);
 }
 
 input:not([type="checkbox"]):not([type="radio"]):focus,
-select:focus {
+select:focus,
+textarea:focus {
   border-color: var(--ink);
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--analysis) 35%, transparent);
@@ -1461,4 +1464,131 @@ tbody tr:hover {
   .mini-card {
     transform: translateX(calc(300% + 3 * var(--gap)));
   }
+}
+
+/* ------------------------------------------------------------------ AI assistant
+ * A conversation, not a board: no stage colours here, only ink, lines and the muted text, so
+ * nothing in the panel can be mistaken for a stage of the game.
+ */
+
+.assistant-grid {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 900px) {
+  .assistant-grid {
+    grid-template-columns: 3fr 2fr;
+  }
+}
+
+.assistant label {
+  display: block;
+  margin: 0.4rem 0 0.3rem;
+  font-weight: 650;
+  font-size: 0.95rem;
+}
+
+.assistant textarea,
+.assistant input,
+.assistant select {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.assistant textarea {
+  resize: vertical;
+  min-height: 3.2rem;
+}
+
+.chat-log {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  max-height: 26rem;
+  overflow-y: auto;
+}
+
+.chat-turn {
+  margin-bottom: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-m);
+  white-space: pre-wrap;
+}
+
+.chat-turn p {
+  margin: 0.2rem 0 0;
+}
+
+.chat-user {
+  margin-left: 15%;
+  background: var(--surface-2);
+}
+
+.chat-assistant {
+  margin-right: 10%;
+  border: 1px solid var(--line);
+}
+
+.chat-who {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-chips li {
+  padding: 0.05rem 0.55rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+}
+
+.tool-chips li.tool-error {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.chat-form .card-actions {
+  margin-top: 0.5rem;
+}
+
+.assistant-block {
+  margin-bottom: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.assistant-block h3 {
+  margin-top: 0;
+}
+
+.assistant-block > button {
+  margin-top: 0.6rem;
+}
+
+.assistant-result {
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface-2);
+  border-radius: var(--radius-m);
+}
+
+.assistant-result h4 {
+  margin: 0.6rem 0 0.2rem;
+}
+
+.assistant-result ul {
+  margin: 0;
+  padding-left: 1.1rem;
 }

@@ -1,0 +1,96 @@
+"""Request and response bodies of the AI assistant endpoints."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from agilesim.db.enums import AiDraftKind, AiDraftStatus
+from agilesim.schemas.game import EventOut
+
+MAX_MESSAGE_LENGTH = 1000
+MAX_HISTORY = 12
+
+
+class AssistantStatusOut(BaseModel):
+    enabled: bool
+    chat_model: str | None
+    fast_model: str | None
+    tools: list[str]
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_LENGTH)
+    history: list[ChatMessage] = Field(
+        default_factory=list,
+        max_length=40,
+        description="Earlier turns of this conversation; only the last 12 are sent to the model",
+    )
+
+
+class ToolUse(BaseModel):
+    name: str
+    arguments: dict[str, object]
+    is_error: bool
+
+
+class ChatReply(BaseModel):
+    reply: str
+    tools_used: list[ToolUse]
+    created_events: list[EventOut]
+    model: str
+    input_tokens: int
+    output_tokens: int
+
+
+class EventProposalRequest(BaseModel):
+    hint: str = Field(default="", max_length=300, description="Optional wish of the facilitator")
+
+
+class EventProposalOut(BaseModel):
+    event: EventOut
+    reason: str
+    draft_id: uuid.UUID
+    model: str
+
+
+class RetroRequest(BaseModel):
+    team_id: uuid.UUID
+
+
+class RetroContent(BaseModel):
+    summary: str = Field(min_length=1, max_length=600)
+    went_well: list[str] = Field(max_length=4)
+    to_improve: list[str] = Field(max_length=4)
+    experiments: list[str] = Field(max_length=3)
+
+
+class RetroDraftOut(BaseModel):
+    draft_id: uuid.UUID
+    team_id: uuid.UUID
+    team_name: str
+    content: RetroContent
+    verified: bool = Field(description="Every number in the text matches the game data")
+    unverified_numbers: list[float]
+    model: str
+
+
+class DraftOut(BaseModel):
+    id: uuid.UUID
+    kind: AiDraftKind
+    team_id: uuid.UUID | None
+    content: str
+    model: str
+    status: AiDraftStatus
+    created_at: datetime
+    reviewed_at: datetime | None
+
+
+class DraftReview(BaseModel):
+    approve: bool

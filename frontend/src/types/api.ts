@@ -125,3 +125,69 @@ export interface GameEvent {
   effect_amount: number | null;
   applied_at: string | null;
 }
+
+// ---------------------------------------------------------------- AI assistant
+
+export interface AssistantStatus {
+  enabled: boolean;
+  chat_model: string | null;
+  fast_model: string | null;
+  tools: string[];
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ToolUse {
+  name: string;
+  arguments: Record<string, unknown>;
+  is_error: boolean;
+}
+
+export interface ChatReply {
+  reply: string;
+  tools_used: ToolUse[];
+  created_events: GameEvent[];
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface EventProposal {
+  event: GameEvent;
+  reason: string;
+  draft_id: string;
+  model: string;
+}
+
+export interface RetroContent {
+  summary: string;
+  went_well: string[];
+  to_improve: string[];
+  experiments: string[];
+}
+
+export interface RetroDraft {
+  draft_id: string;
+  team_id: string;
+  team_name: string;
+  content: RetroContent;
+  verified: boolean;
+  unverified_numbers: number[];
+  model: string;
+}
+
+export type DraftStatus = "draft" | "approved" | "rejected";
+
+export interface AiDraft {
+  id: string;
+  kind: "event" | "retro_feedback";
+  team_id: string | null;
+  content: string;
+  model: string;
+  status: DraftStatus;
+  created_at: string;
+  reviewed_at: string | null;
+}

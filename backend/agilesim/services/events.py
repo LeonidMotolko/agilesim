@@ -206,6 +206,11 @@ class EventService:
         return found
 
     @staticmethod
+    def out_of(event: GameEvent, template: ScenarioEvent | None = None) -> EventOut:
+        """The response body of an event (used by the assistant for the events it creates)."""
+        return EventService._out(event, template)
+
+    @staticmethod
     def _out(event: GameEvent, template: ScenarioEvent | None) -> EventOut:
         return EventOut(
             id=event.id,

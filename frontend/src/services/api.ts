@@ -1,5 +1,11 @@
 import type {
+  AiDraft,
+  AssistantStatus,
   Board,
+  ChatMessage,
+  ChatReply,
+  EventProposal,
+  RetroDraft,
   CardFlow,
   GameEvent,
   GameSession,
@@ -74,4 +80,14 @@ export const api = {
   ) => post<SpendResult>(`/teams/${teamId}/spend`, body),
   moveCard: (teamId: string, cardId: string, body: { to_stage: StageCode; request_id: string }) =>
     post<MoveResult>(`/teams/${teamId}/cards/${cardId}/move`, body),
+
+  assistantStatus: (signal?: AbortSignal) => get<AssistantStatus>("/assistant/status", signal),
+  assistantChat: (sessionId: string, body: { message: string; history: ChatMessage[] }) =>
+    post<ChatReply>(`/sessions/${sessionId}/assistant/chat`, body),
+  proposeEvent: (sessionId: string, hint: string) =>
+    post<EventProposal>(`/sessions/${sessionId}/assistant/event-proposal`, { hint }),
+  retroDraft: (sessionId: string, teamId: string) =>
+    post<RetroDraft>(`/sessions/${sessionId}/assistant/retro`, { team_id: teamId }),
+  reviewDraft: (sessionId: string, draftId: string, approve: boolean) =>
+    post<AiDraft>(`/sessions/${sessionId}/assistant/drafts/${draftId}/review`, { approve }),
 };
