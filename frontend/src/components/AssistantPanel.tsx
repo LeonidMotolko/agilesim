@@ -43,6 +43,16 @@ export function assistantErrorText(error: unknown): string {
   return describeError(error);
 }
 
+/** Shows **bold** as bold; everything else stays plain text (no HTML is injected). */
+export function RichText({ text }: { text: string }) {
+  const parts = text.split(/\*\*(.+?)\*\*/g);
+  return (
+    <>
+      {parts.map((part, index) => (index % 2 === 1 ? <strong key={index}>{part}</strong> : part))}
+    </>
+  );
+}
+
 interface Turn extends ChatMessage {
   tools?: ToolUse[];
 }
@@ -119,7 +129,9 @@ function Chat({ sessionId }: { sessionId: string }) {
         {turns.map((turn, index) => (
           <li key={index} className={`chat-turn chat-${turn.role}`}>
             <span className="chat-who">{turn.role === "user" ? "You" : "Assistant"}</span>
-            <p>{turn.content}</p>
+            <p>
+              <RichText text={turn.content} />
+            </p>
             {turn.tools !== undefined ? <ToolChips tools={turn.tools} /> : null}
           </li>
         ))}
@@ -250,7 +262,7 @@ function Retro({ sessionId, teams }: { sessionId: string; teams: Team[] }) {
       <Problem error={action.error} />
       {draft !== null ? (
         <article className="assistant-result">
-          <p className="card-meta">Team {draft.team_name}</p>
+          <p className="card-meta">{draft.team_name}</p>
           <p>{draft.content.summary}</p>
           {lists.map(([title, items]) =>
             items.length > 0 ? (

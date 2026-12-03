@@ -8,9 +8,9 @@ numbers are, and what is deliberately not covered.
 | Layer | What it proves | Tool | Where | Needs |
 | --- | --- | --- | --- | --- |
 | **Unit: rules** | The game rules are right: WIP limits, half-value help, the blocked card, the emergency card, lead time | pytest | `backend/tests/rules/` | nothing |
-| **Unit: core** | Password hashing (Argon2), JWT, error mapping, logging, configuration | pytest | `backend/tests/core/` | nothing |
+| **Unit: core** | Password hashing (Argon2), JWT, error mapping, logging, configuration; AI assistant parts: rules retrieval, number checks, rate limit, HTTP client of the model | pytest | `backend/tests/core/` | nothing |
 | **Database** | Every constraint, trigger, view and role privilege of the schema; migrations apply to a clean database; the data dictionary matches the models | pytest + PostgreSQL 17 | `backend/tests/db/` | PostgreSQL |
-| **API integration** | Every endpoint with the real application, real database, real roles: status codes, error bodies, authorization, idempotency, game flow | pytest + FastAPI `TestClient` | `backend/tests/api/` | PostgreSQL |
+| **API integration** | Every endpoint with the real application, real database, real roles: status codes, error bodies, authorization, idempotency, game flow; the AI assistant with a scripted model instead of the real one | pytest + FastAPI `TestClient` | `backend/tests/api/` | PostgreSQL |
 | **Frontend unit and component** | Pure functions (validation, error texts, table sort and filter), the HTTP client, hooks, components as a user sees them | Vitest + Testing Library | `frontend/src/**/*.test.ts(x)` | nothing |
 | **End-to-end** | The whole product in a real browser: register, create a session, join as a player, play a day, finish the game | pytest + Playwright (Chromium) | `backend/tests/e2e/` | the running stack |
 
@@ -19,17 +19,17 @@ and covers the journeys a user takes, not every branch.
 
 ## Numbers
 
-Measured in CI on `main` (run of 27 November 2026, workflow `backend` and `frontend`):
+Measured in CI on `main` (3 December 2026, workflows `backend` and `frontend`):
 
 | Measure | Result | Gate |
 | --- | --- | --- |
-| Backend tests | **255 passed** | all must pass |
-| Backend line coverage (`pytest-cov`, the `agilesim` package) | **96.34 %** (1802 statements, 66 not covered) | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
-| Frontend tests | **59 passed** in 13 files | all must pass |
+| Backend tests | **312 passed** | all must pass |
+| Backend line coverage (`pytest-cov`, the `agilesim` package) | **96 %** (about 2,500 statements, about 90 not covered) | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
+| Frontend tests | **67 passed** in 14 files | all must pass |
 | End-to-end tests | **24 browser tests** in 5 files | all must pass (workflow `e2e`) |
 
 Coverage per layer (backend): routers 95–100 %, services 87–100 %, repositories 94–100 %,
-rules 100 %, models and schemas 100 %. The lowest files are `services/sessions.py` (87 %) and
+rules 100 %, models and schemas 100 %, AI assistant 94–100 %. The lowest files are `services/sessions.py` (87 %) and
 the Alembic `env.py` (73 %, the offline-mode branch, which CI exercises through the
 `schema.sql` check instead).
 
@@ -101,8 +101,10 @@ shape everywhere (`{"error": {"code", "message"}}`).
 `app_write`, so a statement the production role may not run fails in the test, not only in
 Docker.
 
-**Mocks only where there is something to mock.** The system has no external service, so there
-is almost nothing to mock: the die (random number) and the HTTP layer in frontend unit tests.
+**Mocks only where there is something to mock.** The only external service is the language
+model of the AI assistant: tests replace it with a scripted model (and the HTTP client is tested
+against a mock transport), so CI needs no key and no network. Besides that only the die (random
+number) and the HTTP layer in frontend unit tests are replaced.
 Database, rules and API are always real, which avoids tests that pass while the product is
 broken.
 
@@ -119,3 +121,4 @@ behaviour (`test_a_team_name_can_be_used_only_once`). Folders mirror the layers 
 | No load or performance test, no mutation or property-based tests, no contract tests | Out of scope for the minimum; the requirement for 36 simultaneous users (NFR) is planned as a separate load test |
 | Event days 2–7 are tested through the API; the browser test only plays day 1 | Events are applied by the facilitator and covered by `tests/api/test_events.py` |
 | The LegoScrum scenario has no tests | It is not implemented yet |
+| The AI assistant's answers are not judged by an automatic quality test | Tests check the mechanics with a scripted model; the quality of real answers is checked by hand in live rounds ([ai-assistant.md](ai-assistant.md#dialogue-examples)) and by the facilitator's approval of drafts |

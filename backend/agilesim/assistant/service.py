@@ -54,8 +54,9 @@ from agilesim.services.events import EventService
 logger = logging.getLogger("agilesim.assistant")
 
 CHAT_MAX_TOKENS = 1024
-EVENT_MAX_TOKENS = 600
-RETRO_MAX_TOKENS = 1500
+# Room for the structured answer; a cut-off answer is detected and repaired (see _structured).
+EVENT_MAX_TOKENS = 1000
+RETRO_MAX_TOKENS = 3000
 
 
 class _EventAnswer(BaseModel):
@@ -416,7 +417,9 @@ class AssistantService:
                 raise
             usage.add(reply)
             call = next((c for c in reply.tool_calls if c.name == tool["name"]), None)
-            if call is None:
+            if reply.stop_reason == "max_tokens":
+                problem = "the answer was too long and was cut off; write a shorter one"
+            elif call is None:
                 problem = f"you did not call {tool['name']}"
             else:
                 try:
