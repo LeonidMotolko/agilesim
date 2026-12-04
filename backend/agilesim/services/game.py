@@ -30,7 +30,7 @@ from agilesim.core.errors import (
     NotFoundError,
     RuleViolationError,
 )
-from agilesim.db.enums import CardColumnState, SessionStatus, StageKind
+from agilesim.db.enums import CardColumnState, EventStatus, SessionStatus, StageKind
 from agilesim.db.models import (
     Card,
     GameSession,
@@ -40,6 +40,7 @@ from agilesim.db.models import (
     ScenarioStage,
     Team,
 )
+from agilesim.repositories.events import EventRepository
 from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import (
     ParticipantRepository,
@@ -87,6 +88,7 @@ class GameService:
         self._games = SessionRepository(session)
         self._teams = TeamRepository(session)
         self._participants = ParticipantRepository(session)
+        self._events = EventRepository(session)
 
     # ------------------------------------------------------------------ facilitator: day control
 
@@ -121,21 +123,57 @@ class GameService:
         self._session.commit()
         return game
 
-    def next_day(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> GameSession:
-        """Close the day. From day 5 the WIP limits apply; after the last day the game ends."""
+    def next_day(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, skip_events: bool = False
+    ) -> GameSession:
+        """Close the day; after the last day the game ends.
+
+        An event still waiting for the facilitator stops the day from closing (US-11), unless
+        she chooses to skip it: then it is dismissed. The WIP limits are not switched on here;
+        the facilitator does it after Retrospective 1 (US-15, ``set_wip_limits``).
+        """
         # Locked: concurrent calls see each other's day instead of proposing the same events
         # twice (unique key violation) or overwriting the day.
         game = self._owned_game(session_id, facilitator_id, lock=True)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
+        waiting = [
+            event
+            for event, _ in self._events.list_for_session(game.id)
+            if event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED)
+        ]
+        if waiting and not skip_events:
+            titles = ", ".join(f'"{event.title}"' for event in waiting)
+            raise ConflictError(
+                f"Apply or dismiss the event of the day before closing it: {titles}"
+            )
+        for event in waiting:
+            event.status = EventStatus.DISMISSED
         if game.current_day >= GAME_DAYS:
             game.status = SessionStatus.FINISHED
             game.finished_at = datetime.now(UTC)
         else:
             game.current_day += 1
-            if game.current_day > FIRST_ROUND_LAST_DAY:
-                game.wip_limits_enabled = True
             propose_events(self._session, game, game.current_day)
+        self._session.commit()
+        return game
+
+    def set_wip_limits(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, enabled: bool
+    ) -> GameSession:
+        """Switch the WIP limits on (or off again) from the end of Round 1 (US-15).
+
+        Cards already over a limit stay where they are; no card can enter that column until it
+        holds fewer cards than the limit.
+        """
+        game = self._owned_game(session_id, facilitator_id, lock=True)
+        if game.status is not SessionStatus.RUNNING:
+            raise ConflictError("The game is not running")
+        if game.current_day < FIRST_ROUND_LAST_DAY:
+            raise RuleViolationError(
+                f"The WIP limits start with Round 2: switch them on from day {FIRST_ROUND_LAST_DAY}"
+            )
+        game.wip_limits_enabled = enabled
         self._session.commit()
         return game
 

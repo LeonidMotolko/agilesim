@@ -177,6 +177,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0005` | `mask_name`, `participants_masked`, masked names for `app_read`; indexes on the participant columns of the logs; full Argon2/bcrypt format check |
 | `0006` | Text of the day-2 event "Marketing push" |
 | `0007` | Lead Time default `difference`; `cycle_time_definition`; Cycle Time in `card_flow` and `team_results` (US-19) |
+| `0008` | `scenario_events.effect_card_numbers`: Marketing push pulls ID-107, ID-108 and ID-106 if still in the backlog (US-11) |
 
 ```bash
 cd backend
@@ -285,6 +286,7 @@ An event card of a scenario.
 | `description` | text | NN, text shown to the facilitator |
 | `effect` | varchar(14) | NN, `none`, `pull_cards`, `block_top_card`, `dev_roll_bonus`, `emergency_card` |
 | `effect_amount` | smallint | `>= 0`, size of the effect (cards to pull, points to unblock, bonus) |
+| `effect_card_numbers` | smallint[] | Cards a `pull_cards` event pulls, in order, if still in the backlog; NULL: the `effect_amount` most valuable ones (0008; Marketing push: 107, 108, 106) |
 
 ### `facilitators`
 Accounts of facilitators (Product Owners).

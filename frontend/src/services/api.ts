@@ -62,7 +62,10 @@ export const api = {
     post<JoinResponse>("/rejoin", { rejoin_token: rejoinToken }, false),
 
   startGame: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/start`),
-  nextDay: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/next-day`),
+  nextDay: (sessionId: string, skipEvents = false) =>
+    post<GameSession>(`/sessions/${sessionId}/next-day`, { skip_events: skipEvents }),
+  setWipLimits: (sessionId: string, enabled: boolean) =>
+    post<GameSession>(`/sessions/${sessionId}/wip-limits`, { enabled }),
   results: (sessionId: string, signal?: AbortSignal) =>
     get<TeamResult[]>(`/sessions/${sessionId}/results`, signal),
 

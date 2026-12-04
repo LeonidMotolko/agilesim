@@ -131,7 +131,7 @@ class EventService:
         layout = build_layout(self._repo, game)
         match template.effect:
             case EventEffect.PULL_CARDS:
-                self._pull_cards(game, layout, template.effect_amount or 0)
+                self._pull_cards(game, layout, template)
             case EventEffect.BLOCK_TOP_CARD:
                 self._block_top_card(game, layout)
             case EventEffect.EMERGENCY_CARD:
@@ -141,12 +141,21 @@ class EventService:
                 # handle them at the table (the refactoring bonus is not enforced by the system).
                 return
 
-    def _pull_cards(self, game: GameSession, layout: Layout, amount: int) -> None:
-        """Every team pulls its ``amount`` most valuable backlog cards, whatever the WIP limit."""
+    def _pull_cards(self, game: GameSession, layout: Layout, template: ScenarioEvent) -> None:
+        """Every team pulls the named cards still in its backlog (US-11: ID-107, ID-108 and
+        ID-106 if it is still there), or without names its most valuable backlog cards,
+        whatever the WIP limit."""
         backlog = layout.by_code[STAGE_BACKLOG]
         analysis = layout.by_code[STAGE_ANALYSIS]
+        numbers = template.effect_card_numbers
         for team in self._teams.list_for_session(game.id):
-            for card, _ in self._repo.backlog_cards(team.id, backlog.id)[:amount]:
+            waiting = self._repo.backlog_cards(team.id, backlog.id)  # most valuable first
+            if numbers:
+                by_number = {scenario_card.number: card for card, scenario_card in waiting}
+                cards = [by_number[number] for number in numbers if number in by_number]
+            else:
+                cards = [card for card, _ in waiting[: template.effect_amount or 0]]
+            for card in cards:
                 log_move(self._repo, card, game.current_day, analysis, CardColumnState.IN_PROGRESS)
 
     def _block_top_card(self, game: GameSession, layout: Layout) -> None:
