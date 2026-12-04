@@ -70,10 +70,13 @@ export function EventsPanel({
   sessionId,
   running,
   currentDay,
+  onChange,
 }: {
   sessionId: string;
   running: boolean;
   currentDay: number;
+  /** Called after an event is applied, dismissed or added (the step bar reloads). */
+  onChange?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.listEvents(sessionId, signal), [sessionId]);
   const events = useAsync(load, { pollMs: 4000 });
@@ -84,6 +87,7 @@ export function EventsPanel({
   const act = async (work: () => Promise<unknown>) => {
     await action.run(work);
     events.reload();
+    onChange?.();
   };
 
   const handleCreate = async (event: FormEvent) => {

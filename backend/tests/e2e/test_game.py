@@ -79,12 +79,19 @@ def test_the_end_of_the_game_is_shown_to_the_player(
     join_game(player, code, team, "Ann")
     page.get_by_role("button", name="Start the game").click()
 
+    step = page.get_by_role("region", name="Current step")
+    events = page.locator("section.panel").filter(
+        has=page.get_by_role("heading", name="Events", exact=True)
+    )
     for day in range(1, 8):
+        if day in EVENT_DAYS:  # the step bar asks to decide the event; closing waits for it
+            expect(step).to_contain_text(f"Day {day}: apply or dismiss the event")
+            expect(page.get_by_role("button", name=f"Close day {day}")).to_be_disabled()
+            events.get_by_role("button", name="Dismiss").click()
         page.get_by_role("button", name=f"Close day {day}").click()
-        if day in EVENT_DAYS:  # the event of the day is still waiting (and day 4 ends Round 1)
+        if day == FIRST_ROUND_LAST_DAY:  # the end of Round 1: the WIP limits are offered
             check = page.get_by_role("region", name="Before closing the day")
-            if day == FIRST_ROUND_LAST_DAY:
-                expect(check.get_by_role("checkbox")).to_be_checked()
+            expect(check.get_by_role("checkbox")).to_be_checked()
             check.get_by_role("button", name=f"Confirm: close day {day}").click()
         next_label = f"Close day {day + 1}" if day < 7 else "Finish the game"
         expect(page.get_by_role("button", name=next_label)).to_be_visible()

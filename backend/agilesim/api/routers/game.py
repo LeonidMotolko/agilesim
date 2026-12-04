@@ -10,18 +10,21 @@ from agilesim.api.deps import (
     CurrentPrincipal,
     ExportServiceDep,
     GameServiceDep,
+    StepServiceDep,
 )
 from agilesim.schemas.game import (
     BoardOut,
     CardFlowOut,
     DiceOut,
     DiceRequest,
+    HelpOpenedOut,
     MoveOut,
     MoveRequest,
     NextDayRequest,
     RoundOut,
     SpendOut,
     SpendRequest,
+    StepOut,
     TeamResultOut,
     WipLimitsRequest,
 )
@@ -77,6 +80,31 @@ def session_results(
 def get_board(team_id: uuid.UUID, caller: CurrentPrincipal, service: GameServiceDep) -> BoardOut:
     """The board of a team: cards, WIP counters and today's dice."""
     return service.board(team_id, caller.id, caller.role)
+
+
+@router.get("/sessions/{session_id}/step")
+def current_step(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: StepServiceDep
+) -> StepOut:
+    """The step of the game for the facilitator, with the rule of the step (US-32)."""
+    step, opened = service.step(session_id, facilitator.id)
+    return StepOut(
+        code=step.code,
+        day=step.day,
+        title=step.title,
+        detail=step.detail,
+        help=step.help,
+        close_allowed=step.close_allowed,
+        help_opened=opened,
+    )
+
+
+@router.post("/sessions/{session_id}/help")
+def open_help(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: StepServiceDep
+) -> HelpOpenedOut:
+    """Count an opening of the step help, a measure of the pilot (US-32)."""
+    return HelpOpenedOut(help_opened=service.open_help(session_id, facilitator.id))
 
 
 @router.get("/sessions/{session_id}/rounds")

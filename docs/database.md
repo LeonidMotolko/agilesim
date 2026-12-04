@@ -187,6 +187,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0006` | Text of the day-2 event "Marketing push" |
 | `0007` | Lead Time default `difference`; `cycle_time_definition`; Cycle Time in `card_flow` and `team_results` (US-19) |
 | `0008` | `scenario_events.effect_card_numbers`: Marketing push pulls ID-107, ID-108 and ID-106 if still in the backlog (US-11) |
+| `0009` | `game_sessions.help_opened`: counter of help openings (US-32) |
 
 ```bash
 cd backend
@@ -325,6 +326,7 @@ One game run by a facilitator for several teams.
 | `wip_limits_enabled` | boolean | NN, default false; switched on after Retrospective 1 |
 | `lead_time_convention` | varchar(10) | NN, default `difference` (Done day minus pull day, since 0007; before: `inclusive`); or `inclusive` (+1) |
 | `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
+| `help_opened` | integer | NN, default 0, CHECK `>= 0`: help openings of the step bar, a pilot measure (US-32, 0009) |
 | `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
 | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
 

@@ -447,6 +447,7 @@ INVALID_STATEMENTS = [
         "UPDATE game_sessions SET cycle_time_definition = 'x'",
     ),
     ("ck_game_sessions_current_day_non_negative", "UPDATE game_sessions SET current_day = -1"),
+    ("ck_game_sessions_help_opened_non_negative", "UPDATE game_sessions SET help_opened = -1"),
     (
         "ck_game_sessions_finished_after_started",
         "UPDATE game_sessions SET started_at = NULL, finished_at = now()",

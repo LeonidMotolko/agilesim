@@ -748,5 +748,13 @@ UPDATE scenario_events SET effect_card_numbers = '{107,108,106}', description = 
 
 UPDATE alembic_version SET version_num='0008' WHERE alembic_version.version_num = '0007';
 
+-- Running upgrade 0008 -> 0009
+
+ALTER TABLE game_sessions ADD COLUMN help_opened INTEGER DEFAULT 0 NOT NULL;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_help_opened_non_negative CHECK (help_opened >= 0);
+
+UPDATE alembic_version SET version_num='0009' WHERE alembic_version.version_num = '0008';
+
 COMMIT;
 

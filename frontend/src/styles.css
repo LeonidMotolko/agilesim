@@ -851,6 +851,49 @@ tbody tr:hover {
   color: var(--muted);
 }
 
+/* the step bar of the facilitator (US-32): what to do now and the rule of the step */
+.step-bar {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.7rem 1rem;
+  border-left: 4px solid var(--analysis);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.step-decide_event,
+.step-switch_on_wip {
+  border-left-color: var(--testing);
+}
+
+.step-close,
+.step-finished {
+  border-left-color: var(--done);
+}
+
+.step-bar-text {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.step-title {
+  font-family: var(--font-display);
+}
+
+.step-detail {
+  color: var(--muted);
+}
+
+.step-help {
+  flex-basis: 100%;
+  margin: 0;
+  max-width: 70ch;
+}
+
 /* asked before a day closes with an open event or without the Round 2 WIP limits */
 .close-check {
   flex-basis: 100%;
