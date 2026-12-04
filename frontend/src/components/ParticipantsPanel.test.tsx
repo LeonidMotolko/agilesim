@@ -1,0 +1,56 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { api } from "../services/api";
+import type { Participant } from "../types/api";
+import { ParticipantsPanel } from "./ParticipantsPanel";
+
+vi.mock("../services/api", () => ({
+  api: { listParticipants: vi.fn(), assignTeam: vi.fn() },
+}));
+
+const TEAMS = [
+  { id: "t1", session_id: "s1", name: "Alpha" },
+  { id: "t2", session_id: "s1", name: "Beta" },
+];
+
+function person(id: string, name: string, teamId: string | null): Participant {
+  return { id, session_id: "s1", team_id: teamId, display_name: name, role: "player" };
+}
+
+describe("ParticipantsPanel", () => {
+  beforeEach(() => {
+    vi.mocked(api.listParticipants).mockReset();
+    vi.mocked(api.assignTeam).mockReset();
+  });
+
+  it("warns about participants without a team and assigns one", async () => {
+    vi.mocked(api.listParticipants).mockResolvedValue([
+      person("p1", "Anna", "t1"),
+      person("p2", "Boris", null),
+    ]);
+    vi.mocked(api.assignTeam).mockResolvedValue(person("p2", "Boris", "t2"));
+    render(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign />);
+
+    expect(await screen.findByText(/1 participant has no team/)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Team of Anna" })).toHaveValue("t1");
+    fireEvent.change(screen.getByRole("combobox", { name: "Team of Boris" }), {
+      target: { value: "t2" },
+    });
+
+    await waitFor(() => expect(api.assignTeam).toHaveBeenCalledWith("s1", "p2", "t2"));
+  });
+
+  it("takes a participant out of a team and locks the choice after the game", async () => {
+    vi.mocked(api.listParticipants).mockResolvedValue([person("p1", "Anna", "t1")]);
+    vi.mocked(api.assignTeam).mockResolvedValue(person("p1", "Anna", null));
+    const { rerender } = render(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign />);
+
+    const select = await screen.findByRole("combobox", { name: "Team of Anna" });
+    fireEvent.change(select, { target: { value: "" } });
+    await waitFor(() => expect(api.assignTeam).toHaveBeenCalledWith("s1", "p1", null));
+
+    rerender(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign={false} />);
+    expect(screen.getByRole("combobox", { name: "Team of Anna" })).toBeDisabled();
+  });
+});

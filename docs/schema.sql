@@ -756,5 +756,11 @@ ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_help_opened_non_negati
 
 UPDATE alembic_version SET version_num='0009' WHERE alembic_version.version_num = '0008';
 
+-- Running upgrade 0009 -> 0010
+
+ALTER TABLE game_sessions ADD COLUMN timer_ends_at TIMESTAMP WITH TIME ZONE;
+
+UPDATE alembic_version SET version_num='0010' WHERE alembic_version.version_num = '0009';
+
 COMMIT;
 

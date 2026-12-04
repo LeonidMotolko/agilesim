@@ -59,7 +59,7 @@ deploys after the GitHub checks pass. **pre-commit** runs fast checks before a c
 | 2 | Build | `pnpm build` (Vite); `docker compose build`; `docker build` of the root `Dockerfile` | Proves the code compiles and the images build exactly as production builds them |
 | 3a | Unit and integration tests | pytest with a real PostgreSQL 17 (coverage gate 80 %); Vitest. Current numbers: [testing.md](testing.md#numbers) | The game rules, API, database constraints and UI components are checked on every change |
 | 3b | Smoke tests of containers | `compose.yml`: health checks, API, migrated schema, limited database role, nginx proxy; the production image plays a game | A green build is not enough: the containers must start and work together |
-| 3c | End-to-end tests | pytest + Playwright, Chromium, 24 tests on the running stack | The main user journeys work in a real browser |
+| 3c | End-to-end tests | pytest + Playwright, Chromium, 25 tests on the running stack | The main user journeys work in a real browser |
 | 4 | Security analysis | pip-audit (Python runtime dependencies), `pnpm audit --prod --audit-level=high` | Known vulnerabilities in dependencies stop the pipeline |
 | 5 | Artifacts | JUnit and coverage reports, frontend `dist/`, e2e report, Docker image on ghcr.io | Results can be downloaded and inspected; the image is versioned by commit |
 | 6 | Deploy | Render, triggered by a green commit on `main`; database migrations run in the container before the web process | Production always runs a commit whose checks passed, with no manual step |

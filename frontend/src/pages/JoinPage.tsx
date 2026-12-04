@@ -47,9 +47,6 @@ export function JoinPage() {
     if (nameProblem !== undefined) {
       problems.display_name = nameProblem;
     }
-    if (teamId === "") {
-      problems.team = "Choose your team";
-    }
     if (!consent) {
       problems.consent = "Agree to the processing of the game data to play";
     }
@@ -61,7 +58,7 @@ export function JoinPage() {
       api.join({
         join_code: code.trim().toUpperCase(),
         display_name: name.trim(),
-        team_id: teamId,
+        team_id: teamId === "" ? null : teamId,
         consent,
       }),
     );
@@ -109,28 +106,32 @@ export function JoinPage() {
         </form>
       ) : (
         <form onSubmit={handleJoin} noValidate>
-          {teams.length === 0 ? (
-            <p className="banner banner-error" role="alert">
-              This game has no teams yet. Ask your facilitator to add them.
-            </p>
-          ) : (
-            <fieldset>
-              <legend>Your team</legend>
-              {teams.map((team) => (
-                <label key={team.id} className="choice">
-                  <input
-                    type="radio"
-                    name="team"
-                    value={team.id}
-                    checked={teamId === team.id}
-                    onChange={() => setTeamId(team.id)}
-                  />
-                  {team.name}
-                </label>
-              ))}
-              {errors.team ? <p className="field-error">{errors.team}</p> : null}
-            </fieldset>
-          )}
+          <fieldset>
+            <legend>Your team</legend>
+            {teams.map((team) => (
+              <label key={team.id} className="choice">
+                <input
+                  type="radio"
+                  name="team"
+                  value={team.id}
+                  checked={teamId === team.id}
+                  onChange={() => setTeamId(team.id)}
+                />
+                {team.name}
+              </label>
+            ))}
+            {/* US-03: the facilitator can put the player into a team later */}
+            <label className="choice">
+              <input
+                type="radio"
+                name="team"
+                value=""
+                checked={teamId === ""}
+                onChange={() => setTeamId("")}
+              />
+              The facilitator puts me in a team
+            </label>
+          </fieldset>
           <FormField
             label="Your name"
             value={name}
@@ -146,7 +147,7 @@ export function JoinPage() {
             I agree that my game actions are recorded for the course research
           </label>
           {errors.consent ? <p className="field-error">{errors.consent}</p> : null}
-          <button type="submit" disabled={join.busy || teams.length === 0}>
+          <button type="submit" disabled={join.busy}>
             Join
           </button>
           <button type="button" className="secondary" onClick={() => setTeams(null)}>

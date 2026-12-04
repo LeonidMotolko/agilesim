@@ -132,6 +132,23 @@ class ParticipantRepository:
             is not None
         )
 
+    def count_without_team(self, session_id: uuid.UUID) -> int:
+        query = (
+            sa.select(sa.func.count())
+            .select_from(Participant)
+            .where(Participant.session_id == session_id, Participant.team_id.is_(None))
+        )
+        return int(self._session.scalar(query) or 0)
+
+    def list_for_session(self, session_id: uuid.UUID) -> list[Participant]:
+        return list(
+            self._session.scalars(
+                sa.select(Participant)
+                .where(Participant.session_id == session_id)
+                .order_by(sa.func.lower(Participant.display_name))
+            )
+        )
+
     def add(
         self,
         session_id: uuid.UUID,

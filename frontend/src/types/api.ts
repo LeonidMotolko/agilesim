@@ -41,6 +41,8 @@ export interface GameSession {
   cycle_time_definition: CycleTimeDefinition;
   started_at: string | null;
   finished_at: string | null;
+  /** Advisory day timer (Q14): seconds left, 0 when up, null when off. */
+  timer_seconds_left: number | null;
 }
 
 export interface Team {
@@ -84,6 +86,7 @@ export interface Board {
   cards: Card[];
   wip: WipCounter[];
   dice: Dice[];
+  timer_seconds_left: number | null;
 }
 
 export interface MoveResult {

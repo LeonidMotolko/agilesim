@@ -41,6 +41,17 @@ class SessionOut(BaseModel):
     cycle_time_definition: CycleTimeDefinition
     started_at: datetime | None
     finished_at: datetime | None
+    timer_seconds_left: int | None = Field(
+        default=None, description="Advisory day timer: seconds left, 0 when up, null when off"
+    )
+
+
+class TimerRequest(BaseModel):
+    minutes: int = Field(ge=0, le=60, description="Length of the day timer; 0 stops it")
+
+
+class TeamAssignment(BaseModel):
+    team_id: uuid.UUID | None = Field(description="The team of the participant; null: no team")
 
 
 class TeamCreate(BaseModel):
