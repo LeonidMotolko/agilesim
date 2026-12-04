@@ -97,6 +97,7 @@ export function SessionPage() {
           <h1>{game.name}</h1>
           <span className={`status status-${game.status}`}>{game.status}</span>
           {game.wip_limits_enabled ? <span className="chip">WIP limits on</span> : null}
+          {game.paused ? <span className="chip chip-paused">Paused</span> : null}
         </div>
         <div className="join-ticket">
           <span>Join code</span>
@@ -122,6 +123,16 @@ export function SessionPage() {
             onClick={() => void handleClose()}
           >
             {finishing ? "Finish the game" : `Close day ${game.current_day}`}
+          </button>
+        ) : null}
+        {running ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={action.busy}
+            onClick={() => void run(() => api.pause(game.id, !game.paused))}
+          >
+            {game.paused ? "Resume the game" : "Pause the game"}
           </button>
         ) : null}
         {running && game.current_day >= FIRST_ROUND_LAST_DAY ? (
@@ -217,7 +228,7 @@ export function SessionPage() {
         <>
           <RoundsPanel sessionId={game.id} />
           <ResultsPanel sessionId={game.id} />
-          <TeamBoardViewer teams={teamList} />
+          <TeamBoardViewer teams={teamList} canCorrect={running} />
         </>
       ) : null}
     </section>

@@ -28,6 +28,7 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     wip: [{ stage: "analysis", count: cards.length, limit: 2 }],
     dice: [],
     timer_seconds_left: null,
+    paused: false,
     ...overrides,
   };
 }

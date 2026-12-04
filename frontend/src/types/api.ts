@@ -43,6 +43,8 @@ export interface GameSession {
   finished_at: string | null;
   /** Advisory day timer (Q14): seconds left, 0 when up, null when off. */
   timer_seconds_left: number | null;
+  /** Moves, rolls and spends wait (US-06). */
+  paused: boolean;
 }
 
 export interface Team {
@@ -87,6 +89,7 @@ export interface Board {
   wip: WipCounter[];
   dice: Dice[];
   timer_seconds_left: number | null;
+  paused: boolean;
 }
 
 export interface MoveResult {

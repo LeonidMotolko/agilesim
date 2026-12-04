@@ -189,6 +189,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0008` | `scenario_events.effect_card_numbers`: Marketing push pulls ID-107, ID-108 and ID-106 if still in the backlog (US-11) |
 | `0009` | `game_sessions.help_opened`: counter of help openings (US-32) |
 | `0010` | `game_sessions.timer_ends_at`: advisory day timer (Q14) |
+| `0011` | `game_sessions.paused_at`: pause of a running game (US-06) |
 
 ```bash
 cd backend
@@ -329,6 +330,7 @@ One game run by a facilitator for several teams.
 | `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
 | `help_opened` | integer | NN, default 0, CHECK `>= 0`: help openings of the step bar, a pilot measure (US-32, 0009) |
 | `timer_ends_at` | timestamptz | When the advisory day timer runs out (Q14); NULL: no timer. Closing the day stops it (0010) |
+| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls and spends are refused while it is set (US-06, 0011) |
 | `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
 | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
 
