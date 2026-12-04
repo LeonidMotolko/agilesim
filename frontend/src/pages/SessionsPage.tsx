@@ -8,7 +8,7 @@ import { SortableTable, type Column } from "../components/SortableTable";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-import type { GameSession } from "../types/api";
+import type { CycleTimeDefinition, GameSession, LeadTimeConvention } from "../types/api";
 import { filterRows } from "../utils/table";
 import { validateName } from "../utils/validation";
 
@@ -39,6 +39,8 @@ export function SessionsPage() {
   const sessions = useAsync(load);
   const action = useAction();
   const [name, setName] = useState("");
+  const [leadTime, setLeadTime] = useState<LeadTimeConvention>("difference");
+  const [cycleTime, setCycleTime] = useState<CycleTimeDefinition>("active");
   const [nameError, setNameError] = useState<string | undefined>();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -50,7 +52,12 @@ export function SessionsPage() {
     if (problem !== undefined) {
       return;
     }
-    const created = await action.run(() => api.createSession(name.trim()));
+    const created = await action.run(() =>
+      api.createSession(name.trim(), {
+        lead_time_convention: leadTime,
+        cycle_time_definition: cycleTime,
+      }),
+    );
     if (created !== undefined) {
       setName("");
       sessions.reload();
@@ -76,6 +83,31 @@ export function SessionsPage() {
         <button type="submit" disabled={action.busy}>
           Create session
         </button>
+        <details className="session-settings">
+          <summary>Metrics settings</summary>
+          <div className="field">
+            <label htmlFor="lead-time-convention">Lead Time</label>
+            <select
+              id="lead-time-convention"
+              value={leadTime}
+              onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
+            >
+              <option value="difference">Done day minus pull day</option>
+              <option value="inclusive">Count the pull day too (+1)</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="cycle-time-definition">Cycle Time</label>
+            <select
+              id="cycle-time-definition"
+              value={cycleTime}
+              onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
+            >
+              <option value="active">Without days waiting in Ready</option>
+              <option value="elapsed">Same as Lead Time</option>
+            </select>
+          </div>
+        </details>
       </form>
       <ErrorBanner error={action.error} />
 

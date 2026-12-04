@@ -38,6 +38,28 @@ def test_facilitator_creates_a_session_with_a_join_code(client: TestClient) -> N
     assert session["join_code"].isalnum()
     assert session["status"] == "lobby"
     assert session["current_day"] == 0
+    # US-19 defaults: Done day minus pull day, Cycle Time without waiting days.
+    assert session["lead_time_convention"] == "difference"
+    assert session["cycle_time_definition"] == "active"
+
+
+def test_the_metric_conventions_are_chosen_when_the_session_is_created(client: TestClient) -> None:
+    headers = register_facilitator(client, "conv@example.com")
+    body = {
+        "name": "Group 2",
+        "lead_time_convention": "inclusive",
+        "cycle_time_definition": "elapsed",
+    }
+
+    created = client.post("/v1/sessions", json=body, headers=headers)
+    wrong = client.post(
+        "/v1/sessions", json={"name": "Group 3", "lead_time_convention": "x"}, headers=headers
+    )
+
+    assert created.status_code == 201
+    assert created.json()["lead_time_convention"] == "inclusive"
+    assert created.json()["cycle_time_definition"] == "elapsed"
+    assert wrong.status_code == 422
 
 
 def test_a_player_cannot_create_a_session(client: TestClient) -> None:

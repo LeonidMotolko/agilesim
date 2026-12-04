@@ -26,6 +26,7 @@ from agilesim.db.enums import (
     AiDraftKind,
     AiDraftStatus,
     CardColumnState,
+    CycleTimeDefinition,
     EventEffect,
     EventSource,
     EventStatus,
@@ -198,6 +199,7 @@ class GameSession(Base):
         sa.UniqueConstraint("join_code", name="uq_game_sessions_join_code"),
         enum_check("status", SessionStatus),
         enum_check("lead_time_convention", LeadTimeConvention),
+        enum_check("cycle_time_definition", CycleTimeDefinition),
         sa.CheckConstraint("join_code ~ '^[A-Z0-9]{6}$'", name="join_code_format"),
         sa.CheckConstraint("current_day >= 0", name="current_day_non_negative"),
         sa.CheckConstraint(
@@ -221,7 +223,10 @@ class GameSession(Base):
     current_day: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="0")
     wip_limits_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
     lead_time_convention: Mapped[LeadTimeConvention] = mapped_column(
-        enum_type(LeadTimeConvention), server_default=LeadTimeConvention.INCLUSIVE.value
+        enum_type(LeadTimeConvention), server_default=LeadTimeConvention.DIFFERENCE.value
+    )
+    cycle_time_definition: Mapped[CycleTimeDefinition] = mapped_column(
+        enum_type(CycleTimeDefinition), server_default=CycleTimeDefinition.ACTIVE.value
     )
     started_at: Mapped[datetime | None] = mapped_column()
     finished_at: Mapped[datetime | None] = mapped_column()

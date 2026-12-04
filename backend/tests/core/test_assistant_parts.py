@@ -40,7 +40,8 @@ def test_markdown_is_split_into_one_passage_per_section():
     [
         ("What is the WIP limit in Testing?", "WIP limits"),
         ("How do we unblock a card?", "Blocked cards"),
-        ("How is Lead Time counted?", "Metrics: Lead Time"),
+        ("How is Lead Time counted?", "Metrics: Lead Time and Cycle Time"),
+        ("Why is Cycle Time shorter than Lead Time?", "Metrics: Lead Time and Cycle Time"),
         ("Can Testing points help Development?", "Helping another stage"),
         ("What happens on day 7?", "Emergency card"),
     ],

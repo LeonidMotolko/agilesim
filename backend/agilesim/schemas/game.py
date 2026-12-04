@@ -82,6 +82,7 @@ class TeamResultOut(BaseModel):
     done_cards: int
     money_earned: float
     avg_lead_time_days: float | None
+    avg_cycle_time_days: float | None
     money_rank: int
 
 
@@ -92,6 +93,7 @@ class CardFlowOut(BaseModel):
     pulled_day: int | None
     done_day: int | None
     lead_time_days: int | None
+    cycle_time_days: int | None
 
 
 class EventCreate(BaseModel):

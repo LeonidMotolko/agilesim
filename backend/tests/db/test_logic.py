@@ -217,22 +217,83 @@ def lead_times(db: Session, team_id: uuid.UUID) -> dict[int, int | None]:
     return {row.card_number: row.lead_time_days for row in rows}
 
 
-def test_lead_time_is_inclusive_by_default(db: Session) -> None:
+def cycle_times(db: Session, team_id: uuid.UUID) -> dict[int, int | None]:
+    rows = db.execute(
+        sa.text("SELECT card_number, cycle_time_days FROM card_flow WHERE team_id = :t"),
+        {"t": team_id},
+    )
+    return {row.card_number: row.cycle_time_days for row in rows}
+
+
+def set_conventions(db: Session, session: GameSession, **values: str) -> None:
+    db.execute(sa.update(GameSession).where(GameSession.id == session.id).values(**values))
+
+
+def test_lead_time_is_done_day_minus_pull_day_by_default(db: Session) -> None:
+    # US-19 AC1: without waiting days Cycle Time equals Lead Time.
     _, team = reference_team(db)
 
-    assert lead_times(db, team.id) == {104: 5, 105: 3, 115: 8, 102: 2}
+    assert lead_times(db, team.id) == {104: 4, 105: 2, 115: 7, 102: 1}
+    assert cycle_times(db, team.id) == {104: 4, 105: 2, 115: 7, 102: 1}
 
 
-def test_lead_time_can_count_the_difference_instead(db: Session) -> None:
+def test_lead_time_can_count_the_pull_day_too(db: Session) -> None:
+    # US-19 AC2.
     session, team = reference_team(db)
 
-    db.execute(
-        sa.update(GameSession)
-        .where(GameSession.id == session.id)
-        .values(lead_time_convention="difference")
-    )
+    set_conventions(db, session, lead_time_convention="inclusive")
 
-    assert lead_times(db, team.id) == {104: 4, 105: 2, 115: 7, 102: 1}
+    assert lead_times(db, team.id) == {104: 5, 105: 3, 115: 8, 102: 2}
+    assert cycle_times(db, team.id) == {104: 5, 105: 3, 115: 8, 102: 2}
+
+
+def waiting_card(db: Session) -> tuple[GameSession, Team]:
+    """US-19 AC3: Analysis on day 1 (ready the same day), waiting on days 2 and 3,
+    Development on day 4, Test on day 5, Done on day 6."""
+    session = f.make_session(db)
+    team = f.make_team(db, session)
+    card = f.make_card(db, team, 104, 100)
+    f.move(db, card, "analysis", day=1, state=IN_PROGRESS)
+    f.move(db, card, "analysis", day=1, state=READY)
+    f.move(db, card, "development", day=4, state=IN_PROGRESS)
+    f.move(db, card, "testing", day=5, state=IN_PROGRESS)
+    f.move(db, card, "done", day=6)
+    return session, team
+
+
+def test_cycle_time_leaves_out_the_days_a_card_waited_in_ready(db: Session) -> None:
+    session, team = waiting_card(db)
+
+    assert lead_times(db, team.id) == {104: 5}
+    assert cycle_times(db, team.id) == {104: 3}
+
+    set_conventions(db, session, lead_time_convention="inclusive")
+    assert (lead_times(db, team.id), cycle_times(db, team.id)) == ({104: 6}, {104: 4})
+
+    set_conventions(db, session, cycle_time_definition="elapsed")
+    assert cycle_times(db, team.id) == {104: 6}
+
+
+def test_a_day_with_a_move_out_of_ready_is_not_a_waiting_day(db: Session) -> None:
+    session = f.make_session(db)
+    team = f.make_team(db, session)
+    card = f.make_card(db, team, 105, 80)
+    f.move(db, card, "analysis", day=1, state=IN_PROGRESS)
+    f.move(db, card, "analysis", day=2, state=READY)  # finished on day 2: a working day
+    f.move(db, card, "development", day=3, state=READY)  # moved and finished on day 3
+    f.move(db, card, "testing", day=5, state=IN_PROGRESS)  # day 4 waited in ready
+    f.move(db, card, "done", day=6)
+
+    assert lead_times(db, team.id) == {105: 5}
+    assert cycle_times(db, team.id) == {105: 4}
+
+
+def test_cards_not_in_done_have_no_cycle_time(db: Session) -> None:
+    team = f.make_team(db)
+    card = f.make_card(db, team, 106, 90)
+    f.move(db, card, "analysis", day=1, state=READY)
+
+    assert cycle_times(db, team.id) == {106: None}
 
 
 def test_money_counts_only_cards_in_done(db: Session) -> None:
@@ -242,15 +303,16 @@ def test_money_counts_only_cards_in_done(db: Session) -> None:
 
     row = db.execute(
         sa.text(
-            "SELECT done_cards, money_earned, avg_lead_time_days FROM team_results "
-            "WHERE team_id = :t"
+            "SELECT done_cards, money_earned, avg_lead_time_days, avg_cycle_time_days "
+            "FROM team_results WHERE team_id = :t"
         ),
         {"t": team.id},
     ).one()
 
     assert row.done_cards == 4
     assert row.money_earned == Decimal(330)
-    assert row.avg_lead_time_days == Decimal("4.5")
+    assert row.avg_lead_time_days == Decimal("3.5")  # (4 + 2 + 7 + 1) / 4
+    assert row.avg_cycle_time_days == Decimal("3.5")
     assert lead_times(db, team.id)[106] is None
 
 
@@ -324,7 +386,7 @@ def test_a_card_moved_back_out_of_done_earns_nothing_until_it_is_done_again(db: 
 
     f.move(db, card, "done", day=6)
 
-    assert flow(db, card.id) == (1, 6, 6)
+    assert flow(db, card.id) == (1, 6, 5)  # Done day 6 minus pull day 1
     assert results(db, team.id) == (1, Decimal(100))
 
 
@@ -338,7 +400,7 @@ def test_a_card_returned_to_the_backlog_counts_from_its_next_pull(db: Session) -
 
     f.play_to_done(db, card, pulled=2, done=4)
 
-    assert flow(db, card.id) == (2, 4, 3)
+    assert flow(db, card.id) == (2, 4, 2)
 
 
 def test_a_card_entering_the_board_directly_is_pulled_on_that_day(db: Session) -> None:
@@ -354,7 +416,7 @@ def test_a_card_entering_the_board_directly_is_pulled_on_that_day(db: Session) -
 
     f.move(db, card, "done", day=8)
 
-    assert flow(db, card.id) == (7, 8, 2)
+    assert flow(db, card.id) == (7, 8, 1)
 
 
 def daily_states(db: Session, card_id: uuid.UUID) -> list[tuple[int, str, str | None]]:

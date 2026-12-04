@@ -7,9 +7,11 @@ import type {
   EventProposal,
   RetroDraft,
   CardFlow,
+  CycleTimeDefinition,
   GameEvent,
   GameSession,
   JoinResponse,
+  LeadTimeConvention,
   MoveResult,
   SpendResult,
   Team,
@@ -39,7 +41,13 @@ export const api = {
   login: (body: Credentials) => post<TokenResponse>("/auth/login", body, false),
 
   listSessions: (signal?: AbortSignal) => get<GameSession[]>("/sessions", signal),
-  createSession: (name: string) => post<GameSession>("/sessions", { name }),
+  createSession: (
+    name: string,
+    conventions: {
+      lead_time_convention: LeadTimeConvention;
+      cycle_time_definition: CycleTimeDefinition;
+    },
+  ) => post<GameSession>("/sessions", { name, ...conventions }),
   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
   listTeams: (sessionId: string, signal?: AbortSignal) =>
     get<Team[]>(`/sessions/${sessionId}/teams`, signal),

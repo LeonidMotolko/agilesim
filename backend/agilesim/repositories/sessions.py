@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
@@ -56,10 +57,19 @@ class SessionRepository:
         )
 
     def add(
-        self, facilitator_id: uuid.UUID, scenario_id: uuid.UUID, name: str, join_code: str
+        self,
+        facilitator_id: uuid.UUID,
+        scenario_id: uuid.UUID,
+        name: str,
+        join_code: str,
+        **settings: Any,
     ) -> GameSession:
         game = GameSession(
-            facilitator_id=facilitator_id, scenario_id=scenario_id, name=name, join_code=join_code
+            facilitator_id=facilitator_id,
+            scenario_id=scenario_id,
+            name=name,
+            join_code=join_code,
+            **settings,
         )
         self._session.add(game)
         self._session.flush()

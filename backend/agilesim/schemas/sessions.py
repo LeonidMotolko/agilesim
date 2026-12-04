@@ -6,12 +6,26 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from agilesim.core.constants import JOIN_CODE_LENGTH
-from agilesim.db.enums import LeadTimeConvention, ParticipantRole, SessionStatus
+from agilesim.db.enums import (
+    CycleTimeDefinition,
+    LeadTimeConvention,
+    ParticipantRole,
+    SessionStatus,
+)
 from agilesim.schemas.auth import DisplayName
 
 
 class SessionCreate(BaseModel):
     name: DisplayName
+    lead_time_convention: LeadTimeConvention = Field(
+        default=LeadTimeConvention.DIFFERENCE,
+        description="difference: Done day minus pull day; inclusive: the pull day counts too (+1)",
+    )
+    cycle_time_definition: CycleTimeDefinition = Field(
+        default=CycleTimeDefinition.ACTIVE,
+        description="active: without the days a card waited in a ready state; "
+        "elapsed: equal to Lead Time",
+    )
 
 
 class SessionOut(BaseModel):
@@ -24,6 +38,7 @@ class SessionOut(BaseModel):
     current_day: int
     wip_limits_enabled: bool
     lead_time_convention: LeadTimeConvention
+    cycle_time_definition: CycleTimeDefinition
     started_at: datetime | None
     finished_at: datetime | None
 

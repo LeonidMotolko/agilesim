@@ -16,7 +16,7 @@ from agilesim.core.errors import (
     NotFoundError,
     RuleViolationError,
 )
-from agilesim.db.enums import SessionStatus
+from agilesim.db.enums import CycleTimeDefinition, LeadTimeConvention, SessionStatus
 from agilesim.db.models import GameSession, Participant, Team
 from agilesim.repositories.sessions import (
     ParticipantRepository,
@@ -40,7 +40,14 @@ class SessionService:
 
     # ------------------------------------------------------------------ facilitator use cases
 
-    def create(self, facilitator_id: uuid.UUID, name: str) -> GameSession:
+    def create(
+        self,
+        facilitator_id: uuid.UUID,
+        name: str,
+        lead_time_convention: LeadTimeConvention = LeadTimeConvention.DIFFERENCE,
+        cycle_time_definition: CycleTimeDefinition = CycleTimeDefinition.ACTIVE,
+    ) -> GameSession:
+        """A new session in the lobby; the metric conventions are fixed for the whole game."""
         scenario = self._games.latest_scenario(SCENARIO_CODE)
         if scenario is None:
             msg = f"Scenario {SCENARIO_CODE!r} is not loaded"
@@ -50,7 +57,14 @@ class SessionService:
             if self._games.join_code_exists(join_code):
                 continue
             try:
-                game = self._games.add(facilitator_id, scenario.id, name, join_code)
+                game = self._games.add(
+                    facilitator_id,
+                    scenario.id,
+                    name,
+                    join_code,
+                    lead_time_convention=lead_time_convention,
+                    cycle_time_definition=cycle_time_definition,
+                )
                 self._session.commit()
             except IntegrityError:  # another request took the code between check and insert
                 self._session.rollback()

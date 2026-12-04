@@ -650,5 +650,95 @@ UPDATE scenario_events SET description = 'Pull the three most valuable cards fro
 
 UPDATE alembic_version SET version_num='0006' WHERE alembic_version.version_num = '0005';
 
+-- Running upgrade 0006 -> 0007
+
+ALTER TABLE game_sessions ALTER COLUMN lead_time_convention SET DEFAULT 'difference';
+
+ALTER TABLE game_sessions ADD COLUMN cycle_time_definition VARCHAR(7) DEFAULT 'active' NOT NULL;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_cycle_time_definition_valid CHECK (cycle_time_definition IN ('active', 'elapsed'));
+
+CREATE OR REPLACE VIEW card_flow AS
+WITH moves AS (
+    SELECT m.card_id,
+           (array_agg(m.day ORDER BY m.id DESC) FILTER (
+               WHERE (m.from_stage_id IS NULL OR fs.kind = 'backlog') AND ts.kind <> 'backlog'
+           ))[1] AS last_pull_day,
+           (array_agg(m.day ORDER BY m.id DESC) FILTER (
+               WHERE ts.kind = 'done' AND fs.kind IS DISTINCT FROM 'done'
+           ))[1] AS last_done_day
+      FROM card_movements m
+      LEFT JOIN scenario_stages fs ON fs.id = m.from_stage_id
+      JOIN scenario_stages ts ON ts.id = m.to_stage_id
+     GROUP BY m.card_id
+),
+flow AS (
+    SELECT c.id AS card_id,
+           c.team_id,
+           c.scenario_card_id,
+           CASE WHEN cs.kind <> 'backlog' THEN mv.last_pull_day END AS pulled_day,
+           CASE WHEN cs.kind = 'done' THEN mv.last_done_day END AS done_day
+      FROM cards c
+      JOIN scenario_stages cs ON cs.id = c.stage_id
+      LEFT JOIN moves mv ON mv.card_id = c.id
+)
+SELECT f.card_id,
+       f.team_id,
+       t.session_id,
+       sc.number AS card_number,
+       sc.title,
+       sc.value,
+       sc.is_emergency,
+       f.pulled_day,
+       f.done_day,
+       CASE
+           WHEN f.pulled_day IS NOT NULL AND f.done_day IS NOT NULL
+           THEN f.done_day - f.pulled_day
+                + CASE gs.lead_time_convention WHEN 'inclusive' THEN 1 ELSE 0 END
+       END AS lead_time_days,
+       CASE
+           WHEN f.pulled_day IS NOT NULL AND f.done_day IS NOT NULL
+           THEN CAST(f.done_day - f.pulled_day
+                     + CASE gs.lead_time_convention WHEN 'inclusive' THEN 1 ELSE 0 END
+                     - CASE gs.cycle_time_definition WHEN 'active' THEN waiting.days ELSE 0 END
+                     AS integer)
+       END AS cycle_time_days
+  FROM flow f
+  JOIN teams t ON t.id = f.team_id
+  JOIN game_sessions gs ON gs.id = t.session_id
+  JOIN scenario_cards sc ON sc.id = f.scenario_card_id
+  LEFT JOIN LATERAL (
+       SELECT count(*) AS days
+         FROM generate_series(CAST(f.pulled_day AS integer) + 1,
+                              CAST(f.done_day AS integer) - 1) AS d(day)
+        WHERE EXISTS (
+              SELECT 1
+                FROM (SELECT m.day, m.to_state
+                        FROM card_movements m
+                       WHERE m.card_id = f.card_id AND m.day <= d.day
+                       ORDER BY m.id DESC
+                       LIMIT 1) AS latest
+               WHERE latest.day < d.day AND latest.to_state = 'ready')
+       ) AS waiting ON true;
+
+CREATE OR REPLACE VIEW team_results AS
+SELECT t.id AS team_id,
+       t.session_id,
+       t.name AS team_name,
+       count(f.card_id) FILTER (WHERE f.done_day IS NOT NULL) AS done_cards,
+       COALESCE(sum(f.value) FILTER (WHERE f.done_day IS NOT NULL), 0) AS money_earned,
+       round(avg(f.lead_time_days) FILTER (WHERE f.done_day IS NOT NULL), 2) AS avg_lead_time_days,
+       rank() OVER (
+           PARTITION BY t.session_id
+           ORDER BY COALESCE(sum(f.value) FILTER (WHERE f.done_day IS NOT NULL), 0) DESC
+       ) AS money_rank,
+       round(avg(f.cycle_time_days) FILTER (WHERE f.done_day IS NOT NULL), 2)
+           AS avg_cycle_time_days
+  FROM teams t
+  LEFT JOIN card_flow f ON f.team_id = t.id
+ GROUP BY t.id, t.session_id, t.name;
+
+UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
+
 COMMIT;
 

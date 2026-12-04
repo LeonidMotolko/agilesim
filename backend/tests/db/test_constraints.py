@@ -442,6 +442,10 @@ INVALID_STATEMENTS = [
         "ck_game_sessions_lead_time_convention_valid",
         "UPDATE game_sessions SET lead_time_convention = 'x'",
     ),
+    (
+        "ck_game_sessions_cycle_time_definition_valid",
+        "UPDATE game_sessions SET cycle_time_definition = 'x'",
+    ),
     ("ck_game_sessions_current_day_non_negative", "UPDATE game_sessions SET current_day = -1"),
     (
         "ck_game_sessions_finished_after_started",
