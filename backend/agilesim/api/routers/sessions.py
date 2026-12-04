@@ -29,7 +29,10 @@ def create_session(
     body: SessionCreate, facilitator: CurrentFacilitator, service: SessionServiceDep
 ) -> SessionOut:
     """Create a Startup Flow session; the response carries the join code for the players."""
-    return SessionOut.model_validate(service.create(facilitator.id, body.name))
+    game = service.create(
+        facilitator.id, body.name, body.lead_time_convention, body.cycle_time_definition
+    )
+    return SessionOut.model_validate(game)
 
 
 @router.get("/sessions")

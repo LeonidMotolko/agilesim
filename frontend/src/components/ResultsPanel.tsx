@@ -40,6 +40,12 @@ export const RESULT_COLUMNS: Column<TeamResult>[] = [
     render: (row) => row.avg_lead_time_days ?? "–",
     sortValue: (row) => row.avg_lead_time_days,
   },
+  {
+    key: "cycle",
+    header: "Avg Cycle Time (days)",
+    render: (row) => row.avg_cycle_time_days ?? "–",
+    sortValue: (row) => row.avg_cycle_time_days,
+  },
 ];
 
 export function ResultsPanel({ sessionId }: { sessionId: string }) {

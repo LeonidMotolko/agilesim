@@ -25,6 +25,11 @@ export interface JoinResponse {
 
 export type SessionStatus = "lobby" | "running" | "paused" | "finished";
 
+/** "difference": Done day minus pull day (default); "inclusive": the pull day counts too. */
+export type LeadTimeConvention = "difference" | "inclusive";
+/** "active": without the days a card waited in a ready state (default); "elapsed": = Lead Time. */
+export type CycleTimeDefinition = "active" | "elapsed";
+
 export interface GameSession {
   id: string;
   name: string;
@@ -32,7 +37,8 @@ export interface GameSession {
   status: SessionStatus;
   current_day: number;
   wip_limits_enabled: boolean;
-  lead_time_convention: "inclusive" | "difference";
+  lead_time_convention: LeadTimeConvention;
+  cycle_time_definition: CycleTimeDefinition;
   started_at: string | null;
   finished_at: string | null;
 }
@@ -100,6 +106,7 @@ export interface TeamResult {
   done_cards: number;
   money_earned: number;
   avg_lead_time_days: number | null;
+  avg_cycle_time_days: number | null;
   money_rank: number;
 }
 
@@ -110,6 +117,7 @@ export interface CardFlow {
   pulled_day: number | null;
   done_day: number | null;
   lead_time_days: number | null;
+  cycle_time_days: number | null;
 }
 
 export type EventStatus = "proposed" | "confirmed" | "applied" | "dismissed";

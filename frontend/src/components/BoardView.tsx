@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { type DragEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { STAGES, WORK_STAGES, nextStage, stageLabel } from "../constants";
 import type { Board, Card, WipCounter } from "../types/api";
@@ -14,6 +14,8 @@ interface BoardViewProps {
 
 const MAX_SQUARES = 5;
 const LANDING_MS = 520;
+/** The data type a dragged card carries; other drags (text, files) are not accepted. */
+const DRAG_TYPE = "application/x-agilesim-card";
 
 function isWorkStage(code: string): boolean {
   return WORK_STAGES.some((stage) => stage === code);
@@ -110,18 +112,32 @@ function CardTile({
   onSelect,
   selected,
   busy,
+  dragging,
+  onDragStart,
+  onDragEnd,
 }: {
   card: Card;
   onMove?: (card: Card, target: string) => void;
   onSelect?: (card: Card) => void;
   selected: boolean;
   busy: boolean;
+  dragging: boolean;
+  onDragStart: (card: Card, event: DragEvent<HTMLLIElement>) => void;
+  onDragEnd: () => void;
 }) {
   const target = nextStage(card.stage);
   const label = target === null ? null : stageLabel(target);
+  // A card can be dragged only by a player, only forward, and not while a move is being sent.
+  const draggable = onMove !== undefined && target !== null && !busy;
   const classes = ["card", `stage-${card.stage}`];
   if (selected) {
     classes.push("card-selected");
+  }
+  if (draggable) {
+    classes.push("card-draggable");
+  }
+  if (dragging) {
+    classes.push("card-dragging");
   }
   if (card.is_emergency) {
     classes.push("card-urgent");
@@ -130,7 +146,14 @@ function CardTile({
     classes.push("card-blocked");
   }
   return (
-    <li className={classes.join(" ")} data-card-id={card.id}>
+    <li
+      className={classes.join(" ")}
+      data-card-id={card.id}
+      draggable={draggable}
+      onDragStart={draggable ? (event) => onDragStart(card, event) : undefined}
+      onDragEnd={draggable ? onDragEnd : undefined}
+      title={draggable && label !== null ? `Drag to ${label}, or use the button` : undefined}
+    >
       <div className="card-head">
         <strong>ID-{card.number}</strong>
         <span className="card-value">${card.value}</span>
@@ -203,16 +226,70 @@ export function BoardView({
   busy = false,
 }: BoardViewProps) {
   const boardRef = useLandingAnimation(board);
+  // The card being dragged and the column under the pointer. A card moves one column forward,
+  // so only that column accepts the drop; the server still checks the rules (WIP, work left).
+  const [dragged, setDragged] = useState<Card | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const dropTarget = dragged === null ? null : nextStage(dragged.stage);
+
+  function startDrag(card: Card, event: DragEvent<HTMLLIElement>) {
+    // Some browsers start a drag only when data is set.
+    event.dataTransfer.setData(DRAG_TYPE, card.id);
+    event.dataTransfer.setData("text/plain", `ID-${card.number}`);
+    event.dataTransfer.effectAllowed = "move";
+    setDragged(card);
+  }
+
+  function endDrag() {
+    setDragged(null);
+    setOver(null);
+  }
+
+  function accepts(stage: string, event: DragEvent<HTMLElement>): boolean {
+    return (
+      dragged !== null &&
+      stage === dropTarget &&
+      Array.from(event.dataTransfer.types).includes(DRAG_TYPE)
+    );
+  }
+
   return (
     <div className="board" aria-label="Board" ref={boardRef}>
       {STAGES.map((stage) => {
         const cards = board.cards.filter((card) => card.stage === stage.code);
         const counter = board.wip.find((item) => item.stage === stage.code);
+        const columnClasses = ["column", `stage-${stage.code}`];
+        if (dropTarget === stage.code) {
+          columnClasses.push("column-drop");
+        }
+        if (dropTarget === stage.code && over === stage.code) {
+          columnClasses.push("column-drop-over");
+        }
         return (
           <section
             key={stage.code}
-            className={`column stage-${stage.code}`}
+            className={columnClasses.join(" ")}
             aria-label={stage.label}
+            onDragOver={(event) => {
+              if (accepts(stage.code, event)) {
+                event.preventDefault(); // allows the drop
+                event.dataTransfer.dropEffect = "move";
+                setOver(stage.code);
+              }
+            }}
+            onDragLeave={(event) => {
+              const next = event.relatedTarget;
+              if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+                setOver((current) => (current === stage.code ? null : current));
+              }
+            }}
+            onDrop={(event) => {
+              if (dragged !== null && onMove !== undefined && accepts(stage.code, event)) {
+                event.preventDefault();
+                onMove(dragged, stage.code);
+              }
+              endDrag();
+            }}
           >
             <div className="column-head">
               <h3>{stage.label}</h3>
@@ -223,7 +300,14 @@ export function BoardView({
               />
             </div>
             <ul className="column-body">
-              {cards.length === 0 ? <li className="column-empty">Nothing here yet</li> : null}
+              {dropTarget === stage.code ? (
+                <li className="column-drop-hint" aria-hidden="true">
+                  Drop ID-{dragged?.number} here
+                </li>
+              ) : null}
+              {cards.length === 0 && dropTarget !== stage.code ? (
+                <li className="column-empty">Nothing here yet</li>
+              ) : null}
               {cards.map((card) => (
                 <CardTile
                   key={card.id}
@@ -232,6 +316,9 @@ export function BoardView({
                   onSelect={onSelect}
                   selected={selectedCardId === card.id}
                   busy={busy}
+                  dragging={dragged?.id === card.id}
+                  onDragStart={startDrag}
+                  onDragEnd={endDrag}
                 />
               ))}
             </ul>

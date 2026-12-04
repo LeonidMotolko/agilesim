@@ -81,12 +81,22 @@ spend the whole Development roll on refactoring; later Development rolls get +1 
 table). Day 7 "Critical bug": the emergency card enters. The facilitator can add own events
 and the AI assistant can propose events; such events have no automatic effect.
 
-## Metrics: Lead Time
+## Metrics: Lead Time and Cycle Time
 
 Lead Time of a card is the number of days from the day it was pulled out of the backlog to the
-day it reached Done, counting both days (Done day minus pull day plus 1). A card pulled on day 2
-and finished on day 4 has a Lead Time of 3 days. Average Lead Time is computed over the cards in
-Done only. Long Lead Times usually mean too much work started at once.
+day it reached Done: by default Done day minus pull day, so a card pulled on day 2 and finished
+on day 4 has a Lead Time of 2 days. The facilitator can choose, when creating the session, to
+count the pull day too (+1, the "inclusive" convention), which gives 3 days for the same card;
+the session overview names the convention in use. Cards on the start board count from day 1.
+
+Cycle Time leaves out the days a card only waited: a day on which the card did not move and
+stayed in a "ready" state since an earlier day. A card in Analysis on day 1 (ready the same day),
+waiting on days 2 and 3, in Development on day 4, in Testing on day 5 and Done on day 6 has a
+Lead Time of 5 and a Cycle Time of 3. The facilitator can also choose "elapsed", which makes
+Cycle Time equal to Lead Time. The difference between the two shows how long cards wait.
+
+Average Lead Time and average Cycle Time are computed over the cards in Done only. Long Lead
+Times usually mean too much work started at once.
 
 ## Metrics: money and rank
 

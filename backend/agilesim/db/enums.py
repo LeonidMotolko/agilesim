@@ -25,8 +25,13 @@ class EventEffect(StrEnum):
 
 
 class LeadTimeConvention(StrEnum):
-    INCLUSIVE = "inclusive"  # Done day - pull day + 1 (default, Q17)
-    DIFFERENCE = "difference"  # Done day - pull day
+    INCLUSIVE = "inclusive"  # Done day - pull day + 1
+    DIFFERENCE = "difference"  # Done day - pull day (default, US-19)
+
+
+class CycleTimeDefinition(StrEnum):
+    ACTIVE = "active"  # Lead Time without the days spent waiting in "ready" (default, Q17)
+    ELAPSED = "elapsed"  # equal to Lead Time
 
 
 class SessionStatus(StrEnum):

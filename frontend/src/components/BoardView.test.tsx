@@ -31,6 +31,20 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
   };
 }
 
+/** jsdom has no DataTransfer; the board only sets data and reads the types. */
+function fakeDataTransfer() {
+  const data = new Map<string, string>();
+  return {
+    setData: (type: string, value: string) => data.set(type, value),
+    getData: (type: string) => data.get(type) ?? "",
+    get types() {
+      return Array.from(data.keys());
+    },
+    effectAllowed: "all",
+    dropEffect: "none",
+  };
+}
+
 describe("BoardView", () => {
   afterEach(() => {
     delete (HTMLElement.prototype as { animate?: unknown }).animate;
@@ -84,6 +98,54 @@ describe("BoardView", () => {
 
     rerender(<BoardView board={boardOf(cards, { wip_limits_enabled: true })} />);
     expect(container.querySelector(".wip-over")).not.toBeNull();
+  });
+
+  it("moves a card dragged onto the next column", () => {
+    const onMove = vi.fn();
+    render(<BoardView board={boardOf([card()])} onMove={onMove} onSelect={vi.fn()} />);
+    const tile = screen.getByText("ID-101").closest("li");
+    expect(tile).toHaveAttribute("draggable", "true");
+    const dataTransfer = fakeDataTransfer();
+
+    fireEvent.dragStart(tile as HTMLElement, { dataTransfer });
+    const development = screen.getByLabelText("Development");
+    expect(development).toHaveClass("column-drop");
+    expect(within(development).getByText("Drop ID-101 here")).toBeInTheDocument();
+    fireEvent.dragOver(development, { dataTransfer });
+    expect(development).toHaveClass("column-drop-over");
+    fireEvent.drop(development, { dataTransfer });
+
+    expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), "development");
+    expect(development).not.toHaveClass("column-drop");
+  });
+
+  it("accepts a dragged card only in the next column", () => {
+    const onMove = vi.fn();
+    render(<BoardView board={boardOf([card()])} onMove={onMove} onSelect={vi.fn()} />);
+    const dataTransfer = fakeDataTransfer();
+
+    const tile = screen.getByText("ID-101").closest("li") as HTMLElement;
+    fireEvent.dragStart(tile, { dataTransfer });
+    expect(screen.getByLabelText("Testing")).not.toHaveClass("column-drop");
+    fireEvent.drop(screen.getByLabelText("Testing"), { dataTransfer });
+    fireEvent.dragStart(tile, { dataTransfer });
+    fireEvent.drop(screen.getByLabelText("Backlog"), { dataTransfer });
+
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("does not let a viewer, a card in Done or a busy board drag", () => {
+    const done = card({ id: "c2", number: 102, stage: "done", squares_left: {} });
+    const { rerender } = render(<BoardView board={boardOf([card(), done])} />);
+    expect(screen.getByText("ID-101").closest("li")).toHaveAttribute("draggable", "false");
+
+    rerender(<BoardView board={boardOf([card(), done])} onMove={vi.fn()} onSelect={vi.fn()} />);
+    expect(screen.getByText("ID-102").closest("li")).toHaveAttribute("draggable", "false");
+
+    rerender(
+      <BoardView board={boardOf([card(), done])} onMove={vi.fn()} onSelect={vi.fn()} busy />,
+    );
+    expect(screen.getByText("ID-101").closest("li")).toHaveAttribute("draggable", "false");
   });
 
   it("animates a card that arrives in another column, but not the first render", () => {
