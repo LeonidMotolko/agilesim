@@ -7,13 +7,19 @@ import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from tests.api.conftest import register_facilitator
-from tests.api.test_game import Game
+from tests.api.test_game import Game, new_game
 
 pytestmark = pytest.mark.db
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@pytest.fixture
+def game(client: TestClient, db: Session) -> Game:
+    return new_game(client, db)
 
 
 def play_card_six_to_done(game: Game, dice: list[int]) -> None:
