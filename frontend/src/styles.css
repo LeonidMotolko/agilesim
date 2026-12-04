@@ -828,6 +828,15 @@ tbody tr:hover {
   flex: 1 1 320px;
 }
 
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  color: var(--muted);
+}
+
 /* asked before a day closes with an open event or without the Round 2 WIP limits */
 .close-check {
   flex-basis: 100%;

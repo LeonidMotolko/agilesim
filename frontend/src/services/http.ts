@@ -79,3 +79,47 @@ export async function request<T>(
   }
   return payload as T;
 }
+
+/** A file from the API (the log export), with the name the server gave it. */
+export interface DownloadedFile {
+  blob: Blob;
+  filename: string;
+}
+
+/** GET a file with the access token; a plain link cannot send the token. */
+export async function download(path: string, fallbackName: string): Promise<DownloadedFile> {
+  const token = getAuth()?.token ?? null;
+  const headers: Record<string, string> = {};
+  if (token !== null) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { method: "GET", headers });
+  } catch {
+    throw new ApiError(0, "network_error", "Cannot reach the server");
+  }
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.status === 401 && token !== null) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    }
+    throw toApiError(response.status, payload);
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return { blob: await response.blob(), filename: match?.[1] ?? fallbackName };
+}
+
+/** Hand a downloaded file to the browser, which saves it like a normal download. */
+export function saveFile({ blob, filename }: DownloadedFile): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Revoked later: some browsers start reading the file only after click() returns.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setAuth } from "./authStorage";
-import { ApiError, UNAUTHORIZED_EVENT, request } from "./http";
+import { ApiError, UNAUTHORIZED_EVENT, download, request } from "./http";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -98,5 +98,53 @@ describe("request", () => {
 
     expect(listener).not.toHaveBeenCalled();
     window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+  });
+});
+
+describe("download", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setAuth(null);
+  });
+
+  it("sends the access token and keeps the file name of the server", async () => {
+    setAuth({ token: "secret", role: "facilitator", participant: null, rejoinToken: null });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response("team,day\r\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv",
+          "Content-Disposition": 'attachment; filename="Group_1_ABC123_log.csv"',
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const file = await download("/sessions/s1/export.csv", "log.csv");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/sessions/s1/export.csv",
+      expect.objectContaining({ headers: { Authorization: "Bearer secret" } }),
+    );
+    expect(file.filename).toBe("Group_1_ABC123_log.csv");
+    expect(await file.blob.text()).toBe("team,day\r\n");
+  });
+
+  it("uses the fallback name and turns an error answer into an ApiError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response("x", { status: 200 }))
+        .mockResolvedValueOnce(
+          jsonResponse({ error: { code: "forbidden", message: "Not yours" } }, 403),
+        ),
+    );
+
+    expect((await download("/a", "log.csv")).filename).toBe("log.csv");
+    await expect(download("/b", "log.csv")).rejects.toMatchObject({
+      status: 403,
+      message: "Not yours",
+    });
   });
 });

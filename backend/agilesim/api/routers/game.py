@@ -2,12 +2,13 @@
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from agilesim.api.deps import (
     CurrentFacilitator,
     CurrentParticipant,
     CurrentPrincipal,
+    ExportServiceDep,
     GameServiceDep,
 )
 from agilesim.schemas.game import (
@@ -75,6 +76,41 @@ def session_results(
 def get_board(team_id: uuid.UUID, caller: CurrentPrincipal, service: GameServiceDep) -> BoardOut:
     """The board of a team: cards, WIP counters and today's dice."""
     return service.board(team_id, caller.id, caller.role)
+
+
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _download(content: bytes | str, media_type: str, filename: str) -> Response:
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return Response(content=content, media_type=media_type, headers=headers)
+
+
+@router.get(
+    "/sessions/{session_id}/export.xlsx",
+    response_class=Response,
+    responses={200: {"content": {XLSX_TYPE: {}}}},
+)
+def export_xlsx(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: ExportServiceDep
+) -> Response:
+    """The log in the layout of the supervisor's logging table: a sheet per team (US-18)."""
+    filename, content = service.xlsx(session_id, facilitator.id)
+    return _download(content, XLSX_TYPE, filename)
+
+
+@router.get(
+    "/sessions/{session_id}/export.csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}}},
+)
+def export_csv(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: ExportServiceDep
+) -> Response:
+    """One row per logged movement (US-17 columns), for every team of the session (US-18)."""
+    filename, content = service.csv(session_id, facilitator.id)
+    # The byte order mark lets Excel read the UTF-8 names (such as Cyrillic ones) correctly.
+    return _download("\ufeff" + content, "text/csv; charset=utf-8", filename)
 
 
 @router.get("/teams/{team_id}/flow")

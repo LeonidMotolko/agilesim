@@ -253,6 +253,28 @@ class GameRepository:
         )
         return [dict(row._mapping) for row in rows]
 
+    def movements_for_session(self, session_id: uuid.UUID) -> list[dict[str, Any]]:
+        """Every logged movement of the session, oldest first, with names instead of ids."""
+        rows = self._session.execute(
+            sa.text(
+                "SELECT m.id, m.team_id, t.name AS team_name, m.day, m.occurred_at, "
+                "sc.number AS card_number, fs.code AS from_stage, fs.name AS from_stage_name, "
+                "m.from_state, ts.code AS to_stage, ts.name AS to_stage_name, m.to_state, "
+                "p.display_name AS participant_name, m.actor_facilitator_id, m.request_id, "
+                "m.is_manual, m.comment "
+                "FROM card_movements m "
+                "JOIN teams t ON t.id = m.team_id "
+                "JOIN cards c ON c.id = m.card_id "
+                "JOIN scenario_cards sc ON sc.id = c.scenario_card_id "
+                "LEFT JOIN scenario_stages fs ON fs.id = m.from_stage_id "
+                "JOIN scenario_stages ts ON ts.id = m.to_stage_id "
+                "LEFT JOIN participants p ON p.id = m.actor_participant_id "
+                "WHERE t.session_id = :session_id ORDER BY m.id"
+            ),
+            {"session_id": session_id},
+        )
+        return [dict(row._mapping) for row in rows]
+
     # ------------------------------------------------------------------ events and blocks
 
     def backlog_cards(
