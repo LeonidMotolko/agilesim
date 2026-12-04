@@ -1,0 +1,1015 @@
+diff --git a/backend/agilesim/api/routers/sessions.py b/backend/agilesim/api/routers/sessions.py
+index 4db81f6..8247520 100644
+--- a/backend/agilesim/api/routers/sessions.py
++++ b/backend/agilesim/api/routers/sessions.py
+@@ -29,7 +29,10 @@ def create_session(
+     body: SessionCreate, facilitator: CurrentFacilitator, service: SessionServiceDep
+ ) -> SessionOut:
+     """Create a Startup Flow session; the response carries the join code for the players."""
+-    return SessionOut.model_validate(service.create(facilitator.id, body.name))
++    game = service.create(
++        facilitator.id, body.name, body.lead_time_convention, body.cycle_time_definition
++    )
++    return SessionOut.model_validate(game)
+ 
+ 
+ @router.get("/sessions")
+diff --git a/backend/agilesim/assistant/knowledge/startup_flow.md b/backend/agilesim/assistant/knowledge/startup_flow.md
+index b32c505..38082eb 100644
+--- a/backend/agilesim/assistant/knowledge/startup_flow.md
++++ b/backend/agilesim/assistant/knowledge/startup_flow.md
+@@ -81,12 +81,22 @@ spend the whole Development roll on refactoring; later Development rolls get +1
+ table). Day 7 "Critical bug": the emergency card enters. The facilitator can add own events
+ and the AI assistant can propose events; such events have no automatic effect.
+ 
+-## Metrics: Lead Time
++## Metrics: Lead Time and Cycle Time
+ 
+ Lead Time of a card is the number of days from the day it was pulled out of the backlog to the
+-day it reached Done, counting both days (Done day minus pull day plus 1). A card pulled on day 2
+-and finished on day 4 has a Lead Time of 3 days. Average Lead Time is computed over the cards in
+-Done only. Long Lead Times usually mean too much work started at once.
++day it reached Done: by default Done day minus pull day, so a card pulled on day 2 and finished
++on day 4 has a Lead Time of 2 days. The facilitator can choose, when creating the session, to
++count the pull day too (+1, the "inclusive" convention), which gives 3 days for the same card;
++the session overview names the convention in use. Cards on the start board count from day 1.
++
++Cycle Time leaves out the days a card only waited: a day on which the card did not move and
++stayed in a "ready" state since an earlier day. A card in Analysis on day 1 (ready the same day),
++waiting on days 2 and 3, in Development on day 4, in Testing on day 5 and Done on day 6 has a
++Lead Time of 5 and a Cycle Time of 3. The facilitator can also choose "elapsed", which makes
++Cycle Time equal to Lead Time. The difference between the two shows how long cards wait.
++
++Average Lead Time and average Cycle Time are computed over the cards in Done only. Long Lead
++Times usually mean too much work started at once.
+ 
+ ## Metrics: money and rank
+ 
+diff --git a/backend/agilesim/assistant/tools.py b/backend/agilesim/assistant/tools.py
+index 4f4f0a9..034aad1 100644
+--- a/backend/agilesim/assistant/tools.py
++++ b/backend/agilesim/assistant/tools.py
+@@ -183,6 +183,8 @@ class SessionTools:
+             "day": game.current_day,
+             "days": GAME_DAYS,
+             "wip_limits_enabled": game.wip_limits_enabled,
++            "lead_time_convention": game.lead_time_convention.value,
++            "cycle_time_definition": game.cycle_time_definition.value,
+             "wip_limits": {s.code: layout.limits.get(s.id) for s in layout.work_stages()},
+             "teams": [team.name for team in self._team_list()],
+             "events": [
+@@ -213,6 +215,7 @@ class SessionTools:
+             "cards_done": int(result["done_cards"]) if result else 0,
+             "money_earned": number(result["money_earned"]) if result else 0,
+             "avg_lead_time_days": number(result["avg_lead_time_days"]) if result else None,
++            "avg_cycle_time_days": number(result["avg_cycle_time_days"]) if result else None,
+             "rank": int(result["money_rank"]) if result else None,
+             "cards_per_stage": by_stage,
+             "wip": [{"stage": w.stage, "cards": w.count, "limit": w.limit} for w in board.wip],
+@@ -246,6 +249,7 @@ class SessionTools:
+                     "pulled_day": row.pulled_day,
+                     "done_day": row.done_day,
+                     "lead_time_days": row.lead_time_days,
++                    "cycle_time_days": row.cycle_time_days,
+                 }
+                 for row in flow
+                 if row.pulled_day is not None
+diff --git a/backend/agilesim/db/enums.py b/backend/agilesim/db/enums.py
+index a0d5ce9..62f6a81 100644
+--- a/backend/agilesim/db/enums.py
++++ b/backend/agilesim/db/enums.py
+@@ -25,8 +25,13 @@ class EventEffect(StrEnum):
+ 
+ 
+ class LeadTimeConvention(StrEnum):
+-    INCLUSIVE = "inclusive"  # Done day - pull day + 1 (default, Q17)
+-    DIFFERENCE = "difference"  # Done day - pull day
++    INCLUSIVE = "inclusive"  # Done day - pull day + 1
++    DIFFERENCE = "difference"  # Done day - pull day (default, US-19)
++
++
++class CycleTimeDefinition(StrEnum):
++    ACTIVE = "active"  # Lead Time without the days spent waiting in "ready" (default, Q17)
++    ELAPSED = "elapsed"  # equal to Lead Time
+ 
+ 
+ class SessionStatus(StrEnum):
+diff --git a/backend/agilesim/db/migrations/versions/0007_cycle_time.py b/backend/agilesim/db/migrations/versions/0007_cycle_time.py
+new file mode 100644
+index 0000000..6e4d254
+--- /dev/null
++++ b/backend/agilesim/db/migrations/versions/0007_cycle_time.py
+@@ -0,0 +1,164 @@
++"""Lead Time and Cycle Time as the final business analysis defines them (US-19).
++
++* New sessions count Lead Time as "Done day minus pull day" (``difference``); a session can
++  still choose ``inclusive`` (+1). Existing sessions keep the convention they were played with.
++* ``game_sessions.cycle_time_definition``: ``active`` (default, Q17) leaves out the days a card
++  waited in a "ready" state; ``elapsed`` makes Cycle Time equal to Lead Time.
++* ``card_flow`` gains ``cycle_time_days`` and ``team_results`` gains ``avg_cycle_time_days``.
++  ``CREATE OR REPLACE VIEW`` keeps the existing columns and the grants of the views.
++
++A waiting day is a day between the pull and Done on which the card did not move and stayed in
++a "ready" state since an earlier day. Example of US-19: Analysis in progress on day 1 (ready
++the same day), ready on days 2 and 3, Development on day 4, Test on day 5, Done on day 6:
++Lead Time 5, Cycle Time 3.
++
++Revision ID: 0007
++Revises: 0006
++"""
++
++import importlib.util
++from collections.abc import Sequence
++from pathlib import Path
++from types import ModuleType
++
++from alembic import op
++
++revision: str = "0007"
++down_revision: str | None = "0006"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++SET_DIFFERENCE_DEFAULT = (
++    "ALTER TABLE game_sessions ALTER COLUMN lead_time_convention SET DEFAULT 'difference'"
++)
++SET_INCLUSIVE_DEFAULT = (
++    "ALTER TABLE game_sessions ALTER COLUMN lead_time_convention SET DEFAULT 'inclusive'"
++)
++ADD_CYCLE_TIME_DEFINITION = (
++    "ALTER TABLE game_sessions ADD COLUMN cycle_time_definition VARCHAR(7) "
++    "DEFAULT 'active' NOT NULL"
++)
++ADD_CYCLE_TIME_CHECK = (
++    "ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_cycle_time_definition_valid "
++    "CHECK (cycle_time_definition IN ('active', 'elapsed'))"
++)
++DROP_CYCLE_TIME_DEFINITION = "ALTER TABLE game_sessions DROP COLUMN cycle_time_definition"
++
++CARD_FLOW = """
++CREATE OR REPLACE VIEW card_flow AS
++WITH moves AS (
++    SELECT m.card_id,
++           (array_agg(m.day ORDER BY m.id DESC) FILTER (
++               WHERE (m.from_stage_id IS NULL OR fs.kind = 'backlog') AND ts.kind <> 'backlog'
++           ))[1] AS last_pull_day,
++           (array_agg(m.day ORDER BY m.id DESC) FILTER (
++               WHERE ts.kind = 'done' AND fs.kind IS DISTINCT FROM 'done'
++           ))[1] AS last_done_day
++      FROM card_movements m
++      LEFT JOIN scenario_stages fs ON fs.id = m.from_stage_id
++      JOIN scenario_stages ts ON ts.id = m.to_stage_id
++     GROUP BY m.card_id
++),
++flow AS (
++    SELECT c.id AS card_id,
++           c.team_id,
++           c.scenario_card_id,
++           CASE WHEN cs.kind <> 'backlog' THEN mv.last_pull_day END AS pulled_day,
++           CASE WHEN cs.kind = 'done' THEN mv.last_done_day END AS done_day
++      FROM cards c
++      JOIN scenario_stages cs ON cs.id = c.stage_id
++      LEFT JOIN moves mv ON mv.card_id = c.id
++)
++SELECT f.card_id,
++       f.team_id,
++       t.session_id,
++       sc.number AS card_number,
++       sc.title,
++       sc.value,
++       sc.is_emergency,
++       f.pulled_day,
++       f.done_day,
++       CASE
++           WHEN f.pulled_day IS NOT NULL AND f.done_day IS NOT NULL
++           THEN f.done_day - f.pulled_day
++                + CASE gs.lead_time_convention WHEN 'inclusive' THEN 1 ELSE 0 END
++       END AS lead_time_days,
++       CASE
++           WHEN f.pulled_day IS NOT NULL AND f.done_day IS NOT NULL
++           THEN CAST(f.done_day - f.pulled_day
++                     + CASE gs.lead_time_convention WHEN 'inclusive' THEN 1 ELSE 0 END
++                     - CASE gs.cycle_time_definition WHEN 'active' THEN waiting.days ELSE 0 END
++                     AS integer)
++       END AS cycle_time_days
++  FROM flow f
++  JOIN teams t ON t.id = f.team_id
++  JOIN game_sessions gs ON gs.id = t.session_id
++  JOIN scenario_cards sc ON sc.id = f.scenario_card_id
++  LEFT JOIN LATERAL (
++       SELECT count(*) AS days
++         FROM generate_series(CAST(f.pulled_day AS integer) + 1,
++                              CAST(f.done_day AS integer) - 1) AS d(day)
++        WHERE EXISTS (
++              SELECT 1
++                FROM (SELECT m.day, m.to_state
++                        FROM card_movements m
++                       WHERE m.card_id = f.card_id AND m.day <= d.day
++                       ORDER BY m.id DESC
++                       LIMIT 1) AS latest
++               WHERE latest.day < d.day AND latest.to_state = 'ready')
++       ) AS waiting ON true
++"""
++
++TEAM_RESULTS = """
++CREATE OR REPLACE VIEW team_results AS
++SELECT t.id AS team_id,
++       t.session_id,
++       t.name AS team_name,
++       count(f.card_id) FILTER (WHERE f.done_day IS NOT NULL) AS done_cards,
++       COALESCE(sum(f.value) FILTER (WHERE f.done_day IS NOT NULL), 0) AS money_earned,
++       round(avg(f.lead_time_days) FILTER (WHERE f.done_day IS NOT NULL), 2) AS avg_lead_time_days,
++       rank() OVER (
++           PARTITION BY t.session_id
++           ORDER BY COALESCE(sum(f.value) FILTER (WHERE f.done_day IS NOT NULL), 0) DESC
++       ) AS money_rank,
++       round(avg(f.cycle_time_days) FILTER (WHERE f.done_day IS NOT NULL), 2)
++           AS avg_cycle_time_days
++  FROM teams t
++  LEFT JOIN card_flow f ON f.team_id = t.id
++ GROUP BY t.id, t.session_id, t.name
++"""
++
++VIEWS = ("card_flow", "card_daily_state", "team_results")
++
++
++def _views_of_0002() -> ModuleType:
++    """The view definitions of migration 0002, to restore them on downgrade."""
++    path = Path(__file__).with_name("0002_database_logic.py")
++    spec = importlib.util.spec_from_file_location("migration_0002", path)
++    if spec is None or spec.loader is None:
++        msg = f"Cannot load {path}"
++        raise RuntimeError(msg)
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++def upgrade() -> None:
++    op.execute(SET_DIFFERENCE_DEFAULT)
++    op.execute(ADD_CYCLE_TIME_DEFINITION)
++    op.execute(ADD_CYCLE_TIME_CHECK)
++    op.execute(CARD_FLOW)
++    op.execute(TEAM_RESULTS)
++
++
++def downgrade() -> None:
++    # A view cannot lose columns with CREATE OR REPLACE: drop and recreate the 0002 views.
++    old = _views_of_0002()
++    for view in reversed(VIEWS):
++        op.execute(f"DROP VIEW {view}")
++    for statement in (old.CARD_FLOW, old.CARD_DAILY_STATE, old.TEAM_RESULTS):
++        op.execute(statement)
++    op.execute(f"GRANT SELECT ON {', '.join(VIEWS)} TO app_read")
++    op.execute(f"GRANT ALL PRIVILEGES ON {', '.join(VIEWS)} TO app_admin")
++    op.execute(DROP_CYCLE_TIME_DEFINITION)
++    op.execute(SET_INCLUSIVE_DEFAULT)
+diff --git a/backend/agilesim/db/models.py b/backend/agilesim/db/models.py
+index 7cf5d3a..b6c90b1 100644
+--- a/backend/agilesim/db/models.py
++++ b/backend/agilesim/db/models.py
+@@ -26,6 +26,7 @@ from agilesim.db.enums import (
+     AiDraftKind,
+     AiDraftStatus,
+     CardColumnState,
++    CycleTimeDefinition,
+     EventEffect,
+     EventSource,
+     EventStatus,
+@@ -198,6 +199,7 @@ class GameSession(Base):
+         sa.UniqueConstraint("join_code", name="uq_game_sessions_join_code"),
+         enum_check("status", SessionStatus),
+         enum_check("lead_time_convention", LeadTimeConvention),
++        enum_check("cycle_time_definition", CycleTimeDefinition),
+         sa.CheckConstraint("join_code ~ '^[A-Z0-9]{6}$'", name="join_code_format"),
+         sa.CheckConstraint("current_day >= 0", name="current_day_non_negative"),
+         sa.CheckConstraint(
+@@ -221,7 +223,10 @@ class GameSession(Base):
+     current_day: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="0")
+     wip_limits_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
+     lead_time_convention: Mapped[LeadTimeConvention] = mapped_column(
+-        enum_type(LeadTimeConvention), server_default=LeadTimeConvention.INCLUSIVE.value
++        enum_type(LeadTimeConvention), server_default=LeadTimeConvention.DIFFERENCE.value
++    )
++    cycle_time_definition: Mapped[CycleTimeDefinition] = mapped_column(
++        enum_type(CycleTimeDefinition), server_default=CycleTimeDefinition.ACTIVE.value
+     )
+     started_at: Mapped[datetime | None] = mapped_column()
+     finished_at: Mapped[datetime | None] = mapped_column()
+diff --git a/backend/agilesim/repositories/game.py b/backend/agilesim/repositories/game.py
+index 31134f5..40dd284 100644
+--- a/backend/agilesim/repositories/game.py
++++ b/backend/agilesim/repositories/game.py
+@@ -235,7 +235,7 @@ class GameRepository:
+         rows = self._session.execute(
+             sa.text(
+                 "SELECT team_id, team_name, done_cards, money_earned, "
+-                "avg_lead_time_days, money_rank "
++                "avg_lead_time_days, avg_cycle_time_days, money_rank "
+                 "FROM team_results WHERE session_id = :session_id ORDER BY money_rank, team_name"
+             ),
+             {"session_id": session_id},
+@@ -245,7 +245,8 @@ class GameRepository:
+     def card_flow(self, team_id: uuid.UUID) -> list[dict[str, Any]]:
+         rows = self._session.execute(
+             sa.text(
+-                "SELECT card_number, title, value, pulled_day, done_day, lead_time_days "
++                "SELECT card_number, title, value, pulled_day, done_day, lead_time_days, "
++                "cycle_time_days "
+                 "FROM card_flow WHERE team_id = :team_id ORDER BY card_number"
+             ),
+             {"team_id": team_id},
+diff --git a/backend/agilesim/repositories/sessions.py b/backend/agilesim/repositories/sessions.py
+index 2dbde10..17d4f65 100644
+--- a/backend/agilesim/repositories/sessions.py
++++ b/backend/agilesim/repositories/sessions.py
+@@ -2,6 +2,7 @@
+ 
+ import uuid
+ from datetime import UTC, datetime
++from typing import Any
+ 
+ import sqlalchemy as sa
+ from sqlalchemy.orm import Session
+@@ -56,10 +57,19 @@ class SessionRepository:
+         )
+ 
+     def add(
+-        self, facilitator_id: uuid.UUID, scenario_id: uuid.UUID, name: str, join_code: str
++        self,
++        facilitator_id: uuid.UUID,
++        scenario_id: uuid.UUID,
++        name: str,
++        join_code: str,
++        **settings: Any,
+     ) -> GameSession:
+         game = GameSession(
+-            facilitator_id=facilitator_id, scenario_id=scenario_id, name=name, join_code=join_code
++            facilitator_id=facilitator_id,
++            scenario_id=scenario_id,
++            name=name,
++            join_code=join_code,
++            **settings,
+         )
+         self._session.add(game)
+         self._session.flush()
+diff --git a/backend/agilesim/schemas/game.py b/backend/agilesim/schemas/game.py
+index 231cc66..cd7d04d 100644
+--- a/backend/agilesim/schemas/game.py
++++ b/backend/agilesim/schemas/game.py
+@@ -82,6 +82,7 @@ class TeamResultOut(BaseModel):
+     done_cards: int
+     money_earned: float
+     avg_lead_time_days: float | None
++    avg_cycle_time_days: float | None
+     money_rank: int
+ 
+ 
+@@ -92,6 +93,7 @@ class CardFlowOut(BaseModel):
+     pulled_day: int | None
+     done_day: int | None
+     lead_time_days: int | None
++    cycle_time_days: int | None
+ 
+ 
+ class EventCreate(BaseModel):
+diff --git a/backend/agilesim/schemas/sessions.py b/backend/agilesim/schemas/sessions.py
+index 584ce80..68e08f0 100644
+--- a/backend/agilesim/schemas/sessions.py
++++ b/backend/agilesim/schemas/sessions.py
+@@ -6,12 +6,26 @@ from datetime import datetime
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from agilesim.core.constants import JOIN_CODE_LENGTH
+-from agilesim.db.enums import LeadTimeConvention, ParticipantRole, SessionStatus
++from agilesim.db.enums import (
++    CycleTimeDefinition,
++    LeadTimeConvention,
++    ParticipantRole,
++    SessionStatus,
++)
+ from agilesim.schemas.auth import DisplayName
+ 
+ 
+ class SessionCreate(BaseModel):
+     name: DisplayName
++    lead_time_convention: LeadTimeConvention = Field(
++        default=LeadTimeConvention.DIFFERENCE,
++        description="difference: Done day minus pull day; inclusive: the pull day counts too (+1)",
++    )
++    cycle_time_definition: CycleTimeDefinition = Field(
++        default=CycleTimeDefinition.ACTIVE,
++        description="active: without the days a card waited in a ready state; "
++        "elapsed: equal to Lead Time",
++    )
+ 
+ 
+ class SessionOut(BaseModel):
+@@ -24,6 +38,7 @@ class SessionOut(BaseModel):
+     current_day: int
+     wip_limits_enabled: bool
+     lead_time_convention: LeadTimeConvention
++    cycle_time_definition: CycleTimeDefinition
+     started_at: datetime | None
+     finished_at: datetime | None
+ 
+diff --git a/backend/agilesim/services/sessions.py b/backend/agilesim/services/sessions.py
+index e5beee0..a88c39b 100644
+--- a/backend/agilesim/services/sessions.py
++++ b/backend/agilesim/services/sessions.py
+@@ -16,7 +16,7 @@ from agilesim.core.errors import (
+     NotFoundError,
+     RuleViolationError,
+ )
+-from agilesim.db.enums import SessionStatus
++from agilesim.db.enums import CycleTimeDefinition, LeadTimeConvention, SessionStatus
+ from agilesim.db.models import GameSession, Participant, Team
+ from agilesim.repositories.sessions import (
+     ParticipantRepository,
+@@ -40,7 +40,14 @@ class SessionService:
+ 
+     # ------------------------------------------------------------------ facilitator use cases
+ 
+-    def create(self, facilitator_id: uuid.UUID, name: str) -> GameSession:
++    def create(
++        self,
++        facilitator_id: uuid.UUID,
++        name: str,
++        lead_time_convention: LeadTimeConvention = LeadTimeConvention.DIFFERENCE,
++        cycle_time_definition: CycleTimeDefinition = CycleTimeDefinition.ACTIVE,
++    ) -> GameSession:
++        """A new session in the lobby; the metric conventions are fixed for the whole game."""
+         scenario = self._games.latest_scenario(SCENARIO_CODE)
+         if scenario is None:
+             msg = f"Scenario {SCENARIO_CODE!r} is not loaded"
+@@ -50,7 +57,14 @@ class SessionService:
+             if self._games.join_code_exists(join_code):
+                 continue
+             try:
+-                game = self._games.add(facilitator_id, scenario.id, name, join_code)
++                game = self._games.add(
++                    facilitator_id,
++                    scenario.id,
++                    name,
++                    join_code,
++                    lead_time_convention=lead_time_convention,
++                    cycle_time_definition=cycle_time_definition,
++                )
+                 self._session.commit()
+             except IntegrityError:  # another request took the code between check and insert
+                 self._session.rollback()
+diff --git a/backend/tests/api/test_game.py b/backend/tests/api/test_game.py
+index 7663a4f..848e9ad 100644
+--- a/backend/tests/api/test_game.py
++++ b/backend/tests/api/test_game.py
+@@ -419,12 +419,14 @@ def test_results_and_flow_report_money_and_lead_time(
+     assert row["team_name"] == "Alpha"
+     assert row["done_cards"] == 1
+     assert float(row["money_earned"]) == 60.0
+-    assert float(row["avg_lead_time_days"]) == 1.0  # pulled and finished on day 1, inclusive
++    assert float(row["avg_lead_time_days"]) == 0.0  # pulled and finished on day 1: 1 - 1
++    assert float(row["avg_cycle_time_days"]) == 0.0
+     assert row["money_rank"] == 1
+ 
+     flow = client.get(f"/v1/teams/{game.team_id}/flow", headers=game.player).json()
+     done = next(c for c in flow if c["card_number"] == 6)
+-    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 1, 1)
++    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 1, 0)
++    assert done["cycle_time_days"] == 0
+     waiting = next(c for c in flow if c["card_number"] == 1)
+     assert waiting["pulled_day"] is None
+     assert waiting["lead_time_days"] is None
+diff --git a/backend/tests/api/test_sessions.py b/backend/tests/api/test_sessions.py
+index aab3a96..cab0e61 100644
+--- a/backend/tests/api/test_sessions.py
++++ b/backend/tests/api/test_sessions.py
+@@ -38,6 +38,28 @@ def test_facilitator_creates_a_session_with_a_join_code(client: TestClient) -> N
+     assert session["join_code"].isalnum()
+     assert session["status"] == "lobby"
+     assert session["current_day"] == 0
++    # US-19 defaults: Done day minus pull day, Cycle Time without waiting days.
++    assert session["lead_time_convention"] == "difference"
++    assert session["cycle_time_definition"] == "active"
++
++
++def test_the_metric_conventions_are_chosen_when_the_session_is_created(client: TestClient) -> None:
++    headers = register_facilitator(client, "conv@example.com")
++    body = {
++        "name": "Group 2",
++        "lead_time_convention": "inclusive",
++        "cycle_time_definition": "elapsed",
++    }
++
++    created = client.post("/v1/sessions", json=body, headers=headers)
++    wrong = client.post(
++        "/v1/sessions", json={"name": "Group 3", "lead_time_convention": "x"}, headers=headers
++    )
++
++    assert created.status_code == 201
++    assert created.json()["lead_time_convention"] == "inclusive"
++    assert created.json()["cycle_time_definition"] == "elapsed"
++    assert wrong.status_code == 422
+ 
+ 
+ def test_a_player_cannot_create_a_session(client: TestClient) -> None:
+diff --git a/backend/tests/core/test_assistant_parts.py b/backend/tests/core/test_assistant_parts.py
+index 6e29d9b..95f867d 100644
+--- a/backend/tests/core/test_assistant_parts.py
++++ b/backend/tests/core/test_assistant_parts.py
+@@ -40,7 +40,8 @@ def test_markdown_is_split_into_one_passage_per_section():
+     [
+         ("What is the WIP limit in Testing?", "WIP limits"),
+         ("How do we unblock a card?", "Blocked cards"),
+-        ("How is Lead Time counted?", "Metrics: Lead Time"),
++        ("How is Lead Time counted?", "Metrics: Lead Time and Cycle Time"),
++        ("Why is Cycle Time shorter than Lead Time?", "Metrics: Lead Time and Cycle Time"),
+         ("Can Testing points help Development?", "Helping another stage"),
+         ("What happens on day 7?", "Emergency card"),
+     ],
+diff --git a/backend/tests/db/test_constraints.py b/backend/tests/db/test_constraints.py
+index 2ea9a25..3370d5d 100644
+--- a/backend/tests/db/test_constraints.py
++++ b/backend/tests/db/test_constraints.py
+@@ -442,6 +442,10 @@ INVALID_STATEMENTS = [
+         "ck_game_sessions_lead_time_convention_valid",
+         "UPDATE game_sessions SET lead_time_convention = 'x'",
+     ),
++    (
++        "ck_game_sessions_cycle_time_definition_valid",
++        "UPDATE game_sessions SET cycle_time_definition = 'x'",
++    ),
+     ("ck_game_sessions_current_day_non_negative", "UPDATE game_sessions SET current_day = -1"),
+     (
+         "ck_game_sessions_finished_after_started",
+diff --git a/backend/tests/db/test_logic.py b/backend/tests/db/test_logic.py
+index 8c2ceb7..e8bd55c 100644
+--- a/backend/tests/db/test_logic.py
++++ b/backend/tests/db/test_logic.py
+@@ -217,22 +217,83 @@ def lead_times(db: Session, team_id: uuid.UUID) -> dict[int, int | None]:
+     return {row.card_number: row.lead_time_days for row in rows}
+ 
+ 
+-def test_lead_time_is_inclusive_by_default(db: Session) -> None:
++def cycle_times(db: Session, team_id: uuid.UUID) -> dict[int, int | None]:
++    rows = db.execute(
++        sa.text("SELECT card_number, cycle_time_days FROM card_flow WHERE team_id = :t"),
++        {"t": team_id},
++    )
++    return {row.card_number: row.cycle_time_days for row in rows}
++
++
++def set_conventions(db: Session, session: GameSession, **values: str) -> None:
++    db.execute(sa.update(GameSession).where(GameSession.id == session.id).values(**values))
++
++
++def test_lead_time_is_done_day_minus_pull_day_by_default(db: Session) -> None:
++    # US-19 AC1: without waiting days Cycle Time equals Lead Time.
+     _, team = reference_team(db)
+ 
+-    assert lead_times(db, team.id) == {104: 5, 105: 3, 115: 8, 102: 2}
++    assert lead_times(db, team.id) == {104: 4, 105: 2, 115: 7, 102: 1}
++    assert cycle_times(db, team.id) == {104: 4, 105: 2, 115: 7, 102: 1}
+ 
+ 
+-def test_lead_time_can_count_the_difference_instead(db: Session) -> None:
++def test_lead_time_can_count_the_pull_day_too(db: Session) -> None:
++    # US-19 AC2.
+     session, team = reference_team(db)
+ 
+-    db.execute(
+-        sa.update(GameSession)
+-        .where(GameSession.id == session.id)
+-        .values(lead_time_convention="difference")
+-    )
++    set_conventions(db, session, lead_time_convention="inclusive")
+ 
+-    assert lead_times(db, team.id) == {104: 4, 105: 2, 115: 7, 102: 1}
++    assert lead_times(db, team.id) == {104: 5, 105: 3, 115: 8, 102: 2}
++    assert cycle_times(db, team.id) == {104: 5, 105: 3, 115: 8, 102: 2}
++
++
++def waiting_card(db: Session) -> tuple[GameSession, Team]:
++    """US-19 AC3: Analysis on day 1 (ready the same day), waiting on days 2 and 3,
++    Development on day 4, Test on day 5, Done on day 6."""
++    session = f.make_session(db)
++    team = f.make_team(db, session)
++    card = f.make_card(db, team, 104, 100)
++    f.move(db, card, "analysis", day=1, state=IN_PROGRESS)
++    f.move(db, card, "analysis", day=1, state=READY)
++    f.move(db, card, "development", day=4, state=IN_PROGRESS)
++    f.move(db, card, "testing", day=5, state=IN_PROGRESS)
++    f.move(db, card, "done", day=6)
++    return session, team
++
++
++def test_cycle_time_leaves_out_the_days_a_card_waited_in_ready(db: Session) -> None:
++    session, team = waiting_card(db)
++
++    assert lead_times(db, team.id) == {104: 5}
++    assert cycle_times(db, team.id) == {104: 3}
++
++    set_conventions(db, session, lead_time_convention="inclusive")
++    assert (lead_times(db, team.id), cycle_times(db, team.id)) == ({104: 6}, {104: 4})
++
++    set_conventions(db, session, cycle_time_definition="elapsed")
++    assert cycle_times(db, team.id) == {104: 6}
++
++
++def test_a_day_with_a_move_out_of_ready_is_not_a_waiting_day(db: Session) -> None:
++    session = f.make_session(db)
++    team = f.make_team(db, session)
++    card = f.make_card(db, team, 105, 80)
++    f.move(db, card, "analysis", day=1, state=IN_PROGRESS)
++    f.move(db, card, "analysis", day=2, state=READY)  # finished on day 2: a working day
++    f.move(db, card, "development", day=3, state=READY)  # moved and finished on day 3
++    f.move(db, card, "testing", day=5, state=IN_PROGRESS)  # day 4 waited in ready
++    f.move(db, card, "done", day=6)
++
++    assert lead_times(db, team.id) == {105: 5}
++    assert cycle_times(db, team.id) == {105: 4}
++
++
++def test_cards_not_in_done_have_no_cycle_time(db: Session) -> None:
++    team = f.make_team(db)
++    card = f.make_card(db, team, 106, 90)
++    f.move(db, card, "analysis", day=1, state=READY)
++
++    assert cycle_times(db, team.id) == {106: None}
+ 
+ 
+ def test_money_counts_only_cards_in_done(db: Session) -> None:
+@@ -242,15 +303,16 @@ def test_money_counts_only_cards_in_done(db: Session) -> None:
+ 
+     row = db.execute(
+         sa.text(
+-            "SELECT done_cards, money_earned, avg_lead_time_days FROM team_results "
+-            "WHERE team_id = :t"
++            "SELECT done_cards, money_earned, avg_lead_time_days, avg_cycle_time_days "
++            "FROM team_results WHERE team_id = :t"
+         ),
+         {"t": team.id},
+     ).one()
+ 
+     assert row.done_cards == 4
+     assert row.money_earned == Decimal(330)
+-    assert row.avg_lead_time_days == Decimal("4.5")
++    assert row.avg_lead_time_days == Decimal("3.5")  # (4 + 2 + 7 + 1) / 4
++    assert row.avg_cycle_time_days == Decimal("3.5")
+     assert lead_times(db, team.id)[106] is None
+ 
+ 
+diff --git a/docs/ai-assistant.md b/docs/ai-assistant.md
+index 91b1e89..e1c4b21 100644
+--- a/docs/ai-assistant.md
++++ b/docs/ai-assistant.md
+@@ -143,9 +143,9 @@ session of 8 days with a few questions a day stays well under one US dollar.
+ 
+ | Tool | What it returns | Reads |
+ | --- | --- | --- |
+-| `get_game_overview` | Status, day, WIP limits, team names, events so far (with `can_apply`: only a waiting event of today can be applied) | sessions, stages, events |
+-| `get_team_metrics(team)` | Cards done, money, average Lead Time, rank, cards per stage, WIP against limits, blocked and ready cards, today's dice | `team_results` view, board |
+-| `get_card_flow(team)` | For every pulled card: value, pull day, Done day, Lead Time | `card_flow` view |
++| `get_game_overview` | Status, day, WIP limits, Lead Time convention and Cycle Time definition, team names, events so far (with `can_apply`: only a waiting event of today can be applied) | sessions, stages, events |
++| `get_team_metrics(team)` | Cards done, money, average Lead Time and Cycle Time, rank, cards per stage, WIP against limits, blocked and ready cards, today's dice | `team_results` view, board |
++| `get_card_flow(team)` | For every pulled card: value, pull day, Done day, Lead Time, Cycle Time | `card_flow` view |
+ | `search_rules(query)` | The 3 best passages of the rules | knowledge base |
+ | `propose_event(title, description)` | Creates an event with source `ai`, status `proposed` | writes `game_events` |
+ 
+diff --git a/docs/database.md b/docs/database.md
+index f011aa1..515fa4b 100644
+--- a/docs/database.md
++++ b/docs/database.md
+@@ -102,7 +102,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
+   *session's* scenario (only `scenario_card_work` checks this, with composite keys). The API
+   takes them from the session's scenario; today the catalogue holds a single scenario.
+ 
+-## Functions, triggers and views (migrations 0002 and 0005)
++## Functions, triggers and views (migrations 0002, 0005 and 0007)
+ 
+ | Object | What it does |
+ | --- | --- |
+@@ -113,9 +113,9 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
+ | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
+ | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
+ | view `participants_masked` | Participants without the join-token hash and with a masked name (`display_name_masked`) (0005). |
+-| view `card_flow` | Per card: pull day, Done day, Lead Time under the session's counting convention (default inclusive: Done minus pull plus 1). Cycle Time equals Lead Time in this scenario because work starts at the pull. Corrections are respected: the days are those of the latest pull (or direct entry) and the latest arrival in Done, and they count only while the card is out of the backlog or in Done, so a card moved back out of Done has no Done day and earns no money. |
++| view `card_flow` | Per card: pull day, Done day, Lead Time under the session's counting convention (default `difference`: Done day minus pull day; `inclusive` adds 1) and Cycle Time (0007). Cycle Time under the default definition `active` leaves out the waiting days: days between the pull and Done on which the card did not move and stayed in a "ready" state since an earlier day (US-19: Analysis on day 1, ready on days 2 and 3, Development on day 4, Test on day 5, Done on day 6 gives Lead Time 5 and Cycle Time 3); under `elapsed` it equals Lead Time. Corrections are respected: the days are those of the latest pull (or direct entry) and the latest arrival in Done, and they count only while the card is out of the backlog or in Done, so a card moved back out of Done has no Done day and earns no money. |
+ | view `card_daily_state` | One row per card and day from the pull to Done (or the current day), carrying the last logged position forward. This is the layout of the supervisor's logging table. |
+-| view `team_results` | Cards done, money earned (only cards in Done), average Lead Time and the rank of the team in its session (window function). |
++| view `team_results` | Cards done, money earned (only cards in Done), average Lead Time, the rank of the team in its session (window function) and average Cycle Time (0007). |
+ 
+ ## Roles and access (migration 0003)
+ 
+@@ -175,6 +175,8 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
+ | `0003` | Roles and grants |
+ | `0004` | Reference data: Startup Flow scenario, its five stages and its event cards |
+ | `0005` | `mask_name`, `participants_masked`, masked names for `app_read`; indexes on the participant columns of the logs; full Argon2/bcrypt format check |
++| `0006` | Text of the day-2 event "Marketing push" |
++| `0007` | Lead Time default `difference`; `cycle_time_definition`; Cycle Time in `card_flow` and `team_results` (US-19) |
+ 
+ ```bash
+ cd backend
+@@ -310,7 +312,8 @@ One game run by a facilitator for several teams.
+ | `status` | varchar(8) | NN, default `lobby`; `lobby`, `running`, `paused`, `finished` |
+ | `current_day` | smallint | NN, default 0, `>= 0` |
+ | `wip_limits_enabled` | boolean | NN, default false; switched on after Retrospective 1 |
+-| `lead_time_convention` | varchar(10) | NN, default `inclusive`; or `difference` |
++| `lead_time_convention` | varchar(10) | NN, default `difference` (Done day minus pull day, since 0007; before: `inclusive`); or `inclusive` (+1) |
++| `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
+ | `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
+ | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
+ 
+diff --git a/docs/schema.sql b/docs/schema.sql
+index d5453f5..d35728a 100644
+--- a/docs/schema.sql
++++ b/docs/schema.sql
+@@ -650,5 +650,95 @@ UPDATE scenario_events SET description = 'Pull the three most valuable cards fro
+ 
+ UPDATE alembic_version SET version_num='0006' WHERE alembic_version.version_num = '0005';
+ 
++-- Running upgrade 0006 -> 0007
++
++ALTER TABLE game_sessions ALTER COLUMN lead_time_convention SET DEFAULT 'difference';
++
++ALTER TABLE game_sessions ADD COLUMN cycle_time_definition VARCHAR(7) DEFAULT 'active' NOT NULL;
++
++ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_cycle_time_definition_valid CHECK (cycle_time_definition IN ('active', 'elapsed'));
++
++CREATE OR REPLACE VIEW card_flow AS
++WITH moves AS (
++    SELECT m.card_id,
++           (array_agg(m.day ORDER BY m.id DESC) FILTER (
++               WHERE (m.from_stage_id IS NULL OR fs.kind = 'backlog') AND ts.kind <> 'backlog'
++           ))[1] AS last_pull_day,
++           (array_agg(m.day ORDER BY m.id DESC) FILTER (
++               WHERE ts.kind = 'done' AND fs.kind IS DISTINCT FROM 'done'
++           ))[1] AS last_done_day
++      FROM card_movements m
++      LEFT JOIN scenario_stages fs ON fs.id = m.from_stage_id
++      JOIN scenario_stages ts ON ts.id = m.to_stage_id
++     GROUP BY m.card_id
++),
++flow AS (
++    SELECT c.id AS card_id,
++           c.team_id,
++           c.scenario_card_id,
++           CASE WHEN cs.kind <> 'backlog' THEN mv.last_pull_day END AS pulled_day,
++           CASE WHEN cs.kind = 'done' THEN mv.last_done_day END AS done_day
++      FROM cards c
++      JOIN scenario_stages cs ON cs.id = c.stage_id
++      LEFT JOIN moves mv ON mv.card_id = c.id
++)
++SELECT f.card_id,
++       f.team_id,
++       t.session_id,
++       sc.number AS card_number,
++       sc.title,
++       sc.value,
++       sc.is_emergency,
++       f.pulled_day,
++       f.done_day,
++       CASE
++           WHEN f.pulled_day IS NOT NULL AND f.done_day IS NOT NULL
++           THEN f.done_day - f.pulled_day
++                + CASE gs.lead_time_convention WHEN 'inclusive' THEN 1 ELSE 0 END
++       END AS lead_time_days,
++       CASE
++           WHEN f.pulled_day IS NOT NULL AND f.done_day IS NOT NULL
++           THEN CAST(f.done_day - f.pulled_day
++                     + CASE gs.lead_time_convention WHEN 'inclusive' THEN 1 ELSE 0 END
++                     - CASE gs.cycle_time_definition WHEN 'active' THEN waiting.days ELSE 0 END
++                     AS integer)
++       END AS cycle_time_days
++  FROM flow f
++  JOIN teams t ON t.id = f.team_id
++  JOIN game_sessions gs ON gs.id = t.session_id
++  JOIN scenario_cards sc ON sc.id = f.scenario_card_id
++  LEFT JOIN LATERAL (
++       SELECT count(*) AS days
++         FROM generate_series(CAST(f.pulled_day AS integer) + 1,
++                              CAST(f.done_day AS integer) - 1) AS d(day)
++        WHERE EXISTS (
++              SELECT 1
++                FROM (SELECT m.day, m.to_state
++                        FROM card_movements m
++                       WHERE m.card_id = f.card_id AND m.day <= d.day
++                       ORDER BY m.id DESC
++                       LIMIT 1) AS latest
++               WHERE latest.day < d.day AND latest.to_state = 'ready')
++       ) AS waiting ON true;
++
++CREATE OR REPLACE VIEW team_results AS
++SELECT t.id AS team_id,
++       t.session_id,
++       t.name AS team_name,
++       count(f.card_id) FILTER (WHERE f.done_day IS NOT NULL) AS done_cards,
++       COALESCE(sum(f.value) FILTER (WHERE f.done_day IS NOT NULL), 0) AS money_earned,
++       round(avg(f.lead_time_days) FILTER (WHERE f.done_day IS NOT NULL), 2) AS avg_lead_time_days,
++       rank() OVER (
++           PARTITION BY t.session_id
++           ORDER BY COALESCE(sum(f.value) FILTER (WHERE f.done_day IS NOT NULL), 0) DESC
++       ) AS money_rank,
++       round(avg(f.cycle_time_days) FILTER (WHERE f.done_day IS NOT NULL), 2)
++           AS avg_cycle_time_days
++  FROM teams t
++  LEFT JOIN card_flow f ON f.team_id = t.id
++ GROUP BY t.id, t.session_id, t.name;
++
++UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
++
+ COMMIT;
+ 
+diff --git a/frontend/src/components/ResultsPanel.tsx b/frontend/src/components/ResultsPanel.tsx
+index 68720c4..a835fd7 100644
+--- a/frontend/src/components/ResultsPanel.tsx
++++ b/frontend/src/components/ResultsPanel.tsx
+@@ -40,6 +40,12 @@ export const RESULT_COLUMNS: Column<TeamResult>[] = [
+     render: (row) => row.avg_lead_time_days ?? "–",
+     sortValue: (row) => row.avg_lead_time_days,
+   },
++  {
++    key: "cycle",
++    header: "Avg Cycle Time (days)",
++    render: (row) => row.avg_cycle_time_days ?? "–",
++    sortValue: (row) => row.avg_cycle_time_days,
++  },
+ ];
+ 
+ export function ResultsPanel({ sessionId }: { sessionId: string }) {
+diff --git a/frontend/src/pages/SessionsPage.tsx b/frontend/src/pages/SessionsPage.tsx
+index e2a343b..dbaa4e4 100644
+--- a/frontend/src/pages/SessionsPage.tsx
++++ b/frontend/src/pages/SessionsPage.tsx
+@@ -8,7 +8,7 @@ import { SortableTable, type Column } from "../components/SortableTable";
+ import { useAction } from "../hooks/useAction";
+ import { useAsync } from "../hooks/useAsync";
+ import { api } from "../services/api";
+-import type { GameSession } from "../types/api";
++import type { CycleTimeDefinition, GameSession, LeadTimeConvention } from "../types/api";
+ import { filterRows } from "../utils/table";
+ import { validateName } from "../utils/validation";
+ 
+@@ -39,6 +39,8 @@ export function SessionsPage() {
+   const sessions = useAsync(load);
+   const action = useAction();
+   const [name, setName] = useState("");
++  const [leadTime, setLeadTime] = useState<LeadTimeConvention>("difference");
++  const [cycleTime, setCycleTime] = useState<CycleTimeDefinition>("active");
+   const [nameError, setNameError] = useState<string | undefined>();
+   const [query, setQuery] = useState("");
+   const [status, setStatus] = useState("all");
+@@ -50,7 +52,12 @@ export function SessionsPage() {
+     if (problem !== undefined) {
+       return;
+     }
+-    const created = await action.run(() => api.createSession(name.trim()));
++    const created = await action.run(() =>
++      api.createSession(name.trim(), {
++        lead_time_convention: leadTime,
++        cycle_time_definition: cycleTime,
++      }),
++    );
+     if (created !== undefined) {
+       setName("");
+       sessions.reload();
+@@ -76,6 +83,31 @@ export function SessionsPage() {
+         <button type="submit" disabled={action.busy}>
+           Create session
+         </button>
++        <details className="session-settings">
++          <summary>Metrics settings</summary>
++          <div className="field">
++            <label htmlFor="lead-time-convention">Lead Time</label>
++            <select
++              id="lead-time-convention"
++              value={leadTime}
++              onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
++            >
++              <option value="difference">Done day minus pull day</option>
++              <option value="inclusive">Count the pull day too (+1)</option>
++            </select>
++          </div>
++          <div className="field">
++            <label htmlFor="cycle-time-definition">Cycle Time</label>
++            <select
++              id="cycle-time-definition"
++              value={cycleTime}
++              onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
++            >
++              <option value="active">Without days waiting in Ready</option>
++              <option value="elapsed">Same as Lead Time</option>
++            </select>
++          </div>
++        </details>
+       </form>
+       <ErrorBanner error={action.error} />
+ 
+diff --git a/frontend/src/services/api.ts b/frontend/src/services/api.ts
+index 954dfa6..fefad9a 100644
+--- a/frontend/src/services/api.ts
++++ b/frontend/src/services/api.ts
+@@ -7,9 +7,11 @@ import type {
+   EventProposal,
+   RetroDraft,
+   CardFlow,
++  CycleTimeDefinition,
+   GameEvent,
+   GameSession,
+   JoinResponse,
++  LeadTimeConvention,
+   MoveResult,
+   SpendResult,
+   Team,
+@@ -39,7 +41,13 @@ export const api = {
+   login: (body: Credentials) => post<TokenResponse>("/auth/login", body, false),
+ 
+   listSessions: (signal?: AbortSignal) => get<GameSession[]>("/sessions", signal),
+-  createSession: (name: string) => post<GameSession>("/sessions", { name }),
++  createSession: (
++    name: string,
++    conventions: {
++      lead_time_convention: LeadTimeConvention;
++      cycle_time_definition: CycleTimeDefinition;
++    },
++  ) => post<GameSession>("/sessions", { name, ...conventions }),
+   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
+   listTeams: (sessionId: string, signal?: AbortSignal) =>
+     get<Team[]>(`/sessions/${sessionId}/teams`, signal),
+diff --git a/frontend/src/styles.css b/frontend/src/styles.css
+index 019b7bf..4b65f7b 100644
+--- a/frontend/src/styles.css
++++ b/frontend/src/styles.css
+@@ -541,6 +541,31 @@ fieldset {
+   margin-bottom: 0;
+ }
+ 
++/* Metric settings of a new session: folded, because the defaults follow the business analysis */
++.session-settings {
++  flex-basis: 100%;
++}
++
++.session-settings summary {
++  cursor: pointer;
++  color: var(--muted);
++}
++
++.session-settings[open] {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: flex-end;
++  gap: 0.75rem;
++}
++
++.session-settings[open] summary {
++  flex-basis: 100%;
++}
++
++.session-settings .field {
++  margin-bottom: 0;
++}
++
+ .stack > * {
+   margin-bottom: 0.6rem;
+ }
+diff --git a/frontend/src/types/api.ts b/frontend/src/types/api.ts
+index a8e3d81..c488b2f 100644
+--- a/frontend/src/types/api.ts
++++ b/frontend/src/types/api.ts
+@@ -25,6 +25,11 @@ export interface JoinResponse {
+ 
+ export type SessionStatus = "lobby" | "running" | "paused" | "finished";
+ 
++/** "difference": Done day minus pull day (default); "inclusive": the pull day counts too. */
++export type LeadTimeConvention = "difference" | "inclusive";
++/** "active": without the days a card waited in a ready state (default); "elapsed": = Lead Time. */
++export type CycleTimeDefinition = "active" | "elapsed";
++
+ export interface GameSession {
+   id: string;
+   name: string;
+@@ -32,7 +37,8 @@ export interface GameSession {
+   status: SessionStatus;
+   current_day: number;
+   wip_limits_enabled: boolean;
+-  lead_time_convention: "inclusive" | "difference";
++  lead_time_convention: LeadTimeConvention;
++  cycle_time_definition: CycleTimeDefinition;
+   started_at: string | null;
+   finished_at: string | null;
+ }
+@@ -100,6 +106,7 @@ export interface TeamResult {
+   done_cards: number;
+   money_earned: number;
+   avg_lead_time_days: number | null;
++  avg_cycle_time_days: number | null;
+   money_rank: number;
+ }
+ 
+@@ -110,6 +117,7 @@ export interface CardFlow {
+   pulled_day: number | null;
+   done_day: number | null;
+   lead_time_days: number | null;
++  cycle_time_days: number | null;
+ }
+ 
+ export type EventStatus = "proposed" | "confirmed" | "applied" | "dismissed";

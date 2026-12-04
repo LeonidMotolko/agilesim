@@ -187,6 +187,11 @@ message when it refuses an action.
 - **Themes:** light and dark from CSS custom properties, chosen by the system setting (`prefers-color-scheme`).
 - **Accessibility:** form labels linked to inputs, `role="alert"` on errors, visible focus,
   `prefers-reduced-motion` respected.
+- **Drag and drop:** a player drags a card onto the next column to move it (native HTML5
+  drag and drop, no library). Only the next column accepts the drop and is outlined while the
+  card is dragged; the server still checks the rules and the toast shows its reason when a move
+  is refused. The "Move to …" button stays on every card, so the move also works with the
+  keyboard and on touch screens, where browsers do not support HTML5 drag and drop.
 - **Table with sort and filter:** the results table (`SortableTable`) sorts by any column and
   filters teams by name.
 
