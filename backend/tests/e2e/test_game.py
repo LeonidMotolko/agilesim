@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from playwright.sync_api import Page, expect
 
+from agilesim.core.constants import FIRST_ROUND_LAST_DAY
 from tests.e2e.conftest import (
     SLOW,
     Account,
@@ -14,6 +15,8 @@ from tests.e2e.conftest import (
     join_game,
     unique,
 )
+
+EVENT_DAYS = (2, 3, 4, 6, 7)  # days with a scenario event (Startup Flow)
 
 
 def test_a_day_of_the_game(
@@ -78,10 +81,16 @@ def test_the_end_of_the_game_is_shown_to_the_player(
 
     for day in range(1, 8):
         page.get_by_role("button", name=f"Close day {day}").click()
+        if day in EVENT_DAYS:  # the event of the day is still waiting (and day 4 ends Round 1)
+            check = page.get_by_role("region", name="Before closing the day")
+            if day == FIRST_ROUND_LAST_DAY:
+                expect(check.get_by_role("checkbox")).to_be_checked()
+            check.get_by_role("button", name=f"Confirm: close day {day}").click()
         next_label = f"Close day {day + 1}" if day < 7 else "Finish the game"
         expect(page.get_by_role("button", name=next_label)).to_be_visible()
     page.get_by_role("button", name="Finish the game").click()
 
     expect(page.locator(".session-head .status")).to_have_text("finished")
+    expect(page.get_by_text("WIP limits on")).to_be_visible()  # switched on at the end of day 4
     expect(player.get_by_text("The game is over.")).to_be_visible(timeout=SLOW)
     expect(player.get_by_role("button", name=re.compile(r"^Move to "))).to_have_count(0)

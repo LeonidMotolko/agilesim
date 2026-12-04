@@ -56,6 +56,16 @@ class MoveOut(BaseModel):
     replayed: bool = Field(description="True when this request id was already accepted")
 
 
+class NextDayRequest(BaseModel):
+    skip_events: bool = Field(
+        default=False, description="Dismiss the events still waiting instead of refusing"
+    )
+
+
+class WipLimitsRequest(BaseModel):
+    enabled: bool
+
+
 class DiceRequest(BaseModel):
     stage: WorkStageCode
 

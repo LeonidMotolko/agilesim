@@ -47,9 +47,11 @@ work in Analysis first" or "Next stage is Development".
 
 ## WIP limits
 
-Days 1 to 4 are played without work-in-progress (WIP) limits. From day 5 the limits apply:
-Analysis 2 cards, Development 3 cards, Testing 2 cards. A card cannot enter a stage that already
-holds as many cards as its limit. The emergency card ignores the limits. The facilitator may set
+Days 1 to 4 (Round 1) are played without work-in-progress (WIP) limits. After Retrospective 1
+the facilitator switches the limits on for Round 2 (days 5 to 8): Analysis 2 cards, Development
+3 cards, Testing 2 cards. The session overview says whether they are on. A card cannot enter a
+stage that already holds as many cards as its limit; cards already over the limit stay, and no
+card can enter that stage until it holds fewer cards than the limit. The emergency card ignores the limits. The facilitator may set
 other limits for a session. WIP limits reduce multitasking, make bottlenecks visible and shorten
 Lead Time.
 
@@ -69,12 +71,12 @@ incident in a real team. It earns no money, but ignoring it is against the event
 
 ## Events of the scenario
 
-Events are proposed on their day; the facilitator applies or dismisses each one. An event can
-be applied only on its own day: once the day is closed, an event that is still waiting can only
-be dismissed, because its effect was written for that day (for example, pulling cards before
-the WIP limits start on day 5).
-Day 2 "Marketing push": every team pulls its three most valuable backlog cards into Analysis,
-whatever the load. Day 3 "Integration error": the most valuable card in Development is blocked
+Events are proposed on their day; the facilitator applies or dismisses each one before closing
+the day: a day cannot be closed while its event is still waiting, unless the facilitator skips
+the event, which dismisses it. An event can be applied only on its own day, because its effect
+was written for that day (for example, pulling cards before the WIP limits of Round 2).
+Day 2 "Marketing push": every team pulls the cards ID-107 and ID-108 into Analysis, and ID-106
+if it is still in the backlog (it is usually pulled on day 1), whatever the load. Day 3 "Integration error": the most valuable card in Development is blocked
 until 3 full Development points are spent on it. Day 4 "Testing pile-up": a warning that many
 cards reach Testing while the team has one Testing die. Day 6 "Technical debt": the team may
 spend the whole Development roll on refactoring; later Development rolls get +1 (handled at the

@@ -1,7 +1,8 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
+import { CloseDayCheck, waitingEvents } from "../components/CloseDayCheck";
 import { DayStrip } from "../components/DayStrip";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
@@ -9,10 +10,16 @@ import { LoadingState } from "../components/LoadingState";
 import { ResultsPanel } from "../components/ResultsPanel";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
-import { GAME_DAYS } from "../constants";
+import { FIRST_ROUND_LAST_DAY, GAME_DAYS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
+import type { GameEvent } from "../types/api";
+
+interface OpenCheck {
+  waiting: GameEvent[];
+  offerWipLimits: boolean;
+}
 
 export function SessionPage() {
   const { sessionId = "" } = useParams();
@@ -27,6 +34,7 @@ export function SessionPage() {
   const session = useAsync(loadSession, { pollMs: 5000 });
   const teams = useAsync(loadTeams, { pollMs: 5000 });
   const action = useAction();
+  const [check, setCheck] = useState<OpenCheck | null>(null);
 
   const game = session.data;
   if (game === null) {
@@ -44,6 +52,33 @@ export function SessionPage() {
     await action.run(work);
     session.reload();
     teams.reload();
+  };
+
+  const finishing = game.current_day >= GAME_DAYS;
+
+  // Closing a day first looks for what is still open; if nothing is, the day closes at once.
+  const handleClose = async () => {
+    const events = await action.run(() => api.listEvents(game.id));
+    if (events === undefined) {
+      return;
+    }
+    const waiting = waitingEvents(events);
+    const offerWipLimits = game.current_day === FIRST_ROUND_LAST_DAY && !game.wip_limits_enabled;
+    if (waiting.length === 0 && !offerWipLimits) {
+      await run(() => api.nextDay(game.id));
+    } else {
+      setCheck({ waiting, offerWipLimits });
+    }
+  };
+
+  const confirmClose = async ({ switchOnWipLimits }: { switchOnWipLimits: boolean }) => {
+    setCheck(null);
+    await run(async () => {
+      if (switchOnWipLimits) {
+        await api.setWipLimits(game.id, true);
+      }
+      return api.nextDay(game.id, true);
+    });
   };
 
   return (
@@ -74,11 +109,32 @@ export function SessionPage() {
         {running ? (
           <button
             type="button"
-            disabled={action.busy}
-            onClick={() => void run(() => api.nextDay(game.id))}
+            disabled={action.busy || check !== null}
+            onClick={() => void handleClose()}
           >
-            {game.current_day >= GAME_DAYS ? "Finish the game" : `Close day ${game.current_day}`}
+            {finishing ? "Finish the game" : `Close day ${game.current_day}`}
           </button>
+        ) : null}
+        {running && game.current_day >= FIRST_ROUND_LAST_DAY ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={action.busy}
+            onClick={() => void run(() => api.setWipLimits(game.id, !game.wip_limits_enabled))}
+          >
+            {game.wip_limits_enabled ? "Switch off WIP limits" : "Switch on WIP limits"}
+          </button>
+        ) : null}
+        {running && check !== null ? (
+          <CloseDayCheck
+            day={game.current_day}
+            finishing={finishing}
+            waiting={check.waiting}
+            offerWipLimits={check.offerWipLimits}
+            busy={action.busy}
+            onConfirm={(choice) => void confirmClose(choice)}
+            onCancel={() => setCheck(null)}
+          />
         ) : null}
         <ErrorBanner error={action.error} />
         {game.status === "lobby" && teamList.length === 0 ? (

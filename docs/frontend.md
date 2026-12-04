@@ -75,7 +75,7 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/register` | `RegisterPage` | public | Create a facilitator account |
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
 | `/sessions` | `SessionsPage` | facilitator | List and create game sessions |
-| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results |
+| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on or off from day 4. |
 | `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day |
 | `*` | `NotFoundPage` | public | Unknown address |
 
@@ -117,7 +117,7 @@ state. Requests are cancelled with `AbortController` when the page closes.
 | `listSessions`, `createSession`, `getSession` | `GET/POST /sessions`, `GET /sessions/{id}` |
 | `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams`, `GET /join/{code}/teams` |
 | `join`, `rejoin` | `POST /join`, `POST /rejoin` |
-| `startGame`, `nextDay`, `results` | `POST /sessions/{id}/start`, `…/next-day`, `GET …/results` |
+| `startGame`, `nextDay`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/next-day` (`skip_events`), `…/wip-limits`, `GET …/results` |
 | `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events`, `…/events/{id}/apply`, `…/dismiss` |
 | `board`, `flow` | `GET /teams/{id}/board`, `GET /teams/{id}/flow` |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend`, `…/cards/{card}/move` |

@@ -8,7 +8,8 @@ Git. It needs only the Python standard library:
 
 Rules it follows (scenario "Startup Flow"):
 
-* day 1 pulls the five most valuable cards, day 2 (marketing push) the next three most valuable;
+* day 1 pulls the five most valuable cards, day 2 (marketing push) ID-107, ID-108 and ID-106 if
+  it is still in the backlog;
 * three dice per day (Analysis, Development, Testing); points go to the cards of the stage,
   left-over points help another stage at half value, rounded down;
 * days 1-4 have no WIP limits, days 5-8 use Analysis 2, Development 3, Testing 2;
@@ -37,6 +38,7 @@ DAYS = 8
 WORK_STAGES = ("analysis", "development", "testing")
 NEXT_STAGE = {"analysis": "development", "development": "testing", "testing": "done"}
 WIP_LIMITS = {"analysis": 2, "development": 3, "testing": 2}
+MARKETING_PUSH_CARDS = (107, 108, 106)  # scenario_events.effect_card_numbers (0008)
 EMERGENCY_NUMBER = 999
 FACILITATOR_EMAIL = "demo.facilitator@example.com"
 # Format-valid Argon2id string that is not the hash of any password: the demo account cannot
@@ -232,7 +234,10 @@ class Team:
         if self.day == 1:
             pulled = backlog[:5]
         elif self.day == 2:
-            pulled = backlog[:3]  # the marketing push, as the event effect does it
+            # The marketing push, as the event effect does it: ID-107, ID-108 and ID-106 if it
+            # is still in the backlog (US-11).
+            by_number = {card.number: card for card in backlog}
+            pulled = [by_number[n] for n in MARKETING_PUSH_CARDS if n in by_number]
         elif self.day <= 4:
             pulled = backlog[:1]
         else:

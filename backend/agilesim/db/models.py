@@ -170,6 +170,8 @@ class ScenarioEvent(Base):
     description: Mapped[str] = mapped_column(sa.Text())
     effect: Mapped[EventEffect] = mapped_column(enum_type(EventEffect))
     effect_amount: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # Cards a pull_cards event pulls, in order (0008); without them the most valuable ones.
+    effect_card_numbers: Mapped[list[int] | None] = mapped_column(sa.ARRAY(sa.SmallInteger()))
 
 
 # --------------------------------------------------------------------------- accounts, sessions
