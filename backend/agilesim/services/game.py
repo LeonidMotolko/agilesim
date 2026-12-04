@@ -30,7 +30,13 @@ from agilesim.core.errors import (
     NotFoundError,
     RuleViolationError,
 )
-from agilesim.db.enums import CardColumnState, EventStatus, SessionStatus, StageKind
+from agilesim.db.enums import (
+    CardColumnState,
+    EventEffect,
+    EventStatus,
+    SessionStatus,
+    StageKind,
+)
 from agilesim.db.models import (
     Card,
     GameSession,
@@ -81,6 +87,16 @@ class PlayContext:
     game: GameSession
     participant: Participant
     layout: Layout
+
+
+def roll_points(team: Team, stage_code: str, day: int, value: int) -> int:
+    """Points a roll gives (US-14): after refactoring every later Development roll gives one
+    point more (a 3 counts as 4, a 6 as 7); on the refactoring day the whole roll went to it."""
+    if stage_code != STAGE_DEVELOPMENT or team.refactored_on_day is None:
+        return value
+    if day == team.refactored_on_day:
+        return 0
+    return value + 1 if day > team.refactored_on_day else value
 
 
 # Round 1: days 1-4 without WIP limits; Round 2: days 5-8 with them.
@@ -285,7 +301,47 @@ class GameService:
             dice=dice,
             timer_seconds_left=game.timer_seconds_left,
             paused=game.paused,
+            refactoring_available=self._can_refactor(team, game),
+            refactored_on_day=team.refactored_on_day,
         )
+
+    def _can_refactor(self, team: Team, game: GameSession) -> bool:
+        """The technical-debt event of today is applied and the team has not refactored."""
+        return (
+            game.status is SessionStatus.RUNNING
+            and team.refactored_on_day is None
+            and self._repo.event_applied_today(
+                game.id, game.current_day, EventEffect.DEV_ROLL_BONUS
+            )
+        )
+
+    def refactor(self, team_id: uuid.UUID, caller_id: uuid.UUID) -> DiceOut:
+        """Spend the whole Development roll of today on refactoring (US-14, Q19).
+
+        No card gets those points; every later Development roll of the team gives one point
+        more. Allowed on the day of the applied technical-debt event, once the Development die
+        is rolled and before any of its points is spent.
+        """
+        ctx = self._play_context(team_id, caller_id)
+        day = ctx.game.current_day
+        development = ctx.layout.by_code[STAGE_DEVELOPMENT]
+        self._repo.lock_team(ctx.team.id)
+        if ctx.team.refactored_on_day is not None:
+            raise ConflictError("Your team has already refactored")
+        if not self._repo.event_applied_today(ctx.game.id, day, EventEffect.DEV_ROLL_BONUS):
+            raise RuleViolationError(
+                "Refactoring is possible on the day of the technical-debt event, once it is applied"
+            )
+        roll = self._repo.get_roll(ctx.team.id, development.id, day)
+        if roll is None:
+            raise RuleViolationError("Roll the Development die first")
+        if self._repo.points_spent(ctx.team.id, development.id, day):
+            raise RuleViolationError(
+                "Refactoring takes the whole Development roll, and some points are already spent"
+            )
+        ctx.team.refactored_on_day = day
+        self._session.commit()
+        return DiceOut(stage=development.code, day=day, value=roll.value, points=0, points_left=0)
 
     def results(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[TeamResultOut]:
         game = self._owned_game(session_id, facilitator_id)
@@ -349,7 +405,8 @@ class GameService:
         except IntegrityError as exc:  # two players rolled at the same moment
             self._session.rollback()
             raise ConflictError(f"The {stage.name} die was already rolled today") from exc
-        return DiceOut(stage=stage.code, day=day, value=value, points_left=value)
+        points = roll_points(ctx.team, stage.code, day, value)
+        return DiceOut(stage=stage.code, day=day, value=value, points=points, points_left=points)
 
     # ------------------------------------------------------------------ players: points
 
@@ -372,7 +429,9 @@ class GameService:
         roll = self._repo.get_roll(ctx.team.id, source.id, day)
         if roll is None:
             raise RuleViolationError(f"Roll the {source.name} die first")
-        points_left = roll.value - self._repo.points_spent(ctx.team.id, source.id, day)
+        points_left = roll_points(ctx.team, source.code, day, roll.value) - self._repo.points_spent(
+            ctx.team.id, source.id, day
+        )
         if card.is_blocked:
             return self._spend_on_block(ctx, found, source, target, body, points_left)
         squares = self._repo.squares_left(card.id)
@@ -551,12 +610,14 @@ class GameService:
             if roll is None:
                 continue
             spent = self._repo.points_spent(team.id, stage.id, game.current_day)
+            points = roll_points(team, stage.code, roll.day, roll.value)
             dice.append(
                 DiceOut(
                     stage=stage.code,
                     day=roll.day,
                     value=roll.value,
-                    points_left=roll.value - spent,
+                    points=points,
+                    points_left=points - spent,
                 )
             )
         return dice
@@ -617,8 +678,10 @@ class GameService:
         if found is None:
             raise NotFoundError("Card not found in this team")
         roll = self._repo.get_roll(ctx.team.id, spend.source_stage_id, spend.day)
+        source = ctx.layout.by_id[spend.source_stage_id]
         left = (
-            roll.value - self._repo.points_spent(ctx.team.id, spend.source_stage_id, spend.day)
+            roll_points(ctx.team, source.code, spend.day, roll.value)
+            - self._repo.points_spent(ctx.team.id, spend.source_stage_id, spend.day)
             if roll
             else 0
         )

@@ -93,7 +93,7 @@ export function DieTray({ stage, die, disabled, onRoll }: DieTrayProps) {
       )}
       <span className="die-name">{label}</span>
       {die !== undefined ? (
-        <PointMeter total={die.value} left={die.points_left} />
+        <PointMeter total={die.points} left={die.points_left} />
       ) : (
         <span className="die-hint">{rolling ? "Rolling" : "Press to roll"}</span>
       )}

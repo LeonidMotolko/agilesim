@@ -467,6 +467,7 @@ INVALID_STATEMENTS = [
         "INSERT INTO cards (team_id, scenario_card_id, stage_id) "
         "SELECT team_id, scenario_card_id, stage_id FROM cards",
     ),
+    ("ck_teams_refactored_on_day_positive", "UPDATE teams SET refactored_on_day = 0"),
     ("ck_card_work_squares_left_non_negative", "UPDATE card_work SET squares_left = -1"),
     ("ck_game_events_day_positive", "UPDATE game_events SET day = 0"),
     ("ck_game_events_source_valid", "UPDATE game_events SET source = 'x'"),

@@ -78,9 +78,10 @@ was written for that day (for example, pulling cards before the WIP limits of Ro
 Day 2 "Marketing push": every team pulls the cards ID-107 and ID-108 into Analysis, and ID-106
 if it is still in the backlog (it is usually pulled on day 1), whatever the load. Day 3 "Integration error": the most valuable card in Development is blocked
 until 3 full Development points are spent on it. Day 4 "Testing pile-up": a warning that many
-cards reach Testing while the team has one Testing die. Day 6 "Technical debt": the team may
-spend the whole Development roll on refactoring; later Development rolls get +1 (handled at the
-table). Day 7 "Critical bug": the emergency card enters. The facilitator can add own events
+cards reach Testing while the team has one Testing die. Day 6 "Technical debt": once the event is
+applied, a team that has rolled its Development die and spent nothing of it may spend the whole
+roll on refactoring (the "Refactor" button): no card gets those points, and every later
+Development roll of that team gives one point more (a 3 counts as 4, a 6 as 7). Day 7 "Critical bug": the emergency card enters. The facilitator can add own events
 and the AI assistant can propose events; such events have no automatic effect.
 
 ## Metrics: Lead Time and Cycle Time

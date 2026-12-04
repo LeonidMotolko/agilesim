@@ -33,7 +33,11 @@ class WipCounter(BaseModel):
 class DiceOut(BaseModel):
     stage: str
     day: int
-    value: int
+    value: int = Field(description="The face of the die")
+    points: int = Field(
+        description="Points the roll gives: +1 on Development after refactoring (US-14), "
+        "0 on the day the whole roll went to refactoring"
+    )
     points_left: int
 
 
@@ -46,6 +50,11 @@ class BoardOut(BaseModel):
     dice: list[DiceOut]
     timer_seconds_left: int | None = None
     paused: bool = False
+    refactoring_available: bool = Field(
+        default=False,
+        description="Today the technical-debt event is applied and the team may refactor",
+    )
+    refactored_on_day: int | None = None
 
 
 class MoveRequest(BaseModel):

@@ -190,6 +190,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0009` | `game_sessions.help_opened`: counter of help openings (US-32) |
 | `0010` | `game_sessions.timer_ends_at`: advisory day timer (Q14) |
 | `0011` | `game_sessions.paused_at`: pause of a running game (US-06) |
+| `0012` | `teams.refactored_on_day`: the technical-debt refactoring (US-14) |
 
 ```bash
 cd backend
@@ -350,6 +351,7 @@ WIP limit of one stage in one session (overrides the scenario default).
 | `session_id` | uuid | FK `game_sessions`, cascade; UK with `name` and with `id` |
 | `name` | varchar(60) | NN |
 | `created_at` | timestamptz | NN, default now |
+| `refactored_on_day` | smallint | CHECK `>= 1`: the day the team spent its whole Development roll on refactoring (technical debt, US-14); later Development rolls give one point more. NULL: no refactoring (0012) |
 
 ### `participants`
 A player without an account.

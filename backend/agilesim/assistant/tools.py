@@ -232,9 +232,15 @@ class SessionTools:
                 if c.stage not in (STAGE_BACKLOG, STAGE_DONE)
             ],
             "dice_today": [
-                {"stage": d.stage, "value": d.value, "points_left": d.points_left}
+                {
+                    "stage": d.stage,
+                    "value": d.value,
+                    "points": d.points,
+                    "points_left": d.points_left,
+                }
                 for d in board.dice
             ],
+            "refactored_on_day": board.refactored_on_day,
         }
 
     def card_flow(self, team: Team) -> dict[str, Any]:

@@ -207,7 +207,13 @@ def test_a_die_is_rolled_once_per_stage_and_day(game: Game, dice: list[int]):
     dice.extend([4, 5])
     first = game.roll("analysis")
     assert first.status_code == 200
-    assert first.json() == {"stage": "analysis", "day": 1, "value": 4, "points_left": 4}
+    assert first.json() == {
+        "stage": "analysis",
+        "day": 1,
+        "value": 4,
+        "points": 4,
+        "points_left": 4,
+    }
     assert game.roll("analysis").status_code == 409
     assert game.roll("development").json()["value"] == 5
     game.next_day()
@@ -219,7 +225,9 @@ def test_dice_show_up_on_the_board_with_points_left(game: Game, dice: list[int])
     dice.append(6)
     game.roll("analysis")
     game.spend(6, "analysis", 2)
-    assert game.board()["dice"] == [{"stage": "analysis", "day": 1, "value": 6, "points_left": 4}]
+    assert game.board()["dice"] == [
+        {"stage": "analysis", "day": 1, "value": 6, "points": 6, "points_left": 4}
+    ]
 
 
 def test_only_a_player_of_the_team_can_roll(client: TestClient, db: Session):

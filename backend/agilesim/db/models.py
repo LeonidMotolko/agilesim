@@ -280,6 +280,7 @@ class Team(Base):
     __table_args__ = (
         sa.UniqueConstraint("session_id", "name", name="uq_teams_session_name"),
         sa.UniqueConstraint("id", "session_id", name="uq_teams_id_session"),
+        sa.CheckConstraint("refactored_on_day >= 1", name="refactored_on_day_positive"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -288,6 +289,8 @@ class Team(Base):
     )
     name: Mapped[str] = mapped_column(sa.String(60))
     created_at: Mapped[datetime] = created_at()
+    # The day the team spent its whole Development roll on refactoring (US-14; 0012).
+    refactored_on_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 class Participant(Base):
