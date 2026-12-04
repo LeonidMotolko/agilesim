@@ -117,6 +117,7 @@ state. Requests are cancelled with `AbortController` when the page closes.
 | `listSessions`, `createSession`, `getSession` | `GET/POST /sessions`, `GET /sessions/{id}` |
 | `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams`, `GET /join/{code}/teams` |
 | `join`, `rejoin` | `POST /join`, `POST /rejoin` |
+| `rounds` | `GET /sessions/{id}/rounds`: Retrospective 1 and both rounds side by side (US-22) |
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
 | `startGame`, `nextDay`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/next-day` (`skip_events`), `…/wip-limits`, `GET …/results` |
 | `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events`, `…/events/{id}/apply`, `…/dismiss` |

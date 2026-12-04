@@ -56,6 +56,8 @@ from agilesim.schemas.game import (
     DiceRequest,
     MoveOut,
     MoveRequest,
+    RoundOut,
+    RoundTeamOut,
     SpendOut,
     SpendRequest,
     TeamResultOut,
@@ -78,6 +80,17 @@ class PlayContext:
     game: GameSession
     participant: Participant
     layout: Layout
+
+
+# Round 1: days 1-4 without WIP limits; Round 2: days 5-8 with them.
+ROUNDS = ((1, FIRST_ROUND_LAST_DAY), (FIRST_ROUND_LAST_DAY + 1, GAME_DAYS))
+
+
+def roi(money: Any, points: int) -> float | None:
+    """Money per dice point (US-20), rounded to cents; None before any point is spent."""
+    if not points:
+        return None
+    return round(float(money) / points, 2)
 
 
 class GameService:
@@ -207,7 +220,38 @@ class GameService:
 
     def results(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[TeamResultOut]:
         game = self._owned_game(session_id, facilitator_id)
-        return [TeamResultOut(**row) for row in self._repo.team_results(game.id)]
+        points = self._repo.points_by_team(game.id)
+        results = []
+        for row in self._repo.team_results(game.id):
+            spent = points.get(row["team_id"], 0)
+            results.append(
+                TeamResultOut(**row, points_spent=spent, roi=roi(row["money_earned"], spent))
+            )
+        return results
+
+    def rounds(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[RoundOut]:
+        """The metrics of every round that has started (US-22): Retrospective 1 after day 4,
+        Round 1 and Round 2 side by side after day 8."""
+        game = self._owned_game(session_id, facilitator_id)
+        if game.status is SessionStatus.LOBBY:
+            return []
+        rounds = []
+        for number, (first, last) in enumerate(ROUNDS, start=1):
+            if game.current_day < first:
+                break
+            complete = game.status is SessionStatus.FINISHED or game.current_day > last
+            # An unfinished round is shown up to today.
+            until = last if complete else game.current_day
+            teams = [
+                RoundTeamOut(**row, roi=roi(row["money_earned"], row["points_spent"]))
+                for row in self._repo.round_summary(game.id, first, until)
+            ]
+            rounds.append(
+                RoundOut(
+                    number=number, first_day=first, last_day=last, complete=complete, teams=teams
+                )
+            )
+        return rounds
 
     def flow(self, team_id: uuid.UUID, caller_id: uuid.UUID, role: str) -> list[CardFlowOut]:
         team, game = self._team_and_game(team_id)
@@ -287,7 +331,15 @@ class GameService:
             )
             self._repo.set_squares_left(card.id, target.id, left_here - crossed)
             if left_here - crossed == 0:
-                self._log_move(card, day, target, CardColumnState.READY)
+                # The player who crossed the last square made the card ready (US-17: every
+                # movement names who made it).
+                self._log_move(
+                    card,
+                    day,
+                    target,
+                    CardColumnState.READY,
+                    actor_participant_id=ctx.participant.id,
+                )
             self._session.commit()
         except IntegrityError as exc:
             self._session.rollback()

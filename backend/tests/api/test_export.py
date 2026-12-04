@@ -115,6 +115,7 @@ def test_the_csv_has_a_row_per_logged_movement(client: TestClient, game: Game, d
         ("Testing ready", "Done"),
     ]
     assert six[-1]["by"] == "Anna"
+    assert six[-2]["by"] == "Anna"  # crossing the last square made the card ready
     assert six[-1]["request_id"]
     assert six[-1]["day"] == "1"
     assert six[-1]["manual"] == "no"

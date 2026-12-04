@@ -95,6 +95,10 @@ def test_the_end_of_the_game_is_shown_to_the_player(
     expect(player.get_by_text("The game is over.")).to_be_visible(timeout=SLOW)
     expect(player.get_by_role("button", name=re.compile(r"^Move to "))).to_have_count(0)
 
+    # --- the final screen shows both rounds side by side (US-22) ---
+    expect(page.get_by_role("columnheader", name="Round 1 (days 1\u20134)")).to_be_visible()
+    expect(page.get_by_role("columnheader", name="Round 2 (days 5\u20138)")).to_be_visible()
+
     # --- the facilitator downloads the log (US-18) ---
     for button, extension in (("XLSX (a sheet per team)", "xlsx"), ("CSV (every move)", "csv")):
         with page.expect_download() as downloaded:

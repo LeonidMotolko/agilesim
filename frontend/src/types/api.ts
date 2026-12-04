@@ -108,6 +108,28 @@ export interface TeamResult {
   avg_lead_time_days: number | null;
   avg_cycle_time_days: number | null;
   money_rank: number;
+  points_spent: number;
+  /** Money per dice point spent (US-20); null before any spend. */
+  roi: number | null;
+}
+
+/** The metrics of one team in one round (US-22). */
+export interface RoundTeam {
+  team_id: string;
+  team_name: string;
+  done_cards: number;
+  money_earned: number;
+  stuck_cards: number;
+  points_spent: number;
+  roi: number | null;
+}
+
+export interface GameRound {
+  number: number;
+  first_day: number;
+  last_day: number;
+  complete: boolean;
+  teams: RoundTeam[];
 }
 
 export interface CardFlow {
