@@ -61,6 +61,7 @@ describe("SpendPanel after the game", () => {
     cards: [card()],
     wip: [],
     dice: [{ stage: "development", day: 8, value: 5, points_left: 3 }],
+    timer_seconds_left: null,
   };
 
   it("explains why points can no longer be spent and disables the button", () => {

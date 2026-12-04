@@ -44,6 +44,7 @@ class BoardOut(BaseModel):
     cards: list[CardOut]
     wip: list[WipCounter]
     dice: list[DiceOut]
+    timer_seconds_left: int | None = None
 
 
 class MoveRequest(BaseModel):

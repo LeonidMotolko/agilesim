@@ -15,6 +15,7 @@ import type {
   JoinResponse,
   LeadTimeConvention,
   MoveResult,
+  Participant,
   SpendResult,
   Team,
   TeamResult,
@@ -53,13 +54,28 @@ export const api = {
   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
   listTeams: (sessionId: string, signal?: AbortSignal) =>
     get<Team[]>(`/sessions/${sessionId}/teams`, signal),
+  listParticipants: (sessionId: string, signal?: AbortSignal) =>
+    get<Participant[]>(`/sessions/${sessionId}/participants`, signal),
+  /** US-03: the facilitator puts a participant into a team (null: no team). */
+  assignTeam: (sessionId: string, participantId: string, teamId: string | null) =>
+    request<Participant>("PUT", `/sessions/${sessionId}/participants/${participantId}/team`, {
+      body: { team_id: teamId },
+    }),
+  /** The advisory day timer (Q14); 0 minutes stops it. */
+  setTimer: (sessionId: string, minutes: number) =>
+    post<GameSession>(`/sessions/${sessionId}/timer`, { minutes }),
+  me: (signal?: AbortSignal) => get<Participant>("/participants/me", signal),
   createTeam: (sessionId: string, name: string) =>
     post<Team>(`/sessions/${sessionId}/teams`, { name }),
 
   teamsByJoinCode: (code: string, signal?: AbortSignal) =>
     get<Team[]>(`/join/${encodeURIComponent(code)}/teams`, signal),
-  join: (body: { join_code: string; display_name: string; team_id: string; consent: boolean }) =>
-    post<JoinResponse>("/join", body, false),
+  join: (body: {
+    join_code: string;
+    display_name: string;
+    team_id: string | null;
+    consent: boolean;
+  }) => post<JoinResponse>("/join", body, false),
   rejoin: (rejoinToken: string) =>
     post<JoinResponse>("/rejoin", { rejoin_token: rejoinToken }, false),
 

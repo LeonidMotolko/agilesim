@@ -9,6 +9,8 @@ import { EventsPanel } from "../components/EventsPanel";
 import { LoadingState } from "../components/LoadingState";
 import { ResultsPanel } from "../components/ResultsPanel";
 import { RoundsPanel } from "../components/RoundsPanel";
+import { DayTimer } from "../components/DayTimer";
+import { ParticipantsPanel } from "../components/ParticipantsPanel";
 import { StepBar } from "../components/StepBar";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
@@ -40,6 +42,7 @@ export function SessionPage() {
   const step = useAsync(loadStep, { pollMs: 3000 });
   const action = useAction();
   const [check, setCheck] = useState<OpenCheck | null>(null);
+  const [timerMinutes, setTimerMinutes] = useState(10);
 
   const game = session.data;
   if (game === null) {
@@ -142,6 +145,39 @@ export function SessionPage() {
             onCancel={() => setCheck(null)}
           />
         ) : null}
+        {running ? (
+          <div className="timer-controls">
+            <DayTimer secondsLeft={game.timer_seconds_left} />
+            <label className="timer-minutes">
+              Minutes
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={timerMinutes}
+                onChange={(event) => setTimerMinutes(Number(event.target.value))}
+              />
+            </label>
+            <button
+              type="button"
+              className="secondary"
+              disabled={action.busy || timerMinutes < 1 || timerMinutes > 60}
+              onClick={() => void run(() => api.setTimer(game.id, timerMinutes))}
+            >
+              {game.timer_seconds_left === null ? "Start day timer" : "Restart day timer"}
+            </button>
+            {game.timer_seconds_left !== null ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={action.busy}
+                onClick={() => void run(() => api.setTimer(game.id, 0))}
+              >
+                Stop timer
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {step.data !== null ? (
           <StepBar
             step={step.data}
@@ -168,6 +204,12 @@ export function SessionPage() {
           onChange={step.reload}
         />
       </div>
+
+      <ParticipantsPanel
+        sessionId={game.id}
+        teams={teamList}
+        canAssign={game.status !== "finished"}
+      />
 
       <AssistantPanel sessionId={game.id} status={game.status} teams={teamList} />
 

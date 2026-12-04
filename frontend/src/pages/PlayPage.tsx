@@ -1,7 +1,8 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { BoardView } from "../components/BoardView";
 import { DayStrip } from "../components/DayStrip";
+import { DayTimer } from "../components/DayTimer";
 import { DieTray } from "../components/Dice";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { LoadingState } from "../components/LoadingState";
@@ -17,12 +18,15 @@ import { describeError, newRequestId } from "../utils/errors";
 export function PlayPage() {
   const { auth } = useAuth();
   const participant = auth?.participant ?? null;
-  if (participant === null || participant.team_id === null) {
+  if (participant === null) {
     return (
       <p className="banner banner-error" role="alert">
-        You are not in a team yet. Join a game and pick a team first.
+        You are not in a game yet. Join a game first.
       </p>
     );
+  }
+  if (participant.team_id === null) {
+    return <WaitingForTeam playerName={participant.display_name} />;
   }
   return (
     <TeamPlay
@@ -31,6 +35,28 @@ export function PlayPage() {
       playerName={participant.display_name}
       rejoinToken={auth?.rejoinToken ?? null}
     />
+  );
+}
+
+/** A player who joined without a team waits here until the facilitator assigns one (US-03). */
+export function WaitingForTeam({ playerName }: { playerName: string }) {
+  const { updateParticipant } = useAuth();
+  const load = useCallback((signal: AbortSignal) => api.me(signal), []);
+  const me = useAsync(load, { pollMs: POLL_MS });
+
+  useEffect(() => {
+    if (me.data !== null && me.data.team_id !== null) {
+      updateParticipant(me.data);
+    }
+  }, [me.data, updateParticipant]);
+
+  return (
+    <section className="panel waiting-for-team" aria-live="polite">
+      <h1>Welcome, {playerName}</h1>
+      <p>Your facilitator is putting the players into teams. Your board opens here by itself.</p>
+      <LoadingState label="Waiting for your team…" />
+      <ErrorBanner error={me.error} />
+    </section>
   );
 }
 
@@ -116,6 +142,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
           <p className="muted">Playing as {playerName}</p>
         </header>
         <DayStrip day={data.day} note={data.wip_limits_enabled ? "WIP limits on" : undefined} />
+        {finished ? null : <DayTimer secondsLeft={data.timer_seconds_left} />}
 
         {finished ? (
           <p className="today-event" role="status">

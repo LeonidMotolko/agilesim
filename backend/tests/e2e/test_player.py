@@ -6,6 +6,7 @@ from collections.abc import Callable
 from playwright.sync_api import Page, expect
 
 from tests.e2e.conftest import (
+    SLOW,
     Account,
     add_team,
     create_session,
@@ -78,3 +79,30 @@ def test_a_player_cannot_open_the_facilitator_pages(
     player.goto("/sessions")
 
     expect(player.get_by_text("You do not have access to this page.")).to_be_visible()
+
+
+def test_the_facilitator_puts_a_waiting_player_into_a_team(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    # US-03: a player may join without choosing; the start waits until everybody has a team.
+    create_session(page, unique("Group"))
+    add_team(page, "Rockets")
+    code = join_code(page)
+
+    player = new_player_page()
+    player.goto("/join")
+    player.get_by_label("Join code", exact=True).fill(code)
+    player.get_by_role("button", name="Find my game").click()
+    player.get_by_label("The facilitator puts me in a team").check()
+    player.get_by_label("Your name").fill("Ben")
+    player.get_by_label("I agree that my game actions are recorded").check()
+    player.get_by_role("button", name="Join", exact=True).click()
+    expect(
+        player.get_by_text("Your facilitator is putting the players into teams.")
+    ).to_be_visible()
+
+    expect(page.get_by_text("1 participant has no team")).to_be_visible(timeout=SLOW)
+    page.get_by_role("combobox", name="Team of Ben").select_option(label="Rockets")
+
+    expect(player.get_by_role("heading", name="Your board")).to_be_visible(timeout=SLOW)
+    expect(player.get_by_text("Playing as Ben")).to_be_visible()

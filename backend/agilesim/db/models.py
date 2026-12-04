@@ -14,8 +14,9 @@ Functions, triggers, views and role grants live in the migrations (they are not 
 The data dictionary is in ``docs/database.md``.
 """
 
+import math
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import sqlalchemy as sa
@@ -233,6 +234,20 @@ class GameSession(Base):
     )
     # How often the facilitator opened the help of a game step (US-32, pilot measure; 0009).
     help_opened: Mapped[int] = mapped_column(sa.Integer(), server_default="0")
+    # When the advisory day timer runs out (Q14; 0010); NULL when no timer runs.
+    timer_ends_at: Mapped[datetime | None] = mapped_column()
+
+    @property
+    def timer_seconds_left(self) -> int | None:
+        """Seconds until the day timer runs out (0 once it has), None when no timer runs.
+
+        Sent as a number instead of a time, so a wrong clock on a player's device does not
+        change the countdown."""
+        if self.timer_ends_at is None:
+            return None
+        left = (self.timer_ends_at - datetime.now(UTC)).total_seconds()
+        return max(0, math.ceil(left))
+
     started_at: Mapped[datetime | None] = mapped_column()
     finished_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = created_at()

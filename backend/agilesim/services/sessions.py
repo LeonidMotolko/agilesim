@@ -3,6 +3,7 @@
 import secrets
 import string
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -107,6 +108,44 @@ class SessionService:
     def list_teams(self, session_id: uuid.UUID) -> list[Team]:
         return self._teams.list_for_session(self.get(session_id).id)
 
+    def list_participants(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID
+    ) -> list[Participant]:
+        return self._participants.list_for_session(self.owned(session_id, facilitator_id).id)
+
+    def assign_team(
+        self,
+        session_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        participant_id: uuid.UUID,
+        team_id: uuid.UUID | None,
+    ) -> Participant:
+        """Put a participant into a team, move them to another one or take them out (US-03)."""
+        game = self.owned(session_id, facilitator_id)
+        if game.status is SessionStatus.FINISHED:
+            raise ConflictError("The session is finished")
+        participant = self._participants.get(participant_id)
+        if participant is None or participant.session_id != game.id:
+            raise NotFoundError("Participant not found in this session")
+        if team_id is not None:
+            team = self._teams.get(team_id)
+            if team is None or team.session_id != game.id:
+                raise NotFoundError("Team not found in this session")
+        participant.team_id = team_id
+        self._session.commit()
+        return participant
+
+    def set_timer(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, minutes: int
+    ) -> GameSession:
+        """Start the advisory day timer (Q14), or stop it with 0 minutes."""
+        game = self.owned(session_id, facilitator_id)
+        if game.status is not SessionStatus.RUNNING:
+            raise ConflictError("The game is not running")
+        game.timer_ends_at = datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None
+        self._session.commit()
+        return game
+
     # ------------------------------------------------------------------ player use cases
 
     def join(self, request: JoinRequest) -> JoinResponse:
@@ -140,6 +179,13 @@ class SessionService:
         if participant is None:
             raise NotFoundError("Unknown rejoin token")
         return self._join_response(participant, rejoin_token)
+
+    def me(self, participant_id: uuid.UUID) -> Participant:
+        """The calling participant, with the team the facilitator may have changed."""
+        participant = self._participants.get(participant_id)
+        if participant is None:
+            raise NotFoundError("Participant not found")
+        return participant
 
     def participant_session_id(self, participant_id: uuid.UUID) -> uuid.UUID | None:
         participant = self._participants.get(participant_id)

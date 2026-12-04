@@ -10,13 +10,15 @@ import {
 
 import { getAuth, setAuth, type StoredAuth } from "../services/authStorage";
 import { UNAUTHORIZED_EVENT } from "../services/http";
-import type { JoinResponse, Role } from "../types/api";
+import type { JoinResponse, Participant, Role } from "../types/api";
 
 interface AuthContextValue {
   /** The signed-in facilitator or player, or null. */
   auth: StoredAuth | null;
   signIn: (token: string, role: string) => void;
   joinGame: (join: JoinResponse) => void;
+  /** Keeps the stored player up to date, e.g. when the facilitator assigns a team (US-03). */
+  updateParticipant: (participant: Participant) => void;
   signOut: () => void;
 }
 
@@ -54,6 +56,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const updateParticipant = useCallback(
+    (participant: Participant) => {
+      const current = getAuth();
+      if (current !== null && current.role === "participant") {
+        update({ ...current, participant });
+      }
+    },
+    [update],
+  );
+
   const signOut = useCallback(() => update(null), [update]);
 
   useEffect(() => {
@@ -62,8 +74,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [signOut]);
 
   const value = useMemo(
-    () => ({ auth, signIn, joinGame, signOut }),
-    [auth, signIn, joinGame, signOut],
+    () => ({ auth, signIn, joinGame, updateParticipant, signOut }),
+    [auth, signIn, joinGame, updateParticipant, signOut],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

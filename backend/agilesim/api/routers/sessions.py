@@ -6,6 +6,7 @@ from fastapi import APIRouter, status
 
 from agilesim.api.deps import (
     CurrentFacilitator,
+    CurrentParticipant,
     CurrentPrincipal,
     SessionServiceDep,
 )
@@ -14,11 +15,14 @@ from agilesim.core.errors import ForbiddenError
 from agilesim.schemas.sessions import (
     JoinRequest,
     JoinResponse,
+    ParticipantOut,
     RejoinRequest,
     SessionCreate,
     SessionOut,
+    TeamAssignment,
     TeamCreate,
     TeamOut,
+    TimerRequest,
 )
 
 router = APIRouter(tags=["sessions"])
@@ -92,3 +96,42 @@ def join(body: JoinRequest, service: SessionServiceDep) -> JoinResponse:
 def rejoin(body: RejoinRequest, service: SessionServiceDep) -> JoinResponse:
     """Get a new access token with the rejoin token, for example after a page reload."""
     return service.rejoin(body.rejoin_token)
+
+
+@router.get("/sessions/{session_id}/participants")
+def list_participants(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: SessionServiceDep
+) -> list[ParticipantOut]:
+    """Everybody who joined the session, with their team (null: not assigned yet)."""
+    participants = service.list_participants(session_id, facilitator.id)
+    return [ParticipantOut.model_validate(p) for p in participants]
+
+
+@router.put("/sessions/{session_id}/participants/{participant_id}/team")
+def assign_team(
+    session_id: uuid.UUID,
+    participant_id: uuid.UUID,
+    body: TeamAssignment,
+    facilitator: CurrentFacilitator,
+    service: SessionServiceDep,
+) -> ParticipantOut:
+    """The facilitator puts a participant into a team or moves them (US-03)."""
+    participant = service.assign_team(session_id, facilitator.id, participant_id, body.team_id)
+    return ParticipantOut.model_validate(participant)
+
+
+@router.post("/sessions/{session_id}/timer")
+def set_timer(
+    session_id: uuid.UUID,
+    body: TimerRequest,
+    facilitator: CurrentFacilitator,
+    service: SessionServiceDep,
+) -> SessionOut:
+    """Start the advisory day timer for everybody, or stop it with 0 minutes (Q14)."""
+    return SessionOut.model_validate(service.set_timer(session_id, facilitator.id, body.minutes))
+
+
+@router.get("/participants/me")
+def me(participant: CurrentParticipant, service: SessionServiceDep) -> ParticipantOut:
+    """The calling player: a player who joined without a team learns here when they get one."""
+    return ParticipantOut.model_validate(service.me(participant.id))

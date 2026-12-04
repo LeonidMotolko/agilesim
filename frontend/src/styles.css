@@ -607,6 +607,11 @@ fieldset {
   background: var(--info-bg);
 }
 
+.banner-warning {
+  border-left-color: var(--testing);
+  background: color-mix(in srgb, var(--testing) 12%, var(--surface));
+}
+
 .banner-error {
   color: var(--danger);
   background: var(--danger-bg);
@@ -849,6 +854,45 @@ tbody tr:hover {
   gap: 0.5rem;
   margin-bottom: 0.75rem;
   color: var(--muted);
+}
+
+/* the advisory day timer (Q14) and its controls */
+.timer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.timer-minutes {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.timer-minutes input {
+  width: 4.5rem;
+}
+
+.day-timer {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.day-timer-up {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.participant {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.3rem 0;
 }
 
 /* the step bar of the facilitator (US-32): what to do now and the rule of the step */

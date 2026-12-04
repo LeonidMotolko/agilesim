@@ -114,6 +114,11 @@ class GameService:
         teams = self._teams.list_for_session(game.id)
         if not teams:
             raise RuleViolationError("Add at least one team before starting")
+        # US-03: everybody who joined plays in a team from day 1.
+        without_team = self._participants.count_without_team(game.id)
+        if without_team:
+            noun = "participant has" if without_team == 1 else "participants have"
+            raise RuleViolationError(f"{without_team} {noun} no team")
         layout = self._layout(game)
         playable = self._repo.playable_scenario_cards(game.scenario_id)
         if len(playable) < DAY_ONE_PULL:
@@ -165,8 +170,10 @@ class GameService:
         if game.current_day >= GAME_DAYS:
             game.status = SessionStatus.FINISHED
             game.finished_at = datetime.now(UTC)
+            game.timer_ends_at = None
         else:
             game.current_day += 1
+            game.timer_ends_at = None  # the timer belonged to the closed day
             propose_events(self._session, game, game.current_day)
         self._session.commit()
         return game
@@ -216,6 +223,7 @@ class GameService:
             cards=cards,
             wip=wip,
             dice=dice,
+            timer_seconds_left=game.timer_seconds_left,
         )
 
     def results(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[TeamResultOut]:
