@@ -69,7 +69,10 @@ incident in a real team. It earns no money, but ignoring it is against the event
 
 ## Events of the scenario
 
-Events are proposed on their day; the facilitator applies or dismisses each one.
+Events are proposed on their day; the facilitator applies or dismisses each one. An event can
+be applied only on its own day: once the day is closed, an event that is still waiting can only
+be dismissed, because its effect was written for that day (for example, pulling cards before
+the WIP limits start on day 5).
 Day 2 "Marketing push": every team pulls its three most valuable backlog cards into Analysis,
 whatever the load. Day 3 "Integration error": the most valuable card in Development is blocked
 until 3 full Development points are spent on it. Day 4 "Testing pile-up": a warning that many
