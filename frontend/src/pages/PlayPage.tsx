@@ -60,6 +60,50 @@ export function WaitingForTeam({ playerName }: { playerName: string }) {
   );
 }
 
+/**
+ * The technical-debt event (US-14): on its day a team may give its whole Development roll to
+ * refactoring; afterwards every Development roll gives one point more.
+ */
+export function RefactoringOffer({
+  board,
+  busy,
+  onRefactor,
+}: {
+  board: Board;
+  busy: boolean;
+  onRefactor: () => Promise<boolean>;
+}) {
+  if (board.refactored_on_day !== null) {
+    return (
+      <p className="refactoring-done">
+        Refactored on day {board.refactored_on_day}: Development rolls give one point more.
+      </p>
+    );
+  }
+  if (!board.refactoring_available) {
+    return null;
+  }
+  const development = board.dice.find((die) => die.stage === "development");
+  const untouched = development !== undefined && development.points_left === development.points;
+  return (
+    <div className="refactoring-offer">
+      <p>
+        <strong>Technical debt.</strong> Your team may spend the whole Development roll on
+        refactoring: no card gets those points, and every later Development roll gives one more.
+        {development === undefined ? " Roll the Development die first." : null}
+      </p>
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy || !untouched}
+        onClick={() => void onRefactor()}
+      >
+        Refactor with the whole Development roll
+      </button>
+    </div>
+  );
+}
+
 interface TeamPlayProps {
   teamId: string;
   sessionId: string;
@@ -128,10 +172,18 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
     });
   };
 
+  const handleRefactor = (): Promise<boolean> =>
+    act(async () => {
+      await api.refactor(teamId);
+      return "Refactored: every later Development roll gives one point more";
+    });
+
   const handleRoll = (stage: WorkStage): Promise<boolean> =>
     act(async () => {
       const roll = await api.rollDie(teamId, stage);
-      return `${stageLabel(stage)} die: ${roll.value}`;
+      const bonus =
+        roll.points > roll.value ? ` (+1 after refactoring: ${roll.points} points)` : "";
+      return `${stageLabel(stage)} die: ${roll.value}${bonus}`;
     });
 
   return (
@@ -175,6 +227,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
               />
             ))}
           </ul>
+          <RefactoringOffer board={data} busy={action.busy} onRefactor={handleRefactor} />
         </section>
 
         <SpendPanel

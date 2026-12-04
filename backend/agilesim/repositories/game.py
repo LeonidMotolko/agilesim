@@ -6,7 +6,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from agilesim.db.enums import EventStatus
+from agilesim.db.enums import EventEffect, EventStatus
 from agilesim.db.models import (
     Card,
     CardMovement,
@@ -17,6 +17,7 @@ from agilesim.db.models import (
     PointSpend,
     ScenarioCard,
     ScenarioCardWork,
+    ScenarioEvent,
     ScenarioStage,
     SessionStageLimit,
     Team,
@@ -258,6 +259,21 @@ class GameRepository:
                 .order_by(GameEvent.day, GameEvent.title)
             )
         )
+
+    def event_applied_today(self, session_id: uuid.UUID, day: int, effect: EventEffect) -> bool:
+        """An event of the scenario with this effect was applied on the day."""
+        query = (
+            sa.select(sa.func.count())
+            .select_from(GameEvent)
+            .join(ScenarioEvent, ScenarioEvent.id == GameEvent.scenario_event_id)
+            .where(
+                GameEvent.session_id == session_id,
+                GameEvent.day == day,
+                GameEvent.status == EventStatus.APPLIED,
+                ScenarioEvent.effect == effect,
+            )
+        )
+        return bool(self._session.scalar(query))
 
     def team_count(self, session_id: uuid.UUID) -> int:
         query = sa.select(sa.func.count()).select_from(Team).where(Team.session_id == session_id)

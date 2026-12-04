@@ -5,6 +5,7 @@ import type {
   Card,
   ChatMessage,
   ChatReply,
+  Dice,
   EventProposal,
   RetroDraft,
   CardFlow,
@@ -116,11 +117,9 @@ export const api = {
 
   board: (teamId: string, signal?: AbortSignal) => get<Board>(`/teams/${teamId}/board`, signal),
   flow: (teamId: string, signal?: AbortSignal) => get<CardFlow[]>(`/teams/${teamId}/flow`, signal),
-  rollDie: (teamId: string, stage: WorkStage) =>
-    post<{ stage: string; day: number; value: number; points_left: number }>(
-      `/teams/${teamId}/dice`,
-      { stage },
-    ),
+  rollDie: (teamId: string, stage: WorkStage) => post<Dice>(`/teams/${teamId}/dice`, { stage }),
+  /** US-14: the whole Development roll of today goes to refactoring; later rolls +1. */
+  refactor: (teamId: string) => post<Dice>(`/teams/${teamId}/refactor`),
   spend: (
     teamId: string,
     body: { card_id: string; source_stage: WorkStage; points: number; request_id: string },

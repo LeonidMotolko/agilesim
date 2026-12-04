@@ -29,6 +29,8 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     dice: [],
     timer_seconds_left: null,
     paused: false,
+    refactoring_available: false,
+    refactored_on_day: null,
     ...overrides,
   };
 }

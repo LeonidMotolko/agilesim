@@ -118,6 +118,7 @@ state. Requests are cancelled with `AbortController` when the page closes.
 | `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams`, `GET /join/{code}/teams` |
 | `join`, `rejoin` | `POST /join`, `POST /rejoin` |
 | `listParticipants`, `assignTeam`, `me` | `GET /sessions/{id}/participants`, `PUT …/participants/{pid}/team` (US-03), `GET /participants/me` (a waiting player learns the team) |
+| `refactor` | `POST /teams/{tid}/refactor` (US-14: the whole Development roll of the technical-debt day; later rolls +1) |
 | `pause`, `correctCard` | `POST /sessions/{id}/pause`, `POST /teams/{tid}/cards/{cid}/correct` (US-06: manual correction with a comment) |
 | `setTimer` | `POST /sessions/{id}/timer` (advisory day timer, Q14; 0 stops it) |
 | `step`, `openHelp` | `GET /sessions/{id}/step` (the step bar, US-32), `POST …/help` (counts a help opening) |

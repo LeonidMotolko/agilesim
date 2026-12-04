@@ -856,6 +856,24 @@ tbody tr:hover {
   color: var(--muted);
 }
 
+/* the technical-debt refactoring (US-14) */
+.refactoring-offer {
+  margin-top: 0.8rem;
+  padding: 0.7rem 0.9rem;
+  border-left: 4px solid var(--development);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.refactoring-offer p {
+  margin: 0 0 0.5rem;
+}
+
+.refactoring-done {
+  margin: 0.8rem 0 0;
+  color: var(--muted);
+}
+
 /* a paused game and the manual correction of a card (US-06) */
 .chip-paused {
   color: var(--danger);

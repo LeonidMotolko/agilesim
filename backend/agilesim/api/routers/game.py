@@ -176,6 +176,12 @@ def spend_points(
     return service.spend(team_id, player.id, body)
 
 
+@router.post("/teams/{team_id}/refactor")
+def refactor(team_id: uuid.UUID, player: CurrentParticipant, service: GameServiceDep) -> DiceOut:
+    """Spend the whole Development roll of today on refactoring: later rolls +1 (US-14)."""
+    return service.refactor(team_id, player.id)
+
+
 @router.post("/teams/{team_id}/cards/{card_id}/correct")
 def correct_card(
     team_id: uuid.UUID,

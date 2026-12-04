@@ -137,8 +137,8 @@ class EventService:
             case EventEffect.EMERGENCY_CARD:
                 self._add_emergency_card(game, layout)
             case _:
-                # NONE and DEV_ROLL_BONUS only inform the players; the facilitator and the team
-                # handle them at the table (the refactoring bonus is not enforced by the system).
+                # NONE only informs. DEV_ROLL_BONUS needs a choice of each team: applying it lets
+                # a team refactor today (GameService.refactor, US-14).
                 return
 
     def _pull_cards(self, game: GameSession, layout: Layout, template: ScenarioEvent) -> None:

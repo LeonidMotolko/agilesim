@@ -51,7 +51,7 @@ describe("DieTray", () => {
       <ul>
         <DieTray
           stage="development"
-          die={{ stage: "development", day: 2, value: 5, points_left: 3 }}
+          die={{ stage: "development", day: 2, value: 5, points: 5, points_left: 3 }}
           disabled={false}
           onRoll={vi.fn()}
         />

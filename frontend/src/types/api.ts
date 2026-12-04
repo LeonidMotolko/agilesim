@@ -77,7 +77,10 @@ export interface WipCounter {
 export interface Dice {
   stage: string;
   day: number;
+  /** The face of the die. */
   value: number;
+  /** Points the roll gives: +1 on Development after refactoring, 0 on the refactoring day. */
+  points: number;
   points_left: number;
 }
 
@@ -90,6 +93,9 @@ export interface Board {
   dice: Dice[];
   timer_seconds_left: number | null;
   paused: boolean;
+  /** Today the technical-debt event is applied and the team may refactor (US-14). */
+  refactoring_available: boolean;
+  refactored_on_day: number | null;
 }
 
 export interface MoveResult {
