@@ -55,6 +55,10 @@ pre-commit install          # installs the pre-commit and commit-msg hooks
 pre-commit run --all-files  # run every hook once on the whole repository
 ```
 
+Python dependencies live in `backend/pyproject.toml` and are pinned in `backend/uv.lock`. After
+changing a dependency, run `uv lock` in `backend/` and commit both files: CI and the Docker images
+install with `uv sync --locked` and fail when the lock file is out of date.
+
 ## Quality gates
 
 | Gate | Tool | Where |

@@ -5,10 +5,10 @@ FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 WORKDIR /app
 
-# uv.lock is optional until it is committed; the wildcard keeps the COPY valid either way.
-COPY pyproject.toml uv.lock* ./
+# Exactly the versions of uv.lock: the image is the same as the one tested in CI.
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --no-dev --no-install-project
+    uv sync --locked --no-dev --no-install-project
 
 COPY agilesim ./agilesim
 

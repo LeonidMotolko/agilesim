@@ -19,9 +19,9 @@ RUN pnpm build
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS api
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 WORKDIR /app
-COPY backend/pyproject.toml backend/uv.lock* ./
+COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --no-dev --no-install-project
+    uv sync --locked --no-dev --no-install-project
 COPY backend/agilesim ./agilesim
 
 # ---- runtime: no uv, no node, no build tools, non-root user ----

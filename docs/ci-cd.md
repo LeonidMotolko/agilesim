@@ -258,6 +258,6 @@ and 5 were cancelled by a newer push.
 | The ghcr.io image does not wait for the `backend`, `frontend` and `e2e` workflows | A job cannot depend on another workflow; Render, which serves users, does wait for all checks |
 | Branch protection is not switched on | "Merge only with green checks" is followed by hand; switching it on in the repository settings is planned |
 | No separate staging server | The free plan allows one web service; pull requests run the full pipeline, including the production image, instead |
-| `backend/uv.lock` is not committed yet, so CI and the image resolve the newest allowed Python packages at build time | Planned: commit it and switch to `uv sync --locked` (marked `TODO(lock)` in `backend.yml`). The frontend already installs exactly its lockfile, in CI and in both Dockerfiles |
+| Dependency updates are not automatic: `backend/uv.lock` and `frontend/pnpm-lock.yaml` pin every version, so a new release reaches the project only through `uv lock --upgrade` or `pnpm update` in a pull request | On purpose, after a new `opentelemetry-api` release broke every request on 4 December 2026 while the lock file was missing. CI and both Dockerfiles install exactly the lock files (`uv sync --locked`, `pnpm install --frozen-lockfile`) |
 | No notifications to a chat, no external monitoring (Prometheus, Grafana) | Out of scope for one person; GitHub e-mails about failed runs |
 | Free hosting sleeps after 15 minutes without requests | The first request then takes about a minute |
