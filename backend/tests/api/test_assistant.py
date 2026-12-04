@@ -185,6 +185,23 @@ def test_overview_and_card_flow_tools(game, use_llm):
     assert pulled == {2: 1, 3: 1, 4: 1, 5: 1, 6: 1}  # card 1 is still in the backlog
 
 
+def test_the_overview_says_which_events_can_still_be_applied(game, use_llm):
+    seen: dict[str, Any] = {}
+
+    def after_overview(request: dict[str, Any]) -> LlmReply:
+        seen["overview"] = last_tool_result(request)[0]
+        return text_reply("Done.")
+
+    for _ in range(2):  # day 3: the day-2 event is still waiting, the day-3 event is new
+        assert game.next_day().status_code == 200
+    use_llm(tool_reply("get_game_overview", {}), after_overview)
+    assert chat(game, "Which events can I apply?").status_code == 200
+
+    can_apply = {event["day"]: event["can_apply"] for event in seen["overview"]["events"]}
+    assert can_apply[2] is False
+    assert can_apply[3] is True
+
+
 def test_an_unknown_team_goes_back_to_the_model_as_an_error(game, use_llm):
     seen: list[tuple[dict, bool]] = []
 

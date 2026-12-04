@@ -191,6 +191,9 @@ class SessionTools:
                     "title": event.title,
                     "status": event.status.value,
                     "source": event.source.value,
+                    # An event can be applied only on its own day; later it can only be dismissed.
+                    "can_apply": event.day == game.current_day
+                    and event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED),
                 }
                 for event, _ in self._events.list_for_session(game.id)
             ],

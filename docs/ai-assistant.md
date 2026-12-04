@@ -143,7 +143,7 @@ session of 8 days with a few questions a day stays well under one US dollar.
 
 | Tool | What it returns | Reads |
 | --- | --- | --- |
-| `get_game_overview` | Status, day, WIP limits, team names, events so far | sessions, stages, events |
+| `get_game_overview` | Status, day, WIP limits, team names, events so far (with `can_apply`: only a waiting event of today can be applied) | sessions, stages, events |
 | `get_team_metrics(team)` | Cards done, money, average Lead Time, rank, cards per stage, WIP against limits, blocked and ready cards, today's dice | `team_results` view, board |
 | `get_card_flow(team)` | For every pulled card: value, pull day, Done day, Lead Time | `card_flow` view |
 | `search_rules(query)` | The 3 best passages of the rules | knowledge base |
