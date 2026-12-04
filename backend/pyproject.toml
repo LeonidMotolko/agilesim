@@ -28,6 +28,10 @@ dev = [
 [tool.uv]
 # Application, not a library: dependencies are installed, the project itself is not packaged.
 package = false
+# opentelemetry-api 1.46.0 (4 December 2026) changed get_logger(); FastAPI 0.165 calls it the old
+# way on every request, so the app fails with a TypeError. Remove the cap when FastAPI supports
+# it; a committed uv.lock (see backend.yml) would prevent such surprises.
+constraint-dependencies = ["opentelemetry-api<1.46"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
