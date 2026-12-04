@@ -64,7 +64,8 @@ decimal to one digit). Do not compute new numbers such as percentages or differe
 - Be specific and kind: what went well, what to improve, and one or two experiments for the next \
 game. Base every point on the data; Kanban ideas (WIP limits, flow, helping the bottleneck) \
 are welcome.
-- Advice must fit the rules: cards move forward only; the WIP limits apply from day 5; the \
+- Advice must fit the rules: cards move forward only; the WIP limits apply in Round 2 \
+(days 5-8) once the facilitator switches them on; the \
 emergency card ignores the WIP limits; help from another stage counts half.
 - The facilitator reviews the draft before anyone else sees it.
 

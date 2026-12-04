@@ -551,15 +551,13 @@ fieldset {
   color: var(--muted);
 }
 
-.session-settings[open] {
+/* Chrome does not lay out a <details> element as flex, so the fields have their own row. */
+.session-settings-fields {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 0.75rem;
-}
-
-.session-settings[open] summary {
-  flex-basis: 100%;
+  margin-top: 0.5rem;
 }
 
 .session-settings .field {
@@ -828,6 +826,32 @@ tbody tr:hover {
 
 .control-bar .day-strip {
   flex: 1 1 320px;
+}
+
+/* asked before a day closes with an open event or without the Round 2 WIP limits */
+.close-check {
+  flex-basis: 100%;
+  padding: 0.8rem 1rem;
+  border: 2px solid var(--testing);
+  border-radius: var(--radius-m);
+  background: color-mix(in srgb, var(--testing) 10%, var(--surface));
+}
+
+.close-check p {
+  margin: 0 0 0.6rem;
+}
+
+.close-check-option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.6rem;
+}
+
+.close-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 /* ------------------------------------------------------------------ day strip */

@@ -61,9 +61,19 @@ class Game:
         body = {"to_stage": to_stage, "request_id": request_id or str(uuid.uuid4())}
         return self.post(f"/v1/teams/{self.team_id}/cards/{self.card(number)['id']}/move", body)
 
-    def next_day(self):
+    def next_day(self, *, skip_events: bool = True):
+        """Close the day; by default waiting events are skipped (dismissed), as in the UI."""
         return self.client.post(
-            f"/v1/sessions/{self.session_id}/next-day", headers=self.facilitator
+            f"/v1/sessions/{self.session_id}/next-day",
+            json={"skip_events": skip_events},
+            headers=self.facilitator,
+        )
+
+    def wip_limits(self, enabled: bool = True):
+        return self.client.post(
+            f"/v1/sessions/{self.session_id}/wip-limits",
+            json={"enabled": enabled},
+            headers=self.facilitator,
         )
 
 
@@ -177,11 +187,10 @@ def test_players_cannot_start_or_close_days(client: TestClient, game: Game):
     assert response.status_code == 403
 
 
-def test_wip_limits_switch_on_after_day_four_and_game_ends_after_day_eight(game: Game):
-    for expected_day in (2, 3, 4):
+def test_the_game_ends_after_day_eight_and_the_limits_stay_off_until_switched_on(game: Game):
+    for expected_day in (2, 3, 4, 5):
         assert game.next_day().json()["wip_limits_enabled"] is False
         assert game.board()["day"] == expected_day
-    assert game.next_day().json()["wip_limits_enabled"] is True  # day 5
     for _ in range(3):
         game.next_day()
     last = game.next_day()  # closes day 8
@@ -365,11 +374,28 @@ def test_a_repeated_move_request_is_not_applied_twice(game: Game, dice: list[int
     assert game.card(6)["stage"] == "development"
 
 
-def test_wip_limit_applies_from_day_five(game: Game):
+def test_the_facilitator_switches_the_limits_on_from_day_four(client: TestClient, game: Game):
+    for _ in range(2):
+        game.next_day()  # day 3: still Round 1
+    early = game.wip_limits()
+    assert early.status_code == 422
+    assert "Round 2" in early.json()["error"]["message"]
+    url = f"/v1/sessions/{game.session_id}/wip-limits"
+    assert client.post(url, json={"enabled": True}, headers=game.player).status_code == 403
+
+    game.next_day()  # day 4: the end of Round 1
+    switched = game.wip_limits()
+    assert switched.status_code == 200
+    assert switched.json()["wip_limits_enabled"] is True
+    assert game.wip_limits(enabled=False).json()["wip_limits_enabled"] is False
+
+
+def test_wip_limit_applies_once_switched_on(game: Game):
     # Day 1: five cards sit in Analysis although the limit is 2, because there is no limit yet.
     assert game.board()["wip"][0] == {"stage": "analysis", "count": 5, "limit": 2}
     for _ in range(4):
         game.next_day()
+    assert game.wip_limits().status_code == 200
     assert game.board()["wip_limits_enabled"] is True
     pulled = game.move(1, "analysis")
     assert pulled.status_code == 422
@@ -378,7 +404,8 @@ def test_wip_limit_applies_from_day_five(game: Game):
 
 def test_a_move_into_a_free_column_is_allowed_with_limits_on(game: Game, dice: list[int]):
     for _ in range(4):
-        game.next_day()  # day 5: limits are on
+        game.next_day()  # day 5
+    game.wip_limits()
     dice.append(6)
     game.roll("analysis")
     game.spend(6, "analysis", 2)

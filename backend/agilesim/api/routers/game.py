@@ -17,9 +17,11 @@ from agilesim.schemas.game import (
     DiceRequest,
     MoveOut,
     MoveRequest,
+    NextDayRequest,
     SpendOut,
     SpendRequest,
     TeamResultOut,
+    WipLimitsRequest,
 )
 from agilesim.schemas.sessions import SessionOut
 
@@ -36,10 +38,29 @@ def start_game(
 
 @router.post("/sessions/{session_id}/next-day")
 def next_day(
-    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: GameServiceDep
+    session_id: uuid.UUID,
+    facilitator: CurrentFacilitator,
+    service: GameServiceDep,
+    body: NextDayRequest | None = None,
 ) -> SessionOut:
-    """Close the current day; closing the last day finishes the game."""
-    return SessionOut.model_validate(service.next_day(session_id, facilitator.id))
+    """Close the current day; closing the last day finishes the game.
+
+    A waiting event refuses the close with 409, unless ``skip_events`` dismisses it.
+    """
+    skip = body.skip_events if body is not None else False
+    return SessionOut.model_validate(service.next_day(session_id, facilitator.id, skip_events=skip))
+
+
+@router.post("/sessions/{session_id}/wip-limits")
+def set_wip_limits(
+    session_id: uuid.UUID,
+    body: WipLimitsRequest,
+    facilitator: CurrentFacilitator,
+    service: GameServiceDep,
+) -> SessionOut:
+    """Switch the WIP limits on after Retrospective 1 (allowed from day 4), or off again."""
+    game = service.set_wip_limits(session_id, facilitator.id, enabled=body.enabled)
+    return SessionOut.model_validate(game)
 
 
 @router.get("/sessions/{session_id}/results")

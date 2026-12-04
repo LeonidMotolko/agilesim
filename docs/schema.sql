@@ -740,5 +740,13 @@ SELECT t.id AS team_id,
 
 UPDATE alembic_version SET version_num='0007' WHERE alembic_version.version_num = '0006';
 
+-- Running upgrade 0007 -> 0008
+
+ALTER TABLE scenario_events ADD COLUMN effect_card_numbers SMALLINT[];
+
+UPDATE scenario_events SET effect_card_numbers = '{107,108,106}', description = 'Pull the cards ID-107 and ID-108 into Analysis, and ID-106 if it is still in the backlog, regardless of the load.' WHERE code = 'marketing_push' AND scenario_id IN (SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1);
+
+UPDATE alembic_version SET version_num='0008' WHERE alembic_version.version_num = '0007';
+
 COMMIT;
 

@@ -85,27 +85,29 @@ export function SessionsPage() {
         </button>
         <details className="session-settings">
           <summary>Metrics settings</summary>
-          <div className="field">
-            <label htmlFor="lead-time-convention">Lead Time</label>
-            <select
-              id="lead-time-convention"
-              value={leadTime}
-              onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
-            >
-              <option value="difference">Done day minus pull day</option>
-              <option value="inclusive">Count the pull day too (+1)</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="cycle-time-definition">Cycle Time</label>
-            <select
-              id="cycle-time-definition"
-              value={cycleTime}
-              onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
-            >
-              <option value="active">Without days waiting in Ready</option>
-              <option value="elapsed">Same as Lead Time</option>
-            </select>
+          <div className="session-settings-fields">
+            <div className="field">
+              <label htmlFor="lead-time-convention">Lead Time</label>
+              <select
+                id="lead-time-convention"
+                value={leadTime}
+                onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
+              >
+                <option value="difference">Done day minus pull day</option>
+                <option value="inclusive">Count the pull day too (+1)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="cycle-time-definition">Cycle Time</label>
+              <select
+                id="cycle-time-definition"
+                value={cycleTime}
+                onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
+              >
+                <option value="active">Without days waiting in Ready</option>
+                <option value="elapsed">Same as Lead Time</option>
+              </select>
+            </div>
           </div>
         </details>
       </form>

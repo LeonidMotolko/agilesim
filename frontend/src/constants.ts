@@ -11,6 +11,8 @@ export const STAGES: { code: StageCode; label: string }[] = [
 export const WORK_STAGES: WorkStage[] = ["analysis", "development", "testing"];
 
 export const GAME_DAYS = 8;
+/** Days 1-4 are Round 1, without WIP limits; the facilitator switches them on from day 4. */
+export const FIRST_ROUND_LAST_DAY = 4;
 export const POLL_MS = 3000;
 
 export function stageLabel(code: string): string {

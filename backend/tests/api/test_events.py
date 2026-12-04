@@ -3,9 +3,11 @@
 import uuid
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from agilesim.db.models import GameSession, ScenarioEvent
 from tests.api.conftest import register_facilitator
 from tests.api.test_game import EMERGENCY_NUMBER, Game, new_game
 
@@ -83,19 +85,47 @@ def test_only_the_session_owner_sees_and_applies_events(client: TestClient, game
 # --------------------------------------------------------------------------- effects
 
 
-def test_marketing_push_pulls_three_more_cards_regardless_of_the_wip_limit(
-    client: TestClient, game: Game
+def name_marketing_cards(db: Session, numbers: list[int] | None) -> None:
+    """The test scenario has cards 1..9, so the event gets card numbers that exist in it."""
+    db.execute(
+        sa.update(ScenarioEvent)
+        .where(ScenarioEvent.code == "marketing_push")
+        .values(effect_card_numbers=numbers)
+    )
+
+
+def test_the_seeded_marketing_push_names_cards_107_108_and_106(db: Session):
+    event = db.scalars(sa.select(ScenarioEvent).where(ScenarioEvent.code == "marketing_push")).one()
+
+    assert event.effect_card_numbers == [107, 108, 106]
+    assert "ID-107 and ID-108" in event.description
+
+
+def test_marketing_push_pulls_the_named_cards_still_in_the_backlog(
+    client: TestClient, db: Session, game: Game
 ):
+    name_marketing_cards(db, [3, 2, 7])  # card 7 is already in Analysis since day 1
     game.next_day()
     applied = apply(client, game, event_with(client, game, "pull_cards"))
     assert applied.status_code == 200, applied.text
     assert applied.json()["status"] == "applied"
     assert applied.json()["applied_at"] is not None
     stages = {c["number"]: c["stage"] for c in game.board()["cards"]}
+    assert [stages[n] for n in (3, 2, 7)] == ["analysis"] * 3
+    assert [stages[n] for n in (4, 1)] == ["backlog"] * 2
+    assert game.card(3)["state"] == "in_progress"
+
+
+def test_marketing_push_without_names_pulls_the_most_valuable_cards(
+    client: TestClient, db: Session, game: Game
+):
+    name_marketing_cards(db, None)
+    game.next_day()
+    assert apply(client, game, event_with(client, game, "pull_cards")).status_code == 200
+    stages = {c["number"]: c["stage"] for c in game.board()["cards"]}
     # Cards 4, 3 and 2 were the most valuable ones left in the backlog.
     assert [stages[n] for n in (4, 3, 2)] == ["analysis"] * 3
     assert stages[1] == "backlog"
-    assert game.card(4)["state"] == "in_progress"
 
 
 def test_an_applied_event_cannot_be_applied_again(client: TestClient, game: Game):
@@ -117,10 +147,19 @@ def test_a_dismissed_event_has_no_effect_and_cannot_be_applied(client: TestClien
     assert apply(client, game, event).status_code == 409
 
 
-def test_an_event_of_an_earlier_day_can_only_be_dismissed(client: TestClient, game: Game):
+def test_an_event_of_an_earlier_day_can_only_be_dismissed(
+    client: TestClient, db: Session, game: Game
+):
+    # Closing a day with a waiting event is refused now, but sessions played before kept such
+    # events; the day is moved directly to reproduce one.
+    name_marketing_cards(db, None)
     game.next_day()
     marketing = event_with(client, game, "pull_cards")
-    go_to_day(game, 2)  # one more day: now day 3
+    db.execute(
+        sa.update(GameSession)
+        .where(GameSession.id == uuid.UUID(game.session_id))
+        .values(current_day=3)
+    )
     before = {n: game.card(n)["stage"] for n in range(1, 5)}
 
     late = apply(client, game, marketing)
@@ -130,6 +169,23 @@ def test_an_event_of_an_earlier_day_can_only_be_dismissed(client: TestClient, ga
     assert {n: game.card(n)["stage"] for n in range(1, 5)} == before
     url = f"/v1/sessions/{game.session_id}/events/{marketing['id']}/dismiss"
     assert client.post(url, headers=game.facilitator).json()["status"] == "dismissed"
+
+
+def test_a_day_with_a_waiting_event_closes_only_when_it_is_decided_or_skipped(
+    client: TestClient, game: Game
+):
+    game.next_day()  # day 2: Marketing push waits
+    refused = game.next_day(skip_events=False)
+    assert refused.status_code == 409
+    assert '"Marketing push"' in refused.json()["error"]["message"]
+    assert game.board()["day"] == 2
+
+    skipped = game.next_day(skip_events=True)
+    assert skipped.json()["current_day"] == 3
+    assert [e["status"] for e in events(client, game) if e["day"] == 2] == ["dismissed"]
+
+    assert apply(client, game, event_with(client, game, "block_top_card")).status_code == 200
+    assert game.next_day(skip_events=False).json()["current_day"] == 4  # decided: closes
 
 
 def test_unknown_event_is_not_found(client: TestClient, game: Game):
@@ -201,6 +257,7 @@ def test_critical_bug_adds_the_emergency_card_outside_the_wip_limit(
 ):
     game = new_game(client, db, cards=BIG_BACKLOG, emergency=True)
     go_to_day(game, 7)
+    assert game.wip_limits().status_code == 200
     assert game.board()["wip_limits_enabled"] is True
     applied = apply(client, game, event_with(client, game, "emergency_card"))
     assert applied.status_code == 200, applied.text
