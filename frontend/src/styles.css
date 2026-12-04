@@ -856,6 +856,33 @@ tbody tr:hover {
   color: var(--muted);
 }
 
+/* a paused game and the manual correction of a card (US-06) */
+.chip-paused {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.correction {
+  margin-bottom: 0.8rem;
+}
+
+.correction summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.correction-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.correction-form .field {
+  margin-bottom: 0;
+}
+
 /* the advisory day timer (Q14) and its controls */
 .timer-controls {
   display: flex;

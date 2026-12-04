@@ -2,6 +2,7 @@ import type {
   AiDraft,
   AssistantStatus,
   Board,
+  Card,
   ChatMessage,
   ChatReply,
   EventProposal,
@@ -61,6 +62,15 @@ export const api = {
     request<Participant>("PUT", `/sessions/${sessionId}/participants/${participantId}/team`, {
       body: { team_id: teamId },
     }),
+  /** US-06: players can look but not act while the game is paused. */
+  pause: (sessionId: string, paused: boolean) =>
+    post<GameSession>(`/sessions/${sessionId}/pause`, { paused }),
+  /** US-06: the facilitator puts a card into any column; logged as manual with the comment. */
+  correctCard: (
+    teamId: string,
+    cardId: string,
+    body: { to_stage: StageCode; to_state: "in_progress" | "ready" | null; comment: string },
+  ) => post<Card>(`/teams/${teamId}/cards/${cardId}/correct`, body),
   /** The advisory day timer (Q14); 0 minutes stops it. */
   setTimer: (sessionId: string, minutes: number) =>
     post<GameSession>(`/sessions/${sessionId}/timer`, { minutes }),

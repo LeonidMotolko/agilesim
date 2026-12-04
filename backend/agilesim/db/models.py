@@ -236,6 +236,12 @@ class GameSession(Base):
     help_opened: Mapped[int] = mapped_column(sa.Integer(), server_default="0")
     # When the advisory day timer runs out (Q14; 0010); NULL when no timer runs.
     timer_ends_at: Mapped[datetime | None] = mapped_column()
+    # When the facilitator paused the game (US-06; 0011); NULL while it runs.
+    paused_at: Mapped[datetime | None] = mapped_column()
+
+    @property
+    def paused(self) -> bool:
+        return self.paused_at is not None
 
     @property
     def timer_seconds_left(self) -> int | None:

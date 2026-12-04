@@ -762,5 +762,11 @@ ALTER TABLE game_sessions ADD COLUMN timer_ends_at TIMESTAMP WITH TIME ZONE;
 
 UPDATE alembic_version SET version_num='0010' WHERE alembic_version.version_num = '0009';
 
+-- Running upgrade 0010 -> 0011
+
+ALTER TABLE game_sessions ADD COLUMN paused_at TIMESTAMP WITH TIME ZONE;
+
+UPDATE alembic_version SET version_num='0011' WHERE alembic_version.version_num = '0010';
+
 COMMIT;
 

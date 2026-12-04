@@ -143,6 +143,12 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
         </header>
         <DayStrip day={data.day} note={data.wip_limits_enabled ? "WIP limits on" : undefined} />
         {finished ? null : <DayTimer secondsLeft={data.timer_seconds_left} />}
+        {data.paused && !finished ? (
+          <p className="banner banner-warning" role="status">
+            <strong>Game paused.</strong> Your facilitator stopped the game for a moment; you can
+            look at the board, and you can roll, spend and move again when the game resumes.
+          </p>
+        ) : null}
 
         {finished ? (
           <p className="today-event" role="status">

@@ -44,6 +44,11 @@ class SessionOut(BaseModel):
     timer_seconds_left: int | None = Field(
         default=None, description="Advisory day timer: seconds left, 0 when up, null when off"
     )
+    paused: bool = Field(default=False, description="Moves, rolls and spends wait (US-06)")
+
+
+class PauseRequest(BaseModel):
+    paused: bool
 
 
 class TimerRequest(BaseModel):

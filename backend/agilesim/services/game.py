@@ -52,6 +52,7 @@ from agilesim.schemas.game import (
     BoardOut,
     CardFlowOut,
     CardOut,
+    CorrectionRequest,
     DiceOut,
     DiceRequest,
     MoveOut,
@@ -178,6 +179,65 @@ class GameService:
         self._session.commit()
         return game
 
+    def set_paused(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, paused: bool
+    ) -> GameSession:
+        """Pause the game (players can look but not act) or resume it (US-06)."""
+        game = self._owned_game(session_id, facilitator_id, lock=True)
+        if game.status is not SessionStatus.RUNNING:
+            raise ConflictError("The game is not running")
+        if paused and game.paused_at is None:
+            game.paused_at = datetime.now(UTC)
+        elif not paused:
+            game.paused_at = None
+        self._session.commit()
+        return game
+
+    def correct_card(
+        self,
+        team_id: uuid.UUID,
+        card_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        body: CorrectionRequest,
+    ) -> CardOut:
+        """Put a card into any column by hand, for example after a wrong drop (US-06).
+
+        The rules are not checked: the facilitator corrects what went wrong. The log keeps a
+        row marked manual with her and the comment, and the metrics follow the new position.
+        """
+        team, game = self._team_and_game(team_id)
+        if game.facilitator_id != facilitator_id:
+            raise ForbiddenError("This session belongs to another facilitator")
+        if game.status is not SessionStatus.RUNNING:
+            raise ConflictError("The game is not running")
+        comment = body.comment.strip()
+        if not comment:
+            raise RuleViolationError("Write why the card is moved")
+        layout = self._layout(game)
+        target = layout.by_code[body.to_stage]
+        state = None
+        if target.kind is StageKind.WORK:
+            if body.to_state is None:
+                raise RuleViolationError(f"Choose in progress or ready for {target.name}")
+            state = CardColumnState(body.to_state)
+        found = self._repo.get_card(team.id, card_id, lock=True)
+        if found is None:
+            raise NotFoundError("Card not found in this team")
+        card, scenario_card = found
+        if card.stage_id == target.id and card.stage_state == state:
+            raise RuleViolationError("The card is already there")
+        self._log_move(
+            card,
+            game.current_day,
+            target,
+            state,
+            actor_facilitator_id=facilitator_id,
+            is_manual=True,
+            comment=comment,
+        )
+        self._session.commit()
+        return self._card_out(card, scenario_card, layout)
+
     def set_wip_limits(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, enabled: bool
     ) -> GameSession:
@@ -224,6 +284,7 @@ class GameService:
             wip=wip,
             dice=dice,
             timer_seconds_left=game.timer_seconds_left,
+            paused=game.paused,
         )
 
     def results(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[TeamResultOut]:
@@ -452,6 +513,8 @@ class GameService:
             raise ForbiddenError("You are not a player of this team")
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
+        if game.paused:  # US-06: the facilitator stopped the game for a moment
+            raise ConflictError("Game paused")
         return PlayContext(team=team, game=game, participant=participant, layout=self._layout(game))
 
     def _layout(self, game: GameSession) -> Layout:

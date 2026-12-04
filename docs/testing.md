@@ -23,9 +23,9 @@ Measured in CI (4 December 2026, workflows `backend` and `frontend`):
 
 | Measure | Result | Gate |
 | --- | --- | --- |
-| Backend tests | **380 passed** | all must pass |
+| Backend tests | **385 passed** | all must pass |
 | Backend line coverage (`pytest-cov`, the `agilesim` package) | **96 %** (about 3,000 statements, about 100 not covered) | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
-| Frontend tests | **86 passed** in 19 files | all must pass |
+| Frontend tests | **88 passed** in 20 files | all must pass |
 | End-to-end tests | **25 browser tests** in 5 files | all must pass (workflow `e2e`) |
 
 Coverage per layer (backend): routers 95–100 %, services 87–100 %, repositories 94–100 %,

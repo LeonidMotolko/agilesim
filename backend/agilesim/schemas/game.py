@@ -45,11 +45,22 @@ class BoardOut(BaseModel):
     wip: list[WipCounter]
     dice: list[DiceOut]
     timer_seconds_left: int | None = None
+    paused: bool = False
 
 
 class MoveRequest(BaseModel):
     to_stage: TargetStageCode
     request_id: uuid.UUID = Field(description="Client-made id: a repeated request changes nothing")
+
+
+class CorrectionRequest(BaseModel):
+    """A manual correction by the facilitator (US-06): any column, logged with a comment."""
+
+    to_stage: TargetStageCode
+    to_state: Literal["in_progress", "ready"] | None = Field(
+        default=None, description="Required for Analysis, Development and Testing"
+    )
+    comment: str = Field(min_length=1, max_length=500, description="Why the card is moved")
 
 
 class MoveOut(BaseModel):

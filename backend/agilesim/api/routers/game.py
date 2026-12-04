@@ -15,6 +15,8 @@ from agilesim.api.deps import (
 from agilesim.schemas.game import (
     BoardOut,
     CardFlowOut,
+    CardOut,
+    CorrectionRequest,
     DiceOut,
     DiceRequest,
     HelpOpenedOut,
@@ -28,7 +30,7 @@ from agilesim.schemas.game import (
     TeamResultOut,
     WipLimitsRequest,
 )
-from agilesim.schemas.sessions import SessionOut
+from agilesim.schemas.sessions import PauseRequest, SessionOut
 
 router = APIRouter(tags=["game"])
 
@@ -172,6 +174,31 @@ def spend_points(
 ) -> SpendOut:
     """Spend die points on a card; help from another stage counts half, rounded down."""
     return service.spend(team_id, player.id, body)
+
+
+@router.post("/teams/{team_id}/cards/{card_id}/correct")
+def correct_card(
+    team_id: uuid.UUID,
+    card_id: uuid.UUID,
+    body: CorrectionRequest,
+    facilitator: CurrentFacilitator,
+    service: GameServiceDep,
+) -> CardOut:
+    """The facilitator puts a card into any column with a comment; logged as manual (US-06)."""
+    return service.correct_card(team_id, card_id, facilitator.id, body)
+
+
+@router.post("/sessions/{session_id}/pause")
+def pause(
+    session_id: uuid.UUID,
+    body: PauseRequest,
+    facilitator: CurrentFacilitator,
+    service: GameServiceDep,
+) -> SessionOut:
+    """Pause the game, so that moves, rolls and spends are refused, or resume it (US-06)."""
+    return SessionOut.model_validate(
+        service.set_paused(session_id, facilitator.id, paused=body.paused)
+    )
 
 
 @router.post("/teams/{team_id}/cards/{card_id}/move")
