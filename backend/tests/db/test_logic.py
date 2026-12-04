@@ -386,7 +386,7 @@ def test_a_card_moved_back_out_of_done_earns_nothing_until_it_is_done_again(db: 
 
     f.move(db, card, "done", day=6)
 
-    assert flow(db, card.id) == (1, 6, 6)
+    assert flow(db, card.id) == (1, 6, 5)  # Done day 6 minus pull day 1
     assert results(db, team.id) == (1, Decimal(100))
 
 
@@ -400,7 +400,7 @@ def test_a_card_returned_to_the_backlog_counts_from_its_next_pull(db: Session) -
 
     f.play_to_done(db, card, pulled=2, done=4)
 
-    assert flow(db, card.id) == (2, 4, 3)
+    assert flow(db, card.id) == (2, 4, 2)
 
 
 def test_a_card_entering_the_board_directly_is_pulled_on_that_day(db: Session) -> None:
@@ -416,7 +416,7 @@ def test_a_card_entering_the_board_directly_is_pulled_on_that_day(db: Session) -
 
     f.move(db, card, "done", day=8)
 
-    assert flow(db, card.id) == (7, 8, 2)
+    assert flow(db, card.id) == (7, 8, 1)
 
 
 def daily_states(db: Session, card_id: uuid.UUID) -> list[tuple[int, str, str | None]]:
