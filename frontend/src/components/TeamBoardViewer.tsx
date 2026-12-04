@@ -47,7 +47,7 @@ export function CorrectionForm({
   const action = useAction();
   const { notify } = useToast();
   const [cardId, setCardId] = useState("");
-  const [target, setTarget] = useState(CORRECTION_TARGETS[0].value);
+  const [target, setTarget] = useState("backlog");
   const [comment, setComment] = useState("");
   const sorted = [...cards].sort((a, b) => a.number - b.number);
 
