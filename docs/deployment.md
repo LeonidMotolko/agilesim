@@ -27,7 +27,7 @@ web process, which does not inherit the owner's connection string (see the last 
 
 ## Setting it up (once)
 
-1. **Account.** Sign in to Render with the GitHub account and allow Render to read the private
+1. **Account.** Sign in to Render with the GitHub account and allow Render to read the
    repository `LeonidMotolko/agilesim`.
 2. **Blueprint.** *New → Blueprint*, choose the repository and the branch `main`, then *Apply*.
    Render creates the database and the web service from `render.yaml` and starts the first
@@ -38,8 +38,9 @@ web process, which does not inherit the owner's connection string (see the last 
    `db/demo/demo_data.sql` (which brings the cards) once, only when the database has none
    (`agilesim.db.migrate.load_demo_data`). The log of the first deploy says
    `demo data loaded`; later starts say `demo data skipped`.
-4. **Limited database role (recommended, optional).** The web process should not run as the
-   schema owner (on Render the owner is not a superuser, but it can still change the schema). Connect the same way (`docker run --rm -it postgres:17-alpine psql "EXTERNAL_DATABASE_URL"`)
+4. **Limited database role (do this before real use).** Until this step is done the web process
+   runs as the schema owner (on Render the owner is not a superuser, but it can change the schema),
+   so the limited-role guarantee of [database.md](database.md) holds only after it. Connect the same way (`docker run --rm -it postgres:17-alpine psql "EXTERNAL_DATABASE_URL"`)
    and run, with a password of your own (letters and digits only, it goes into a URL):
 
    ```sql
@@ -71,8 +72,11 @@ web process, which does not inherit the owner's connection string (see the last 
 
 * The service **sleeps after 15 minutes without requests**; the first request afterwards takes
   about a minute. Anyone who opens the site should expect that.
-* The free database **expires 30 days after creation** (and is deleted 14 days later). Before
-  that, upgrade it in the Render dashboard, or create a new one and load the backlog cards again.
+* The free database **expires 30 days after creation** (and is deleted 14 days later). The
+  production database was created on 1 December 2026, so it stops working around 31 December
+  2026, before the pre-defence (6-9 January 2027). Before that, upgrade it to a paid plan in the
+  Render dashboard, or create a new free one and let the first start load the backlog cards again
+  (sessions played on the old one are lost; there are no backups on the free plan).
 * One free instance has 750 hours per month, enough for one always-available service.
 * No backups on the free database; the demo data can always be loaded again.
 * Files written inside the container are lost on every deploy; the application keeps all state

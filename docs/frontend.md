@@ -88,7 +88,7 @@ role it shows "You do not have access to this page." (the client side of HTTP 40
 | Kind | Where | Example |
 | --- | --- | --- |
 | **Global** | `AuthContext` (+ `localStorage` through `authStorage.ts`) | Token, role, player, rejoin token. Survives a page reload. |
-| **Server data** | `useAsync` in the page that shows it | Session, teams, board, events, results. Reloaded after an action and by polling every 4–5 s. |
+| **Server data** | `useAsync` in the page that shows it | Session, teams, board, events, results. Reloaded after an action and by polling every 3–5 s (the board every 3 s). |
 | **Local** | `useState` in the component | Form fields, which table column is sorted, the search text |
 
 **Why no Redux or Zustand:** the data of one screen is not needed by another. Two screens never
@@ -121,6 +121,7 @@ state. Requests are cancelled with `AbortController` when the page closes.
 | `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events`, `…/events/{id}/apply`, `…/dismiss` |
 | `board`, `flow` | `GET /teams/{id}/board`, `GET /teams/{id}/flow` |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend`, `…/cards/{card}/move` |
+| `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal`, `…/retro`, `…/drafts/{draft}/review` ([ai-assistant.md](ai-assistant.md)) |
 
 - Responses are typed in `src/types/api.ts` (mirrors the backend schemas).
 - Moves and spends carry a client-made `request_id` (`newRequestId()`); the server ignores a

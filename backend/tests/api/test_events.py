@@ -117,6 +117,21 @@ def test_a_dismissed_event_has_no_effect_and_cannot_be_applied(client: TestClien
     assert apply(client, game, event).status_code == 409
 
 
+def test_an_event_of_an_earlier_day_can_only_be_dismissed(client: TestClient, game: Game):
+    game.next_day()
+    marketing = event_with(client, game, "pull_cards")
+    go_to_day(game, 2)  # one more day: now day 3
+    before = {n: game.card(n)["stage"] for n in range(1, 5)}
+
+    late = apply(client, game, marketing)
+
+    assert late.status_code == 409
+    assert "day 2" in late.json()["error"]["message"]
+    assert {n: game.card(n)["stage"] for n in range(1, 5)} == before
+    url = f"/v1/sessions/{game.session_id}/events/{marketing['id']}/dismiss"
+    assert client.post(url, headers=game.facilitator).json()["status"] == "dismissed"
+
+
 def test_unknown_event_is_not_found(client: TestClient, game: Game):
     response = apply(client, game, {"id": str(uuid.uuid4())})
     assert response.status_code == 404

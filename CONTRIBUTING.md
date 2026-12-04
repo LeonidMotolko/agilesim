@@ -60,8 +60,8 @@ pre-commit run --all-files  # run every hook once on the whole repository
 | Gate | Tool | Where |
 | --- | --- | --- |
 | Lint and format (Python) | `ruff` | pre-commit, CI |
-| Type check (Python) | `ty` | pre-commit, CI |
-| Lint and format (TypeScript) | `eslint`, `prettier` | pre-commit, CI |
+| Type check (Python) | `ty` | CI |
+| Lint and format (TypeScript) | `eslint`, `prettier` | CI (run `pnpm lint` and `pnpm format:check` before pushing) |
 | Unit tests | `pytest`, `vitest` | CI |
 | Secret scan | `gitleaks` | pre-commit |
 | Dependency audit | `pip-audit`, `pnpm audit` | CI |

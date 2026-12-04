@@ -59,7 +59,7 @@ def retro_draft(
     facilitator: CurrentFacilitator,
     service: AssistantServiceDep,
 ) -> RetroDraftOut:
-    """Draft retrospective feedback for a team; every number is checked against the game data."""
+    """Draft retrospective feedback for a team; its numbers are checked against the game data."""
     return service.retro_draft(session_id, facilitator.id, body.team_id)
 
 

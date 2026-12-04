@@ -21,6 +21,8 @@ export const DAY_SUMMARY_PROMPT =
   "should point out to the teams.";
 
 const MAX_MESSAGE = 1000;
+/** Same as MAX_HISTORY in backend/agilesim/schemas/assistant.py. */
+export const HISTORY_SENT = 12;
 
 const TOOL_LABELS: Record<string, string> = {
   get_game_overview: "read the session",
@@ -94,7 +96,11 @@ function Chat({ sessionId }: { sessionId: string }) {
     if (question === "" || question.length > MAX_MESSAGE) {
       return;
     }
-    const history: ChatMessage[] = turns.map(({ role, content }) => ({ role, content }));
+    // The server reads only the last turns; sending all of them would hit its size limit
+    // after a long conversation.
+    const history: ChatMessage[] = turns
+      .slice(-HISTORY_SENT)
+      .map(({ role, content }) => ({ role, content }));
     setTurns((current) => [...current, { role: "user", content: question }]);
     setMessage("");
     const reply = await action.run(() =>
@@ -277,10 +283,10 @@ function Retro({ sessionId, teams }: { sessionId: string; teams: Team[] }) {
             ) : null,
           )}
           {draft.verified ? (
-            <p className="badge badge-ok">Every number matches the game data</p>
+            <p className="badge badge-ok">No mismatch found in the numbers</p>
           ) : (
             <p className="banner" role="status">
-              Check before using: these numbers are not in the game data:{" "}
+              Check before using: these numbers do not match the game data:{" "}
               {draft.unverified_numbers.join(", ")}
             </p>
           )}

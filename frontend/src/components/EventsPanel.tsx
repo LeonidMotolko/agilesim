@@ -18,12 +18,14 @@ const EFFECT_TEXT: Record<string, string> = {
 function EventItem({
   event,
   canAct,
+  currentDay,
   busy,
   onApply,
   onDismiss,
 }: {
   event: GameEvent;
   canAct: boolean;
+  currentDay: number;
   busy: boolean;
   onApply: (event: GameEvent) => void;
   onDismiss: (event: GameEvent) => void;
@@ -43,9 +45,13 @@ function EventItem({
       ) : null}
       {canAct && waiting ? (
         <div className="card-actions">
-          <button type="button" disabled={busy} onClick={() => onApply(event)}>
-            Apply
-          </button>
+          {event.day === currentDay ? (
+            <button type="button" disabled={busy} onClick={() => onApply(event)}>
+              Apply
+            </button>
+          ) : (
+            <span className="card-meta">Its day has passed: it can only be dismissed.</span>
+          )}
           <button
             type="button"
             className="secondary"
@@ -60,7 +66,15 @@ function EventItem({
   );
 }
 
-export function EventsPanel({ sessionId, running }: { sessionId: string; running: boolean }) {
+export function EventsPanel({
+  sessionId,
+  running,
+  currentDay,
+}: {
+  sessionId: string;
+  running: boolean;
+  currentDay: number;
+}) {
   const load = useCallback((signal: AbortSignal) => api.listEvents(sessionId, signal), [sessionId]);
   const events = useAsync(load, { pollMs: 4000 });
   const action = useAction();
@@ -98,6 +112,7 @@ export function EventsPanel({ sessionId, running }: { sessionId: string; running
             key={event.id}
             event={event}
             canAct={running}
+            currentDay={currentDay}
             busy={action.busy}
             onApply={(item) => void act(() => api.applyEvent(sessionId, item.id))}
             onDismiss={(item) => void act(() => api.dismissEvent(sessionId, item.id))}

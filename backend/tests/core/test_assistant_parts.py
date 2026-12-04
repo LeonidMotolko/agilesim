@@ -7,7 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from agilesim.api.deps import get_llm_client
-from agilesim.assistant.checks import RateLimiter, numbers_in, unverified_numbers
+from agilesim.assistant.checks import RateLimiter, check_claims, numbers_in, unverified_numbers
 from agilesim.assistant.knowledge import (
     KnowledgeBase,
     default_knowledge_base,
@@ -24,6 +24,10 @@ from agilesim.core.errors import AssistantUnavailableError, TooManyRequestsError
 def test_tokenize_drops_stop_words_and_plural_s():
     assert tokenize("What are the WIP limits of the cards?") == ["wip", "limit", "card"]
     assert tokenize("process class") == ["process", "class"]
+
+
+def test_words_of_other_alphabets_are_kept():
+    assert tokenize("Какой лимит WIP?") == ["какой", "лимит", "wip"]
 
 
 def test_markdown_is_split_into_one_passage_per_section():
@@ -66,15 +70,91 @@ def test_numbers_are_collected_from_nested_data():
     assert numbers_in(facts) == {3.0, 1.5, 104.0}
 
 
-def test_numbers_from_the_data_and_the_rules_are_verified():
-    facts = {"money_earned": 330, "avg_lead_time_days": 4.67, "cards": [{"card": 104}]}
-    texts = ["Card 104 earned $330.", "Lead Time 4.7 days, about 5.", "WIP limit 3, day 8."]
-    assert unverified_numbers(texts, facts) == []
+TEAM_FACTS = {
+    "metrics": {
+        "cards_done": 5,
+        "money_earned": 405,
+        "avg_lead_time_days": 4.6,
+        "rank": 1,
+        "cards_per_stage": {"analysis": 2, "development": 3, "testing": 2, "done": 5},
+        "in_progress": [{"card": 104, "stage": "testing", "squares_left": 1}],
+        "ready_to_move": [],
+        "blocked_cards": [],
+    },
+    "card_flow": [
+        {"card": 115, "value": 110, "pulled_day": 1, "done_day": 5, "lead_time_days": 5},
+        {"card": 105, "value": 80, "pulled_day": 1, "done_day": 4, "lead_time_days": 4},
+    ],
+    "overview": {"day": 8, "days": 8, "wip_limits": {"analysis": 2, "testing": 2}},
+}
 
 
-def test_invented_numbers_are_reported_once():
-    facts = {"cards_done": 2}
-    assert unverified_numbers(["2 cards, 40% faster", "again 40"], facts) == [40.0]
+def test_correct_claims_and_numbers_from_the_data_or_the_rules_pass():
+    texts = [
+        "Alpha finished 5 cards and earned $405; it is ranked 1.",
+        "Average Lead Time 4.6 days; card 115 had a Lead Time of 5.",
+        "3 cards in Development, and Testing holds 2 cards. Cards 104 and 105 matter.",
+        "Try a WIP limit of 2 in Analysis from day 5; card 115 is worth 110.",
+    ]
+    assert check_claims(texts, TEAM_FACTS) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Card 115 earned $110 when it reached Done on day 5.",  # a card's money, not the total
+        "Alpha could have earned $80 more by finishing card 104.",
+        "Two cards were finished on day 5.",  # a count for one day, not the total
+        "Alpha has 5 cards done, 2 cards in Analysis and 3 cards in Development.",
+        "Revenue: $405 from 5 cards.",
+        "The team earned seventy dollars from card 105.",  # "seventy" is not "seven"
+        "Pulled cards 5 days before the WIP limits began.",  # 5 days, not card 5
+        "Card 105 had a Lead Time of 4 days.",
+    ],
+)
+def test_correct_sentences_in_other_wordings_pass(text: str):
+    assert check_claims([text], TEAM_FACTS) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "field"),
+    [
+        ("Alpha finished 3 cards.", 3, "cards done"),
+        ("Alpha finished three cards.", 3, "cards done"),
+        ("The team earned $110.", 110, "money earned"),  # 110 is a card value, not the money
+        ("Average Lead Time 5 days.", 5, "average Lead Time"),  # 4.6 may not become 5
+        ("4 cards in Analysis.", 4, "cards in analysis"),
+        ("The team is rank 2.", 2, "rank"),  # 2 appears in the data, but not as the rank
+        ("Card 117 waited longest.", 117, "card number"),
+        ("Alpha has 3 finished cards.", 3, "cards done"),
+        ("Alpha made $110.", 110, "money earned"),
+        ("rank: 2", 2, "rank"),
+        ("Card 105 had a Lead Time of 5 days.", 5, "for card 105"),  # 5 is card 115's
+        ("The Lead Time averaged 5 days.", 5, "average Lead Time"),
+        ("Alpha earned $1,405.", 1405, "money earned"),
+    ],
+)
+def test_a_typed_claim_must_match_its_own_field(text: str, value: float, field: str):
+    [problem] = check_claims([text], TEAM_FACTS)
+    assert problem.value == value
+    assert field in problem.reason
+
+
+def test_other_invented_numbers_are_reported_once():
+    assert unverified_numbers(["2 cards, 40% faster", "again 40"], TEAM_FACTS) == [40.0]
+
+
+def test_money_on_an_earlier_day_is_not_compared_with_the_final_total():
+    # The data has no money per day, so the number is only reported as not in the data.
+    [problem] = check_claims(["By day 4, Alpha had earned $210."], TEAM_FACTS)
+    assert problem.value == 210
+    assert problem.reason == "210 is not in the data"
+
+
+def test_an_average_that_does_not_exist_yet_cannot_be_cited():
+    facts = {"metrics": {"cards_done": 0, "avg_lead_time_days": None}, "card_flow": []}
+    [problem] = check_claims(["Average Lead Time 3 days."], facts)
+    assert "no average yet" in problem.reason
 
 
 def test_rate_limiter_allows_the_limit_then_refuses_until_the_window_passes():

@@ -96,6 +96,10 @@ class EventService:
     ) -> EventOut:
         game = self._owned_running(session_id, facilitator_id)
         event, template = self._pending_event(game, event_id)
+        if event.day != game.current_day:
+            # An effect written for one day (for example pulling cards before the WIP limits
+            # start on day 5) would break the rules on a later day; it can only be dismissed.
+            raise ConflictError(f"This event was for day {event.day}; it can only be dismissed now")
         try:
             if template is not None:
                 self._run_effect(game, template)

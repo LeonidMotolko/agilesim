@@ -9,9 +9,9 @@ FROM node:22-alpine AS web
 WORKDIR /app
 # The pnpm version is pinned by "packageManager" in package.json.
 RUN corepack enable
-COPY frontend/package.json frontend/pnpm-lock.yaml* ./
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    pnpm install --no-frozen-lockfile
+    pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 

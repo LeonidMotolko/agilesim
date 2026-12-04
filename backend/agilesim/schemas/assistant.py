@@ -76,7 +76,13 @@ class RetroDraftOut(BaseModel):
     team_id: uuid.UUID
     team_name: str
     content: RetroContent
-    verified: bool = Field(description="Every number in the text matches the game data")
+    verified: bool = Field(
+        description=(
+            "The automatic number check found no mismatch. It checks typed claims (cards done, "
+            "money, Lead Time, rank, cards in a stage, card numbers) and is not complete: the "
+            "facilitator reviews every draft"
+        )
+    )
     unverified_numbers: list[float]
     model: str
 
