@@ -56,7 +56,7 @@ jobs:
 
       - name: Install test dependencies
         working-directory: backend
-        run: uv sync
+        run: uv sync --locked
 
       - name: Install the browser
         working-directory: backend

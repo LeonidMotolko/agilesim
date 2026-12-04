@@ -51,9 +51,9 @@ jobs:
             backend/pyproject.toml
             backend/uv.lock
 
-      # TODO(lock): switch to `uv sync --locked` once backend/uv.lock is committed.
+      # --locked: exactly the versions of backend/uv.lock; fails if the lock is out of date.
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
 
       - name: Lint (ruff)
         run: uv run ruff check .
