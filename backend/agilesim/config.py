@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # Requests per facilitator in a sliding window: protects the budget and the provider limits.
     assistant_rate_limit: int = 30
     assistant_rate_window_seconds: int = 600
+    # Requests of all facilitators together per day: anyone can register as a facilitator, so a
+    # per-account limit alone does not protect the API budget.
+    assistant_daily_limit: int = 300
 
     @property
     def assistant_enabled(self) -> bool:

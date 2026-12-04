@@ -1,8 +1,10 @@
 # CI/CD pipeline
 
-AgileSim is built, checked and tested by GitHub Actions on every push and pull request. A commit
-on `main` whose checks pass is published as a versioned Docker image and deployed to Render
-automatically. Nothing is built, uploaded or deployed by hand.
+AgileSim is built, checked and tested by GitHub Actions on every push and pull request that touches
+the files a workflow watches. A commit
+on `main` is deployed to Render automatically once all its checks pass, and its Docker image is
+published to GitHub Container Registry once the container tests of the same commit pass. Nothing
+is built, uploaded or deployed by hand.
 
 Contents: [Diagram](#pipeline-diagram) · [Tool](#tool) · [Stages](#what-is-automated-and-why) ·
 [Artifacts](#artifacts) · [Environments](#environments) · [Workflows](#workflows) ·
@@ -13,21 +15,23 @@ Contents: [Diagram](#pipeline-diagram) · [Tool](#tool) · [Stages](#what-is-aut
 ## Pipeline diagram
 
 ```mermaid
-flowchart LR
-    commit["Commit<br/>(pre-commit: ruff,<br/>gitleaks, message)"] --> trigger["push / pull request /<br/>manual run"]
-    trigger --> checks["1. Code checks<br/>ruff · ty · ESLint ·<br/>Prettier · tsc"]
-    checks --> build["2. Build<br/>Vite bundle ·<br/>Docker images"]
-    build --> tests["3. Tests<br/>pytest (255) · Vitest (59)<br/>smoke · Playwright e2e (24)"]
-    tests --> security["4. Security<br/>pip-audit · pnpm audit"]
-    security --> artifacts["5. Artifacts<br/>reports · dist/ ·<br/>image on ghcr.io"]
-    artifacts -->|"main only,<br/>all checks green"| deploy["6. Deploy<br/>Render builds the image,<br/>migrates the database"]
-    deploy --> health{"/api/health/db<br/>OK?"}
+flowchart TD
+    trigger["push / pull request / manual run<br/>(local pre-commit: ruff, gitleaks)"]
+    trigger --> backend["backend workflow<br/>ruff · ty · pytest + coverage gate ·<br/>generated files · pip-audit"]
+    trigger --> frontend["frontend workflow<br/>ESLint · Prettier · tsc · Vitest ·<br/>Vite build · pnpm audit"]
+    trigger --> compose["compose workflow<br/>build images · smoke tests ·<br/>production image plays a game"]
+    trigger --> e2e["e2e workflow<br/>Compose stack · Playwright"]
+    compose -->|"main only"| publish["publish image<br/>ghcr.io, tags: SHA, date, latest"]
+    backend & frontend & compose & e2e -->|"main, all checks green"| deploy["Render deploy<br/>build Dockerfile, migrate database"]
+    deploy --> health{"/api/health/db OK?"}
     health -->|yes| live(("Production<br/>agilesim.onrender.com"))
-    health -->|no| keep["old version<br/>keeps serving"]
+    health -->|no| keep["old version keeps serving"]
 ```
 
-The stages run in parallel jobs where they do not depend on each other; every job fails the
-pipeline on the first error, and Render deploys only a commit whose checks all passed.
+The four workflows run in parallel. Inside each workflow the steps run in order (checks, build,
+tests, audit, artifacts), and the first error fails the workflow. Render deploys only a commit
+whose checks all passed. The ghcr.io image waits only for the container tests of its own workflow
+(GitHub cannot make a job wait for other workflows); it is an extra artifact, not what Render runs.
 
 ## Tool
 
@@ -53,12 +57,12 @@ deploys after the GitHub checks pass. **pre-commit** runs fast checks before a c
 | --- | --- | --- | --- |
 | 1 | Code checks | ruff (lint and format), ty (types) for Python; ESLint, Prettier, `tsc` for TypeScript | Style and type errors are found in seconds, before a reviewer or a test sees them |
 | 2 | Build | `pnpm build` (Vite); `docker compose build`; `docker build` of the root `Dockerfile` | Proves the code compiles and the images build exactly as production builds them |
-| 3a | Unit and integration tests | pytest with a real PostgreSQL 17 (255 tests, coverage gate 80 %); Vitest (59 tests) | The game rules, API, database constraints and UI components are checked on every change |
+| 3a | Unit and integration tests | pytest with a real PostgreSQL 17 (coverage gate 80 %); Vitest. Current numbers: [testing.md](testing.md#numbers) | The game rules, API, database constraints and UI components are checked on every change |
 | 3b | Smoke tests of containers | `compose.yml`: health checks, API, migrated schema, limited database role, nginx proxy; the production image plays a game | A green build is not enough: the containers must start and work together |
 | 3c | End-to-end tests | pytest + Playwright, Chromium, 24 tests on the running stack | The main user journeys work in a real browser |
 | 4 | Security analysis | pip-audit (Python runtime dependencies), `pnpm audit --prod --audit-level=high` | Known vulnerabilities in dependencies stop the pipeline |
 | 5 | Artifacts | JUnit and coverage reports, frontend `dist/`, e2e report, Docker image on ghcr.io | Results can be downloaded and inspected; the image is versioned by commit |
-| 6 | Deploy | Render, triggered by a green commit on `main`; database migrations run in the container before the web process | Production always runs a tested commit, with no manual step |
+| 6 | Deploy | Render, triggered by a green commit on `main`; database migrations run in the container before the web process | Production always runs a commit whose checks passed, with no manual step |
 
 Generated files are also checked: `docs/schema.sql` must equal the schema the migrations produce,
 and `db/demo/demo_data.sql` must equal what the generator script produces.
@@ -71,7 +75,7 @@ and `db/demo/demo_data.sql` must equal what the generator script produces.
 | Test summary (tests passed/failed/skipped, coverage) | `backend` workflow, step "Test report" | Run page → Summary | with the run |
 | `frontend-dist`: the production bundle | `frontend` workflow, step "Upload build output" | Run page → Artifacts | 90 days |
 | `e2e-reports`: JUnit, screenshots and Playwright traces of failed tests | `e2e` workflow | Run page → Artifacts | 90 days |
-| Docker image `ghcr.io/leonidmotolko/agilesim`, tags `sha-<full commit>`, `<date>-<short sha>`, `latest` | `compose` workflow, job "publish image", commits on `main` only | Repository → Packages | until deleted |
+| Docker image `ghcr.io/leonidmotolko/agilesim`, tags `sha-<full commit>`, `<date>-<short sha>`, `latest` | `compose` workflow, job "publish image", commits on `main` only, after the smoke tests and the production image test of that commit | Repository → Packages | until deleted |
 | Running release | Render | https://agilesim.onrender.com | latest green commit of `main` |
 
 ## Environments
@@ -115,7 +119,8 @@ manual run.
 - **all-in-one image**: builds the root `Dockerfile`, starts it with a database, waits until it
   answers `/api/health/db`, opens the app, calls the API and plays a game through one address.
 - **publish image (ghcr.io)**: only for pushes to `main`, and only after the two jobs above
-  passed. Builds the image with layer caching and pushes it with version tags.
+  passed. Builds the image with layer caching and pushes it with version tags. It does not wait
+  for the `backend`, `frontend` and `e2e` workflows, which run at the same time.
 
 ### e2e
 
@@ -136,7 +141,7 @@ All workflows have `permissions: contents: read` (the publish job adds `packages
 | Lockfile | `package.json` and `pnpm-lock.yaml` disagree |
 | Generated files | `schema.sql` or `demo_data.sql` differs from the generated one |
 | Smoke tests | a container is unhealthy, or an endpoint answers wrongly |
-| Publish | the smoke tests of the same commit failed (the job does not start) |
+| Publish | the smoke tests or the production image test of the same commit failed (the job does not start) |
 | Deploy | a check of the `main` commit failed (Render does not deploy), or the new version does not pass `/api/health/db` (Render keeps the old version) |
 
 Reports in CI: the backend run summary shows the number of tests (passed, failed, skipped), the
@@ -147,7 +152,8 @@ Each step has a descriptive name, so the failed stage is visible on the run page
 ## Deployment
 
 1. A pull request from `dev` is merged into `main`.
-2. GitHub Actions runs all checks on the merge commit; `compose` publishes the image to ghcr.io.
+2. GitHub Actions runs all checks on the merge commit; `compose` publishes the image to ghcr.io
+   after its own container tests.
 3. When the checks pass, Render builds the `Dockerfile` (multi-stage: Node builds the frontend,
    uv installs the backend, the runtime image has neither and runs as a non-root user).
 4. The container applies the database migrations, loads the backlog cards once if the
@@ -168,11 +174,13 @@ Each step has a descriptive name, so the failed stage is visible on the run page
 | Registry login in CI | `secrets.GITHUB_TOKEN`, created by GitHub for each job and valid only during it |
 | JWT key in CI | generated per run (`openssl rand`), never written down |
 | Test databases in CI | service containers that accept local connections without a password; they exist only inside the job |
+| Compose stack in CI (`compose`, `e2e`) | the workflows copy `.env.example`, whose passwords are public placeholders; the stack lives only inside the job |
 | Local passwords | `.env` (git-ignored); `.env.example` has placeholders only |
 
-No password, token or key is written in the code or in the YAML files. Static analysis:
-pip-audit and `pnpm audit` in CI; `gitleaks` and `detect-private-key` in pre-commit; ruff with
-the bandit rules (`S`) for Python security issues.
+No real password, token or key is written in the code or in the YAML files. Static analysis in CI:
+pip-audit and `pnpm audit` (known vulnerabilities in dependencies) and ruff with the bandit rules
+(`S`, security issues in Python code). `gitleaks` and `detect-private-key` run only in the local
+pre-commit hook, not in CI.
 
 ## Requirements map
 
@@ -194,13 +202,13 @@ Actions*).
 | CI stage: unit tests (+ e2e, integration) | pytest, Vitest, Playwright | Steps "Unit tests (pytest)", "Unit tests (vitest)", workflow `e2e` |
 | CD: deploy to a cloud | Render, `render.yaml`, `autoDeployTrigger: checksPass` | Merge into `main` → new deploy on https://agilesim.onrender.com |
 | Starts on push, pull request, manually | `on: push`, `pull_request`, `workflow_dispatch` in every workflow | [Actions](https://github.com/LeonidMotolko/agilesim/actions): "Run workflow" button; runs on every PR |
-| Dependency caching | uv cache (`setup-uv`), pnpm store (`setup-node cache: pnpm`), Docker layers (`cache-from: type=gha`) | "Post" cache steps in run logs |
+| Dependency caching | uv cache (`setup-uv`), pnpm store (`setup-node cache: pnpm`), Docker layers in the publish job (`cache-from: type=gha`) | "Post" cache steps in run logs |
 | Produces artifacts | reports, `dist/`, Docker image | [Artifacts](#artifacts) |
 | Fails on build or test errors | every step; coverage gate | [Failed runs](#failed-runs) |
 | Clear stage logs; number of tests and linter results | named steps; run summary of `backend`; Vitest and linter output | Summary and logs of a run |
 | Deployment errors handled | Render deploys only green commits; health check `/api/health/db`; CI waits for the containers to become healthy | `render.yaml`; `compose.yml` steps |
 | Secrets in secure storage, none in code or YAML | Render environment, `GITHUB_TOKEN`, generated per run | [Security](#security); the workflows contain no literal password, token or key |
-| Static security analysis | pip-audit, `pnpm audit` | Job "dependency audit"; step "Dependency audit" |
+| Static security analysis | pip-audit, `pnpm audit`, ruff bandit rules | Job "dependency audit"; step "Dependency audit"; step "Lint (ruff)" |
 | No manual uploads, no single-command pipeline, tests present, pipeline documented | multi-stage workflows, automatic publish and deploy, this document | Workflows and this document |
 
 ### Maximum (at least two directions)
@@ -210,22 +218,22 @@ Actions*).
 | 1. Advanced CD | Zero-downtime deploy (traffic moves after the health check), rollback, automatic database migration in CD | [Deployment](#deployment); `python -m agilesim.db.migrate` runs before the web process |
 | 2. Containerization | Docker multi-stage build (3 stages, non-root runtime); Docker Compose with several services (PostgreSQL, backend, nginx + frontend), tested in CI | `Dockerfile`, `docker-compose.yml`, `compose.yml` |
 | 3. Observability (part) | Containers auto-tagged with versions (commit SHA, date) on ghcr.io; structured JSON logs with a request id in the app | job "publish image"; `backend/agilesim/core/logging.py` |
-| 4. Quality gates | Test coverage gate 80 % (current 96 %); a successful pipeline is required before merge (project rule) | `backend/pyproject.toml`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| 4. Quality gates | Test coverage gate 80 % (current 96 %); a successful pipeline is required before merge (a project rule followed by hand; branch protection is not switched on) | `backend/pyproject.toml`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 5. Infrastructure as code | The production environment (service, database, variables, deploy rule) is created from the versioned `render.yaml` Blueprint | `render.yaml` |
 
 ## Evidence: pipeline runs
 
 ### Successful runs
 
-The release merge of 2 December 2026 (`Merge pull request #33`) on `main`, all green, then
-deployed by Render:
+The release merge of 3 December 2026 (`Merge pull request #44`, commit `5ef8008`) on `main`, all
+green, then deployed by Render:
 
 | Workflow | Run |
 | --- | --- |
-| backend | https://github.com/LeonidMotolko/agilesim/actions/runs/46848761267 |
-| compose | https://github.com/LeonidMotolko/agilesim/actions/runs/46848761053 |
-| e2e | https://github.com/LeonidMotolko/agilesim/actions/runs/46848761197 |
-| frontend (last change of `frontend/` on `main`, PR #29) | https://github.com/LeonidMotolko/agilesim/actions/runs/46685591740 |
+| backend | https://github.com/LeonidMotolko/agilesim/actions/runs/47097738691 |
+| frontend | https://github.com/LeonidMotolko/agilesim/actions/runs/47097738676 |
+| compose (smoke tests, production image, publish to ghcr.io) | https://github.com/LeonidMotolko/agilesim/actions/runs/47097739008 |
+| e2e | https://github.com/LeonidMotolko/agilesim/actions/runs/47097738790 |
 
 ### Failed runs
 
@@ -239,15 +247,17 @@ Real failures on pull requests; each stopped the merge until it was fixed:
 | 15.11.2026 | backend, "Type check (ty)" | Wrong argument type in the demo data generator | https://github.com/LeonidMotolko/agilesim/actions/runs/43763682147 |
 | 14.11.2026 | backend, "docs/schema.sql is up to date" | The committed schema did not match the migrations | https://github.com/LeonidMotolko/agilesim/actions/runs/43651615517 |
 
-From the run history at the time of writing: about 180 runs, 15 of them failed and 5 were
-cancelled by a newer push.
+From the run history on 4 December 2026, before the latest changes: 251 runs, 17 of them failed
+and 5 were cancelled by a newer push.
 
 ## Known limits
 
 | Limit | Why, and the plan |
 | --- | --- |
 | Render builds its own image from the repository instead of pulling the one on ghcr.io | Both are built from the same commit and `Dockerfile`; deploying the registry image would need registry credentials on Render |
+| The ghcr.io image does not wait for the `backend`, `frontend` and `e2e` workflows | A job cannot depend on another workflow; Render, which serves users, does wait for all checks |
+| Branch protection is not switched on | "Merge only with green checks" is followed by hand; switching it on in the repository settings is planned |
 | No separate staging server | The free plan allows one web service; pull requests run the full pipeline, including the production image, instead |
-| `backend/uv.lock` is not committed yet | Planned: commit it and switch to `uv sync --locked` (marked `TODO(lock)` in `backend.yml`) |
+| `backend/uv.lock` is not committed yet, so CI and the image resolve the newest allowed Python packages at build time | Planned: commit it and switch to `uv sync --locked` (marked `TODO(lock)` in `backend.yml`). The frontend already installs exactly its lockfile, in CI and in both Dockerfiles |
 | No notifications to a chat, no external monitoring (Prometheus, Grafana) | Out of scope for one person; GitHub e-mails about failed runs |
 | Free hosting sleeps after 15 minutes without requests | The first request then takes about a minute |

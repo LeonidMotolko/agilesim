@@ -4,7 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../services/api";
 import { ApiError } from "../services/http";
 import type { AssistantStatus, RetroDraft } from "../types/api";
-import { AssistantPanel, DAY_SUMMARY_PROMPT, RichText, assistantErrorText } from "./AssistantPanel";
+import {
+  AssistantPanel,
+  DAY_SUMMARY_PROMPT,
+  HISTORY_SENT,
+  RichText,
+  assistantErrorText,
+} from "./AssistantPanel";
 
 vi.mock("../services/api", () => ({
   api: {
@@ -109,6 +115,29 @@ describe("AssistantPanel", () => {
         { role: "assistant", content: "Rockets have 2 cards done." },
       ],
     });
+  });
+
+  it("sends only the last turns of a long conversation", async () => {
+    vi.mocked(api.assistantChat).mockImplementation(async (_id, body) => ({
+      reply: `answer to ${body.message}`,
+      tools_used: [],
+      created_events: [],
+      model: "claude-sonnet-5-5",
+      input_tokens: 1,
+      output_tokens: 1,
+    }));
+    renderPanel();
+    const box = await screen.findByLabelText("Message to the assistant");
+
+    for (let index = 1; index <= 8; index += 1) {
+      fireEvent.change(box, { target: { value: `question ${index}` } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      expect(await screen.findByText(`answer to question ${index}`)).toBeInTheDocument();
+    }
+
+    const last = vi.mocked(api.assistantChat).mock.calls.at(-1)?.[1];
+    expect(last?.history).toHaveLength(HISTORY_SENT);
+    expect(last?.history[0]).toEqual({ role: "user", content: "question 2" });
   });
 
   it("gives the question back and shows the server's reason when the model fails", async () => {

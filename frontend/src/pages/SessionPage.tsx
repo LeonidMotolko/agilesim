@@ -93,7 +93,7 @@ export function SessionPage() {
           canAdd={game.status === "lobby"}
           onChanged={teams.reload}
         />
-        <EventsPanel sessionId={game.id} running={running} />
+        <EventsPanel sessionId={game.id} running={running} currentDay={game.current_day} />
       </div>
 
       <AssistantPanel sessionId={game.id} status={game.status} teams={teamList} />

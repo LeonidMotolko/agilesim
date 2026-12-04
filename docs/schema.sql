@@ -644,5 +644,11 @@ ALTER TABLE facilitators ADD CONSTRAINT ck_facilitators_password_hashed CHECK (p
 
 UPDATE alembic_version SET version_num='0005' WHERE alembic_version.version_num = '0004';
 
+-- Running upgrade 0005 -> 0006
+
+UPDATE scenario_events SET description = 'Pull the three most valuable cards from the backlog into Analysis, regardless of the load.' WHERE code = 'marketing_push' AND scenario_id IN (SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1);
+
+UPDATE alembic_version SET version_num='0006' WHERE alembic_version.version_num = '0005';
+
 COMMIT;
 

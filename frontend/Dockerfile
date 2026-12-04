@@ -6,10 +6,10 @@ WORKDIR /app
 # The pnpm version is pinned by "packageManager" in package.json.
 RUN corepack enable
 
-# pnpm-lock.yaml is optional until it is committed; the wildcard keeps the COPY valid either way.
-COPY package.json pnpm-lock.yaml* ./
+# Exactly the versions of the committed lockfile, as in CI.
+COPY package.json pnpm-lock.yaml ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
-    pnpm install --no-frozen-lockfile
+    pnpm install --frozen-lockfile
 
 COPY . .
 RUN pnpm build

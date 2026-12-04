@@ -19,13 +19,13 @@ and covers the journeys a user takes, not every branch.
 
 ## Numbers
 
-Measured in CI on `main` (3 December 2026, workflows `backend` and `frontend`):
+Measured in CI (4 December 2026, workflows `backend` and `frontend`):
 
 | Measure | Result | Gate |
 | --- | --- | --- |
-| Backend tests | **312 passed** | all must pass |
+| Backend tests | **337 passed** | all must pass |
 | Backend line coverage (`pytest-cov`, the `agilesim` package) | **96 %** (about 2,500 statements, about 90 not covered) | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
-| Frontend tests | **67 passed** in 14 files | all must pass |
+| Frontend tests | **68 passed** in 14 files | all must pass |
 | End-to-end tests | **24 browser tests** in 5 files | all must pass (workflow `e2e`) |
 
 Coverage per layer (backend): routers 95–100 %, services 87–100 %, repositories 94–100 %,
@@ -75,8 +75,9 @@ needs a browser.
 | `compose` | The Docker images build; the stack becomes healthy; the API role is not a superuser; the API process does not hold the migration credentials; the proxy `/api` works |
 | `e2e` | The stack starts with Docker Compose, demo data is loaded, the browser tests run; reports, screenshots and traces are uploaded |
 
-Tests run on every push to `main` and `dev` and on every pull request, and nothing is merged
-with a red check.
+Tests run on every push to `main` and `dev` and on every pull request that changes the files a
+workflow watches (each workflow has a `paths` filter). Nothing is merged with a red check: this is
+a team rule followed by hand, because branch protection is not switched on in GitHub.
 
 ## Principles
 

@@ -7,7 +7,8 @@ section must make sense on its own.
 
 Startup Flow is a Kanban simulation played by teams. Each team builds a startup product: the backlog holds feature cards with a money value. A card earns its value
 when it reaches Done. The game lasts 8 days. The team that earns the most money ranks first;
-the second measure is the average Lead Time of the finished cards (shorter is better).
+the results table also shows the average Lead Time of the finished cards (shorter is better), but
+it does not change the rank.
 
 ## Board and stages
 

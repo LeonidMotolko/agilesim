@@ -94,13 +94,20 @@ def get_rate_limiter() -> RateLimiter:
     return RateLimiter(settings.assistant_rate_limit, settings.assistant_rate_window_seconds)
 
 
+@lru_cache
+def get_budget_limiter() -> RateLimiter:
+    """All facilitators together: at most ``assistant_daily_limit`` requests a day."""
+    return RateLimiter(get_settings().assistant_daily_limit, 24 * 60 * 60)
+
+
 def get_assistant_service(
     session: DbSession,
     settings: AppSettings,
     client: Annotated[LlmClient | None, Depends(get_llm_client)],
     limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+    budget: Annotated[RateLimiter, Depends(get_budget_limiter)],
 ) -> AssistantService:
-    return AssistantService(session, settings, client, limiter)
+    return AssistantService(session, settings, client, limiter, budget)
 
 
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
