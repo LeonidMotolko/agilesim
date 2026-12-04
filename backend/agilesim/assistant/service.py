@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
 from agilesim.assistant import prompts
-from agilesim.assistant.checks import RateLimiter, unverified_numbers
+from agilesim.assistant.checks import RateLimiter, check_claims
 from agilesim.assistant.llm import LlmClient, LlmReply
 from agilesim.assistant.tools import (
     MAX_EVENT_DESCRIPTION,
@@ -53,6 +53,7 @@ from agilesim.services.events import EventService
 
 logger = logging.getLogger("agilesim.assistant")
 
+BUDGET_KEY = "all facilitators"
 CHAT_MAX_TOKENS = 1024
 # Room for the structured answer; a cut-off answer is detected and repaired (see _structured).
 EVENT_MAX_TOKENS = 1000
@@ -111,11 +112,13 @@ class AssistantService:
         settings: Settings,
         client: LlmClient | None,
         limiter: RateLimiter,
+        budget: RateLimiter | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
         self._client = client
         self._limiter = limiter
+        self._budget = budget
         self._games = SessionRepository(session)
         self._teams = TeamRepository(session)
 
@@ -290,10 +293,12 @@ class AssistantService:
 
         def check(content: RetroContent) -> str | None:
             nonlocal missing
-            missing = unverified_numbers(_retro_texts(content), facts)
-            if missing:
-                listed = ", ".join(f"{n:g}" for n in missing)
-                return f"these numbers are not in the data: {listed}"
+            problems = check_claims(_retro_texts(content), facts)
+            missing = [problem.value for problem in problems]
+            if problems:
+                return "these numbers do not match the data: " + "; ".join(
+                    problem.reason for problem in problems
+                )
             return None
 
         content, reply = self._structured(
@@ -375,6 +380,10 @@ class AssistantService:
                 "The AI assistant is not configured on this server; the game works without it"
             )
         self._limiter.check(str(facilitator_id))
+        if self._budget is not None:
+            self._budget.check(
+                BUDGET_KEY, "The assistant has used its daily budget on this server; try tomorrow"
+            )
         return self._client
 
     def _structured[T: BaseModel](

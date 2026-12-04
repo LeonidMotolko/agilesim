@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from agilesim.api.deps import get_llm_client, get_rate_limiter
+from agilesim.api.deps import get_budget_limiter, get_llm_client, get_rate_limiter
 from agilesim.assistant.checks import RateLimiter
 from agilesim.assistant.llm import LlmReply, ToolCall
 from agilesim.assistant.prompts import SYSTEM_PROMPT
@@ -86,6 +86,7 @@ def game(client: TestClient, db: Session) -> Game:
 def use_llm(client: TestClient) -> Callable[..., ScriptedLlm]:
     """Switch the assistant on with a scripted model; a fresh rate limiter for every test."""
     app_of(client).dependency_overrides[get_rate_limiter] = lambda: RateLimiter(100, 600)
+    app_of(client).dependency_overrides[get_budget_limiter] = lambda: RateLimiter(1000, 86400)
 
     def install(*steps: Step) -> ScriptedLlm:
         llm = ScriptedLlm(*steps)
@@ -322,6 +323,21 @@ def test_requests_are_rate_limited(client: TestClient, game, use_llm):
     response = chat(game, "c")
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "too_many_requests"
+
+
+def test_the_daily_budget_of_all_facilitators_together_is_limited(
+    client: TestClient, game, use_llm
+):
+    use_llm(text_reply("1"), text_reply("2"))
+    budget = RateLimiter(1, 86400)
+    app_of(client).dependency_overrides[get_budget_limiter] = lambda: budget
+    assert chat(game, "a").status_code == 200
+    other = register_facilitator(client, "second@x.com")  # a new account does not help
+    session = create_session(client, other, "Other group")
+    url = f"/v1/sessions/{session['id']}/assistant/chat"
+    response = client.post(url, json={"message": "b"}, headers=other)
+    assert response.status_code == 429
+    assert "daily budget" in response.json()["error"]["message"]
 
 
 # --------------------------------------------------------------------------- event proposal

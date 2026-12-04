@@ -19,7 +19,9 @@ KNOWLEDGE_FILE = Path(__file__).parent / "knowledge" / "startup_flow.md"
 _K1 = 1.5
 _B = 0.75
 
-_WORD = re.compile(r"[a-z0-9]+")
+# Letters of any alphabet and digits; the rules are in English, so the tool asks for English
+# queries, but a query in another language no longer loses its words silently.
+_WORD = re.compile(r"[^\W_]+")
 _STOP_WORDS = frozenset(
     {
         "a",

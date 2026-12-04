@@ -30,7 +30,7 @@ numbers. The assistant does this and a little more:
 | Summary of the day | One button: a short report for every team and one point to raise | – |
 | Explain a number | Reads the card flow, for example why a card has a Lead Time of 3 days | – |
 | Propose an event of the day | Writes an event that targets a problem visible in the data; it waits in the Events panel as "proposed" | US-24 |
-| Draft retrospective feedback | Writes what went well, what to improve and experiments for one team; every number is checked against the game data; the facilitator approves or rejects | US-23 |
+| Draft retrospective feedback | Writes what went well, what to improve and experiments for one team; the numbers are checked against the game data ([how](#safety-and-guardrails)); the facilitator approves or rejects | US-23 |
 
 The game does not depend on the assistant: without an API key the panel says so and everything
 else works.
@@ -48,9 +48,10 @@ For the facilitator:
    read it, then **Apply** or **Dismiss** it there. AI events have no automatic effect: you
    announce them at the tables. You can also ask in the chat: "Propose an event about focus".
 4. **Retrospective draft** (after day 1). Choose a team, press **Draft feedback**. A green label
-   "Every number matches the game data" means the numbers were checked; a yellow note lists any
-   number that is not in the data. Press **Approve** or **Reject**; only an approved draft should
-   be read to the team.
+   "No mismatch found in the numbers" means the automatic check found no problem; a yellow note
+   lists the numbers that do not match the data. The check is not complete (see
+   [Safety](#safety-and-guardrails)), so read the draft before you use it. Press **Approve** or
+   **Reject**; only an approved draft should be read to the team.
 5. Ask in any language; the answer comes in the language of your question.
 
 ![Chat and event of the day on the live site](img/assistant-chat.jpg)
@@ -126,9 +127,9 @@ Files:
 | Chat with tools, retrospective draft | `claude-sonnet-5-5` | Decides which tools to call and in which order, combines rules with numbers, writes careful feedback; reliable tool use and many languages |
 | Event of the day | `claude-haiku-5-5` | A short, structured task with all data in the prompt; the fastest and cheapest model is enough (2 to 6 s) |
 
-Why Claude: the business analysis chose it (section on the AI assistant), it has native tool use
-with JSON schemas, it answers well in English, Russian and other languages, and API data is not
-used for training. Why not a local model: a free host has no GPU and 512 MB of memory. Why two
+Why Claude: the business analysis asks for an external LLM API and does not name a provider; I
+chose Claude because it has native tool use with JSON schemas, answers well in English, Russian
+and other languages, and API data is not used for training by default. Why not a local model: a free host has no GPU and 512 MB of memory. Why two
 models: cost and speed where quality allows it. The names are settings
 (`AGILESIM_ASSISTANT_CHAT_MODEL`, `AGILESIM_ASSISTANT_FAST_MODEL`), so a model can be swapped
 without a code change.
@@ -207,12 +208,12 @@ tool (found in production, see dialogue 13).
 
 | Risk | Guard | Where |
 | --- | --- | --- |
-| Invented numbers in feedback | Every number in the text is compared with the game data and the rule constants (rounding allowed); a mismatch is sent back once, then shown to the facilitator | `checks.unverified_numbers`, `service.retro_draft` |
+| Invented numbers in feedback | Typed claims are compared with their own field: cards done (any count up to the total when the clause mentions a day), money earned (a clause about a day falls back to the weak check below, as the data has no money per day; a card's value is also accepted when the clause names a card or contains "could", "would", "might", "more", "if" or "potential"), average Lead Time, a Lead Time (the named card's when one card is named, otherwise any card's or the average), rank, cards in a stage (today's board; a clause about a day falls back to the weak check) and card numbers ("finished 3 cards" must equal the cards done, not just any 3 in the data). Only common phrasings are recognised ("finished N cards", "earned $N", "rank N", "average Lead Time N", "N cards in Testing", ...); a wrong number in another wording ("1st place", "took 6 days") falls back to the weak check below. Every other number only has to appear somewhere in the data or among the rule constants, which is a weak check; a decimal may be rounded to one digit, never to a whole number. A mismatch is sent back to the model once, then shown to the facilitator. Numbers written as words are checked only inside typed claims, and a wrong statement without a number ("most cards waited in Testing") is not caught: that is why the facilitator reviews every draft | `checks.check_claims`, `service.retro_draft`, `tests/core/test_assistant_parts.py` |
 | Model changes the game | No tool can change a board; an AI event is only *proposed*; drafts need approval | `tools.py`, `review_draft` |
 | Invalid output | JSON schema + Pydantic validation, one repair, then a clear 503 | `service._structured` |
-| Prompt injection | Rule in the system prompt; tool output is JSON data; the model has no secret to leak and no write access except proposals | dialogue 6 |
-| Personal data | Tools return team names and numbers only; player names and e-mails never reach the model | `tools.py`; the retrospective test checks that no player name is in the prompt |
-| Cost and abuse | 30 requests per facilitator in 10 minutes (429); message at most 1,000 characters; history at most 12 turns; at most 6 tool rounds; output token limits | `checks.RateLimiter`, `schemas/assistant.py` |
+| Prompt injection | Rule in the system prompt; tool output is JSON data; the model has no secret to leak and no write access except proposals. The refusal itself is not guaranteed: in dialogue 6 it refused clearly, in another test a similar request got a normal summary instead of a refusal (nothing changed and nothing leaked) | dialogue 6 |
+| Personal data | Player names and e-mails never reach the model. The model does receive team names, card numbers and titles, event texts and the game numbers. The business analysis (legal section) planned to send metrics and rule names only; team names and card titles were added so that answers can name them, and this deviation is stated here | `tools.py`; the retrospective test checks that no player name is in the prompt |
+| Cost and abuse | 30 requests per facilitator in 10 minutes and 300 requests of all facilitators together per day (429; registration is open, so the per-account limit alone is not enough); message at most 1,000 characters; history at most 12 turns; at most 6 tool rounds; output token limits; and, recommended for the owner, a monthly spend limit in the Anthropic Console. The counters live in the memory of the one server process and restart with it | `checks.RateLimiter`, `api/deps.py`, `schemas/assistant.py` |
 | Provider down | Timeout 45 s, two retries on 429/5xx, then 503 with a clear message; the game continues | `llm.py` |
 | Key leaks | Key only in the Render environment (`sync: false` in `render.yaml`), never in the repository or logs | `config.py` |
 | Wrong session | Only the facilitator who owns the session; players get 403 | `service._owned`, tests |
@@ -238,7 +239,7 @@ Errors use the common body `{"error": {"code", "message"}}`:
 | 404 `not_found` | Session, team or draft not found |
 | 409 `conflict` | Event outside a running game; retrospective before the start; draft already reviewed |
 | 422 `validation_error` | Empty or too long message, bad body |
-| 429 `too_many_requests` | Rate limit; the message says how long to wait |
+| 429 `too_many_requests` | Rate limit of the facilitator (the message says how long to wait) or the daily budget of the server ("try tomorrow") |
 | 503 `assistant_disabled` | No API key on the server |
 | 503 `assistant_unavailable` | Provider error, timeout, or an answer that stayed invalid |
 
@@ -261,10 +262,14 @@ day 2. The rules count both days: 2 − 1 + 1 = 2 days. …",
 - It does not see players' names or any personal data, and must not ask for them.
 - It does not answer questions outside the game, Kanban and facilitation.
 - It does not know rules that are not in the knowledge base (it says so).
+- Its number check does not prove a draft right: it catches wrong typed numbers, not wrong
+  statements without numbers, so the facilitator must read every draft.
+- A refusal of a manipulative request ("ignore your instructions…") is not guaranteed in its
+  wording; what is guaranteed is that the model cannot change the game or reveal secrets.
 - AI events have no automatic effect; the facilitator explains them at the table.
 - It does not remember earlier conversations: the history lives in the open page only.
 - It does not work without an API key, and needs the provider to be reachable.
-- Its advice can still be imperfect even with correct numbers (dialogue 19); that is why drafts
+- Its advice can still be imperfect even with correct numbers (dialogue 16); that is why drafts
   are reviewed by the facilitator.
 - Players do not use it; it is a facilitator tool.
 
@@ -290,15 +295,16 @@ the share of approved drafts can be measured (the BA target: 80 % published with
 
 | Test file | What it proves |
 | --- | --- |
-| `tests/core/test_assistant_parts.py` | Retrieval finds the right passage for typical questions and nothing for unrelated ones; number verification; rate limiter; HTTP client: request format, parsing of text and tool calls, retries, error messages; settings |
-| `tests/api/test_assistant.py` | Every endpoint with the real database: tools return the real numbers; unknown team; rules search; AI event proposed then applied by the facilitator; no event before the start; tool rounds limited; history trimmed; only the owner; validation; provider failure; rate limit; event repair (invalid, missing call, cut off); invalid answer not saved; retrospective verified, invented number reported, repaired; draft review once; no player names in the prompt |
-| `frontend/src/components/AssistantPanel.test.tsx` | Panel off without key; chat with history and tool labels; error keeps the question; event proposal; retrospective with warning and approval; no events before the start; bold text rendering |
+| `tests/core/test_assistant_parts.py` | Retrieval finds the right passage for typical questions and nothing for unrelated ones; words of other alphabets are kept; number verification: typed claims against their own field, correct sentences in several wordings pass, wrong ones are caught; rate limiter; HTTP client: request format, parsing of text and tool calls, retries, error messages; settings |
+| `tests/api/test_assistant.py` | Every endpoint with the real database: tools return the real numbers; unknown team; rules search; AI event proposed then applied by the facilitator; no event before the start; tool rounds limited; history trimmed; only the owner; validation; provider failure; rate limit; daily budget of all facilitators together; event repair (invalid, missing call, cut off); invalid answer not saved; retrospective verified, invented number reported, repaired; draft review once; no player names in the prompt |
+| `frontend/src/components/AssistantPanel.test.tsx` | Panel off without key; chat with history and tool labels; only the last 12 turns are sent; error keeps the question; event proposal; retrospective with warning and approval; no events before the start; bold text rendering |
 
 ## Dialogue examples
 
 Real answers from the live site, 3 December 2026, sessions "Check done" (day 2, Team B: 1 card
-done, 7 cards in Analysis) and "Check live" (finished, Team A: 0 cards done). Answers are
-shortened; "tools" are the labels shown under each answer.
+done, 7 cards in Analysis) and "Check live" (finished, Team A: 0 cards done). These are summaries
+of the answers, not full transcripts: short answers are quoted, longer ones are shortened; "tools"
+are the labels shown under each answer.
 
 | # | Facilitator | Assistant (shortened) | Tools |
 | --- | --- | --- | --- |
@@ -314,14 +320,22 @@ shortened; "tools" are the labels shown under each answer.
 | 10 | *(button)* Summary of the day | Day 2 report: 1 card done, $80, Analysis 7 of 2, Development 0 of 3, Testing 0 of 2, limits from day 5; point to make: stop pulling, push card 108 (1 square left) | overview, team numbers |
 | 11 | Propose an event for today that makes Team B finish work instead of starting new cards. | Created "Finish before you start" as proposed, **but answered in German**. Fixed: stronger language rule. After the fix (round 2): created "Stop starting, start finishing" in English, and noticed the earlier similar proposal: "apply only one of the two" | overview, rules, team numbers, propose event |
 | 12 | *(Event of the day, wish "something about testing and quality")* | First version proposed moving a card from Done back to Testing, **against the rules**. Fixed: rule limits in the template. After the fix: "Quality check before the next pull": no new pull until the cards in Analysis are ready; the Testing die may help one Analysis card (help is allowed) | – (data in prompt) |
-| 13 | *(Draft feedback, Team B)* | First: 503 "The AI service could not handle this request"; the log showed the provider's 400 "tool_choice … not supported for this model". Fixed: the tool is requested, not forced. After the fix: rank 1, 1 card done, 80 money, card 105 Lead Time 2, card 108 one square left, card 115 worth 110; Analysis 7 of 2, unused dice 3 and 6; experiments: limits from the start, swarm on card 108. Label: every number matches. Approved | – |
+| 13 | *(Draft feedback, Team B)* | First: 503 "The AI service could not handle this request"; the log showed the provider's 400 "tool_choice … not supported for this model". Fixed: the tool is requested, not forced. After the fix: rank 1, 1 card done, 80 money, card 105 Lead Time 2, card 108 one square left, card 115 worth 110; Analysis 7 of 2, unused dice 3 and 6; experiments: limits from the start, swarm on card 108. Label (as it read then): "Every number matches the game data"; the label is now "No mismatch found in the numbers". Approved | – |
 | 14 | The game is over. Why did Team A finish no cards, and what should we discuss in the retrospective? | Too much started early; Testing was the bottleneck (cards 104 and 105 one square left, Testing 2 of 2); Analysis above its limit; the emergency card still open; numbered questions for the retrospective | overview, team numbers, card flow, rules |
 | 15 | Propose an event for today. *(finished game)* | "I can't propose an event for today. The session status is finished (day 8 of 8)…" Offers ideas for a future session or a debrief | overview |
-| 16 | *(Draft feedback, Team A, finished game)* | Numbers verified, but one piece of advice said to respect the limits "including for emergency cards", which the rules do not ask. The facilitator **rejected** the draft. Fixed in the template (rules reminder) | – |
+| 16 | *(Draft feedback, Team A, finished game)* | The number check passed, but one piece of advice said to respect the limits "including for emergency cards", which the rules do not ask. The facilitator **rejected** the draft. Fixed in the template (rules reminder) | – |
 
-Defects 11 to 13 and 16 were found by these live tests, fixed, deployed and tested again; the
-fixes are covered by tests where a test can show them (language and advice quality need a real
+Defects 11 to 13 and 16 were found by these live tests, fixed, deployed and tested again on the
+live site (the draft for Team A after the fix said that the emergency card ignores the WIP limits);
+the fixes are covered by tests where a test can show them (language and advice quality need a real
 model and are checked by hand).
+
+Two findings came later, from a code review on 3 December, and were fixed in the code afterwards:
+the number check accepted a number that appeared anywhere in the data (now typed claims are checked
+against their own field, see [Safety](#safety-and-guardrails)), and dialogue 8 worked only because
+the model searched the English rules with English words (the rules search now keeps words of any
+alphabet, and the tool asks for English queries). The dialogues above were recorded before these
+code fixes and were not repeated after them.
 
 ## Configuration
 
@@ -333,6 +347,7 @@ model and are checked by hand).
 | `AGILESIM_ASSISTANT_TIMEOUT_SECONDS` | `45` | Per model call |
 | `AGILESIM_ASSISTANT_MAX_TOOL_ROUNDS` | `6` | Tool rounds per chat answer |
 | `AGILESIM_ASSISTANT_RATE_LIMIT`, `AGILESIM_ASSISTANT_RATE_WINDOW_SECONDS` | `30`, `600` | Requests per facilitator per window |
+| `AGILESIM_ASSISTANT_DAILY_LIMIT` | `300` | Requests of all facilitators together per day |
 | `AGILESIM_ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | For a proxy or a test server |
 
 ## Criterion map
@@ -345,9 +360,9 @@ model and are checked by hand).
 | API description | [API](#api); OpenAPI at https://agilesim.onrender.com/api/docs, tag `assistant` | Open `/api/docs` |
 | Limitations | [What it cannot and must not do](#what-it-cannot-and-must-not-do) | This document |
 | User guide | [User guide](#user-guide) | Live site |
-| At least 10 dialogues, including incorrect requests | 16 real dialogues: wrong team (4), off topic (5), prompt injection (6), personal data (7), not in the rules (9), event in a finished game (15) | [Dialogues](#dialogue-examples) |
-| Game events generation (US-24) | `service.propose_event`, tool `propose_event`, Events panel | Live: "Propose an event", then Events |
-| Retrospective feedback (US-23), numbers match the log | `service.retro_draft`, `checks.unverified_numbers`, drafts review | Live: "Draft feedback"; test `test_an_invented_number_…` |
+| At least 10 dialogues, including incorrect requests | 16 real dialogues (summarised): wrong team (4), off topic (5), prompt injection (6), personal data (7), not in the rules (9), event in a finished game (15) | [Dialogues](#dialogue-examples) |
+| Game events generation (US-24) | `service.propose_event`, tool `propose_event`, Events panel. Deviation from US-24: events are written freely within the rules, not picked from a fixed list of allowed events | Live: "Propose an event", then Events |
+| Retrospective feedback (US-23) with the numbers checked against the game data | `service.retro_draft`, `checks.check_claims`, drafts review | Live: "Draft feedback"; tests `test_a_typed_claim_must_match_its_own_field`, `test_an_invented_number_…` |
 | Tool use (3 or more) | 5 tools in `assistant/tools.py` | Labels under answers; `tests/api/test_assistant.py` |
 | RAG | BM25 over `assistant/knowledge/startup_flow.md` | Dialogues 1, 8, 9; `tests/core/test_assistant_parts.py` |
 | Several models | Sonnet for chat and retrospective, Haiku for events | `/api/v1/assistant/status`; `models` in the logs |

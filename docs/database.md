@@ -124,10 +124,12 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `app_read` | no | SELECT on all tables and views, except the personal columns: `facilitators.email`, `facilitators.password_hash`, `facilitators.display_name`, `participants.display_name`, `participants.token_hash` (column-level grants). Sees names and e-mails only masked, through `facilitators_masked` and `participants_masked`. |
 | `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); no write access to the scenario catalogue. |
 | `app_admin` | no | All privileges on the schema's tables and views, plus CREATE in the schema: catalogue changes and maintenance. |
-| `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh`. |
+| `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md), step 4), and until then the API uses the database owner. |
 | migration role (`POSTGRES_USER`) | yes | Runs the migrations only (`AGILESIM_MIGRATION_DATABASE_URL`) and owns the objects they create. In the Docker setup this is the bootstrap superuser of the official PostgreSQL image; the API never uses it. |
 
-The application never runs under the superuser. No table or view is granted to `PUBLIC` (it keeps
+In Docker Compose and CI the application never runs under the superuser (CI checks it). On the
+free Render database the owner role is not a superuser either, but it owns the schema, so step 4 of
+the deployment guide matters. No table or view is granted to `PUBLIC` (it keeps
 only the PostgreSQL 17 defaults: USAGE, not CREATE, on schema `public`, and EXECUTE on functions).
 New tables get **no** automatic grants: add the grant in the migration that creates the table.
 The test `test_every_table_and_view_is_readable_by_app_read` fails when a table was forgotten.

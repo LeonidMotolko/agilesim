@@ -60,11 +60,15 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "search_rules",
         "description": (
             "Search the rules of Startup Flow and the facilitation notes. Returns the best "
-            "matching passages. Use it for every question about how the game works."
+            "matching passages. Use it for every question about how the game works. The rules "
+            "are written in English: write the query in English keywords, whatever the "
+            "language of the conversation."
         ),
         "input_schema": {
             "type": "object",
-            "properties": {"query": {"type": "string", "description": "Keywords or a question"}},
+            "properties": {
+                "query": {"type": "string", "description": "English keywords or a question"}
+            },
             "required": ["query"],
         },
     },

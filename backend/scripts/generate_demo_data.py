@@ -8,7 +8,7 @@ Git. It needs only the Python standard library:
 
 Rules it follows (scenario "Startup Flow"):
 
-* day 1 pulls the five most valuable cards, day 2 the cards of the marketing push;
+* day 1 pulls the five most valuable cards, day 2 (marketing push) the next three most valuable;
 * three dice per day (Analysis, Development, Testing); points go to the cards of the stage,
   left-over points help another stage at half value, rounded down;
 * days 1-4 have no WIP limits, days 5-8 use Analysis 2, Development 3, Testing 2;
@@ -232,7 +232,7 @@ class Team:
         if self.day == 1:
             pulled = backlog[:5]
         elif self.day == 2:
-            pulled = [card for card in backlog if card.number in (106, 107, 108)]
+            pulled = backlog[:3]  # the marketing push, as the event effect does it
         elif self.day <= 4:
             pulled = backlog[:1]
         else:
