@@ -117,6 +117,15 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | view `card_daily_state` | One row per card and day from the pull to Done (or the current day), carrying the last logged position forward. This is the layout of the supervisor's logging table. |
 | view `team_results` | Cards done, money earned (only cards in Done), average Lead Time, the rank of the team in its session (window function) and average Cycle Time (0007). |
 
+**Export of the log (US-18).** `GET /api/v1/sessions/{id}/export.xlsx` writes one sheet per
+team in the layout of the supervisor's logging table: a row per card (also the cards never
+pulled, with empty cells), the day each state was entered since the last pull (Analysis,
+Development and "To test", each in progress and ready), the Done day, the income of Done cards,
+Lead Time and Cycle Time from `card_flow`, and a total row. `…/export.csv` has one row per
+`card_movements` row: team, day, time (UTC), card, from, to, who (player name, `facilitator` or
+`system`), request id, manual correction and its comment. Only the facilitator of the session can
+export; the XLSX file is written with the standard library (`core/xlsx.py`).
+
 ## Roles and access (migration 0003)
 
 | Role | Login | Rights |

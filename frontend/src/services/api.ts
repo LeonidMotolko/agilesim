@@ -20,7 +20,7 @@ import type {
   WorkStage,
   StageCode,
 } from "../types/api";
-import { request } from "./http";
+import { download, request } from "./http";
 
 const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, { signal });
 const post = <T>(path: string, body?: unknown, auth = true) =>
@@ -68,6 +68,9 @@ export const api = {
     post<GameSession>(`/sessions/${sessionId}/wip-limits`, { enabled }),
   results: (sessionId: string, signal?: AbortSignal) =>
     get<TeamResult[]>(`/sessions/${sessionId}/results`, signal),
+  /** The log of the session: XLSX with a sheet per team, or CSV with every move (US-18). */
+  exportLog: (sessionId: string, kind: "xlsx" | "csv") =>
+    download(`/sessions/${sessionId}/export.${kind}`, `agilesim-log.${kind}`),
 
   listEvents: (sessionId: string, signal?: AbortSignal) =>
     get<GameEvent[]>(`/sessions/${sessionId}/events`, signal),

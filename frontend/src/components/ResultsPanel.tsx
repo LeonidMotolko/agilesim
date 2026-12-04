@@ -1,7 +1,9 @@
 import { useCallback, useState } from "react";
 
+import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
+import { saveFile } from "../services/http";
 import type { TeamResult } from "../types/api";
 import { filterRows } from "../utils/table";
 import { ErrorBanner } from "./ErrorBanner";
@@ -52,12 +54,36 @@ export function ResultsPanel({ sessionId }: { sessionId: string }) {
   const load = useCallback((signal: AbortSignal) => api.results(sessionId, signal), [sessionId]);
   const results = useAsync(load, { pollMs: 5000 });
   const [query, setQuery] = useState("");
+  const exporting = useAction();
+
+  const exportLog = (kind: "xlsx" | "csv") =>
+    void exporting.run(async () => saveFile(await api.exportLog(sessionId, kind)));
 
   const rows = filterRows(results.data ?? [], query, (row) => row.team_name);
 
   return (
     <section className="panel">
       <h2>Results</h2>
+      <div className="export-actions">
+        <span>Download the log:</span>
+        <button
+          type="button"
+          className="secondary"
+          disabled={exporting.busy}
+          onClick={() => exportLog("xlsx")}
+        >
+          XLSX (a sheet per team)
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={exporting.busy}
+          onClick={() => exportLog("csv")}
+        >
+          CSV (every move)
+        </button>
+      </div>
+      <ErrorBanner error={exporting.error} />
       <FormField
         label="Find a team"
         value={query}

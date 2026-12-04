@@ -204,7 +204,7 @@ function CountBadge({
   return (
     <span
       className={`wip${over ? " wip-over" : ""}`}
-      title={enforced ? "Work in progress limit" : "Limit starts on day 5"}
+      title={enforced ? "Work in progress limit" : "Limit starts in Round 2"}
     >
       <span>
         {counter.count}/{counter.limit}
