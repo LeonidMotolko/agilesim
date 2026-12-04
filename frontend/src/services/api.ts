@@ -10,6 +10,7 @@ import type {
   CycleTimeDefinition,
   GameEvent,
   GameRound,
+  GameStep,
   GameSession,
   JoinResponse,
   LeadTimeConvention,
@@ -69,6 +70,9 @@ export const api = {
     post<GameSession>(`/sessions/${sessionId}/wip-limits`, { enabled }),
   results: (sessionId: string, signal?: AbortSignal) =>
     get<TeamResult[]>(`/sessions/${sessionId}/results`, signal),
+  step: (sessionId: string, signal?: AbortSignal) =>
+    get<GameStep>(`/sessions/${sessionId}/step`, signal),
+  openHelp: (sessionId: string) => post<{ help_opened: number }>(`/sessions/${sessionId}/help`),
   rounds: (sessionId: string, signal?: AbortSignal) =>
     get<GameRound[]>(`/sessions/${sessionId}/rounds`, signal),
   /** The log of the session: XLSX with a sheet per team, or CSV with every move (US-18). */

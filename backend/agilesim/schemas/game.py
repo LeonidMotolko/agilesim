@@ -100,6 +100,22 @@ class TeamResultOut(BaseModel):
     )
 
 
+class StepOut(BaseModel):
+    """What the facilitator should do now (US-32)."""
+
+    code: str = Field(description="lobby, decide_event, switch_on_wip, play, close or finished")
+    day: int
+    title: str
+    detail: str
+    help: str = Field(description="The rule of this step")
+    close_allowed: bool = Field(description="False while an event of the day is waiting")
+    help_opened: int = Field(description="Help openings in this session (pilot measure)")
+
+
+class HelpOpenedOut(BaseModel):
+    help_opened: int
+
+
 class RoundTeamOut(BaseModel):
     team_id: uuid.UUID
     team_name: str

@@ -9,6 +9,7 @@ import { EventsPanel } from "../components/EventsPanel";
 import { LoadingState } from "../components/LoadingState";
 import { ResultsPanel } from "../components/ResultsPanel";
 import { RoundsPanel } from "../components/RoundsPanel";
+import { StepBar } from "../components/StepBar";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
 import { FIRST_ROUND_LAST_DAY, GAME_DAYS } from "../constants";
@@ -32,8 +33,11 @@ export function SessionPage() {
     (signal: AbortSignal) => api.listTeams(sessionId, signal),
     [sessionId],
   );
+  const loadStep = useCallback((signal: AbortSignal) => api.step(sessionId, signal), [sessionId]);
   const session = useAsync(loadSession, { pollMs: 5000 });
   const teams = useAsync(loadTeams, { pollMs: 5000 });
+  // The step changes when a team rolls, so it is asked for more often than the session.
+  const step = useAsync(loadStep, { pollMs: 3000 });
   const action = useAction();
   const [check, setCheck] = useState<OpenCheck | null>(null);
 
@@ -53,6 +57,7 @@ export function SessionPage() {
     await action.run(work);
     session.reload();
     teams.reload();
+    step.reload();
   };
 
   const finishing = game.current_day >= GAME_DAYS;
@@ -110,7 +115,7 @@ export function SessionPage() {
         {running ? (
           <button
             type="button"
-            disabled={action.busy || check !== null}
+            disabled={action.busy || check !== null || step.data?.close_allowed === false}
             onClick={() => void handleClose()}
           >
             {finishing ? "Finish the game" : `Close day ${game.current_day}`}
@@ -137,6 +142,12 @@ export function SessionPage() {
             onCancel={() => setCheck(null)}
           />
         ) : null}
+        {step.data !== null ? (
+          <StepBar
+            step={step.data}
+            onHelpOpened={() => void api.openHelp(game.id).catch(() => undefined)}
+          />
+        ) : null}
         <ErrorBanner error={action.error} />
         {game.status === "lobby" && teamList.length === 0 ? (
           <p className="card-meta">Add at least one team to start.</p>
@@ -150,7 +161,12 @@ export function SessionPage() {
           canAdd={game.status === "lobby"}
           onChanged={teams.reload}
         />
-        <EventsPanel sessionId={game.id} running={running} currentDay={game.current_day} />
+        <EventsPanel
+          sessionId={game.id}
+          running={running}
+          currentDay={game.current_day}
+          onChange={step.reload}
+        />
       </div>
 
       <AssistantPanel sessionId={game.id} status={game.status} teams={teamList} />

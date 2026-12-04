@@ -113,6 +113,17 @@ export interface TeamResult {
   roi: number | null;
 }
 
+/** What the facilitator should do now (US-32). */
+export interface GameStep {
+  code: "lobby" | "decide_event" | "switch_on_wip" | "play" | "close" | "finished";
+  day: number;
+  title: string;
+  detail: string;
+  help: string;
+  close_allowed: boolean;
+  help_opened: number;
+}
+
 /** The metrics of one team in one round (US-22). */
 export interface RoundTeam {
   team_id: string;

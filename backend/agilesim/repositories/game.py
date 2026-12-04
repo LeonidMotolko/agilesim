@@ -6,11 +6,14 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from agilesim.db.enums import EventStatus
 from agilesim.db.models import (
     Card,
     CardMovement,
     CardWork,
     DiceRoll,
+    GameEvent,
+    GameSession,
     PointSpend,
     ScenarioCard,
     ScenarioCardWork,
@@ -241,6 +244,43 @@ class GameRepository:
             {"session_id": session_id},
         )
         return [dict(row._mapping) for row in rows]
+
+    # ------------------------------------------------------------------ step of the game (US-32)
+
+    def waiting_event_titles(self, session_id: uuid.UUID) -> list[str]:
+        return list(
+            self._session.scalars(
+                sa.select(GameEvent.title)
+                .where(
+                    GameEvent.session_id == session_id,
+                    GameEvent.status.in_([EventStatus.PROPOSED, EventStatus.CONFIRMED]),
+                )
+                .order_by(GameEvent.day, GameEvent.title)
+            )
+        )
+
+    def team_count(self, session_id: uuid.UUID) -> int:
+        query = sa.select(sa.func.count()).select_from(Team).where(Team.session_id == session_id)
+        return int(self._session.scalar(query) or 0)
+
+    def teams_rolled(self, session_id: uuid.UUID, day: int) -> int:
+        """Teams that rolled at least one die on the day."""
+        query = (
+            sa.select(sa.func.count(sa.distinct(DiceRoll.team_id)))
+            .join(Team, Team.id == DiceRoll.team_id)
+            .where(Team.session_id == session_id, DiceRoll.day == day)
+        )
+        return int(self._session.scalar(query) or 0)
+
+    def count_help_opening(self, session_id: uuid.UUID) -> int:
+        """Add 1 to the help counter in one statement (no lost update) and return it."""
+        opened = self._session.scalar(
+            sa.update(GameSession)
+            .where(GameSession.id == session_id)
+            .values(help_opened=GameSession.help_opened + 1)
+            .returning(GameSession.help_opened)
+        )
+        return int(opened or 0)
 
     def points_by_team(self, session_id: uuid.UUID) -> dict[uuid.UUID, int]:
         """Dice points every team has spent so far (US-20: money per work point)."""

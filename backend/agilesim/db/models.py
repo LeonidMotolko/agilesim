@@ -204,6 +204,7 @@ class GameSession(Base):
         enum_check("cycle_time_definition", CycleTimeDefinition),
         sa.CheckConstraint("join_code ~ '^[A-Z0-9]{6}$'", name="join_code_format"),
         sa.CheckConstraint("current_day >= 0", name="current_day_non_negative"),
+        sa.CheckConstraint("help_opened >= 0", name="help_opened_non_negative"),
         sa.CheckConstraint(
             "finished_at IS NULL OR started_at IS NOT NULL", name="finished_after_started"
         ),
@@ -230,6 +231,8 @@ class GameSession(Base):
     cycle_time_definition: Mapped[CycleTimeDefinition] = mapped_column(
         enum_type(CycleTimeDefinition), server_default=CycleTimeDefinition.ACTIVE.value
     )
+    # How often the facilitator opened the help of a game step (US-32, pilot measure; 0009).
+    help_opened: Mapped[int] = mapped_column(sa.Integer(), server_default="0")
     started_at: Mapped[datetime | None] = mapped_column()
     finished_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = created_at()
