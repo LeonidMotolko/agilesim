@@ -102,7 +102,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   *session's* scenario (only `scenario_card_work` checks this, with composite keys). The API
   takes them from the session's scenario; today the catalogue holds a single scenario.
 
-## Functions, triggers and views (migrations 0002 and 0005)
+## Functions, triggers and views (migrations 0002, 0005 and 0007)
 
 | Object | What it does |
 | --- | --- |
@@ -113,9 +113,9 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
 | view `participants_masked` | Participants without the join-token hash and with a masked name (`display_name_masked`) (0005). |
-| view `card_flow` | Per card: pull day, Done day, Lead Time under the session's counting convention (default inclusive: Done minus pull plus 1). Cycle Time equals Lead Time in this scenario because work starts at the pull. Corrections are respected: the days are those of the latest pull (or direct entry) and the latest arrival in Done, and they count only while the card is out of the backlog or in Done, so a card moved back out of Done has no Done day and earns no money. |
+| view `card_flow` | Per card: pull day, Done day, Lead Time under the session's counting convention (default `difference`: Done day minus pull day; `inclusive` adds 1) and Cycle Time (0007). Cycle Time under the default definition `active` leaves out the waiting days: days between the pull and Done on which the card did not move and stayed in a "ready" state since an earlier day (US-19: Analysis on day 1, ready on days 2 and 3, Development on day 4, Test on day 5, Done on day 6 gives Lead Time 5 and Cycle Time 3); under `elapsed` it equals Lead Time. Corrections are respected: the days are those of the latest pull (or direct entry) and the latest arrival in Done, and they count only while the card is out of the backlog or in Done, so a card moved back out of Done has no Done day and earns no money. |
 | view `card_daily_state` | One row per card and day from the pull to Done (or the current day), carrying the last logged position forward. This is the layout of the supervisor's logging table. |
-| view `team_results` | Cards done, money earned (only cards in Done), average Lead Time and the rank of the team in its session (window function). |
+| view `team_results` | Cards done, money earned (only cards in Done), average Lead Time, the rank of the team in its session (window function) and average Cycle Time (0007). |
 
 ## Roles and access (migration 0003)
 
@@ -175,6 +175,8 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0003` | Roles and grants |
 | `0004` | Reference data: Startup Flow scenario, its five stages and its event cards |
 | `0005` | `mask_name`, `participants_masked`, masked names for `app_read`; indexes on the participant columns of the logs; full Argon2/bcrypt format check |
+| `0006` | Text of the day-2 event "Marketing push" |
+| `0007` | Lead Time default `difference`; `cycle_time_definition`; Cycle Time in `card_flow` and `team_results` (US-19) |
 
 ```bash
 cd backend
@@ -310,7 +312,8 @@ One game run by a facilitator for several teams.
 | `status` | varchar(8) | NN, default `lobby`; `lobby`, `running`, `paused`, `finished` |
 | `current_day` | smallint | NN, default 0, `>= 0` |
 | `wip_limits_enabled` | boolean | NN, default false; switched on after Retrospective 1 |
-| `lead_time_convention` | varchar(10) | NN, default `inclusive`; or `difference` |
+| `lead_time_convention` | varchar(10) | NN, default `difference` (Done day minus pull day, since 0007; before: `inclusive`); or `inclusive` (+1) |
+| `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
 | `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
 | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
 

@@ -419,12 +419,14 @@ def test_results_and_flow_report_money_and_lead_time(
     assert row["team_name"] == "Alpha"
     assert row["done_cards"] == 1
     assert float(row["money_earned"]) == 60.0
-    assert float(row["avg_lead_time_days"]) == 1.0  # pulled and finished on day 1, inclusive
+    assert float(row["avg_lead_time_days"]) == 0.0  # pulled and finished on day 1: 1 - 1
+    assert float(row["avg_cycle_time_days"]) == 0.0
     assert row["money_rank"] == 1
 
     flow = client.get(f"/v1/teams/{game.team_id}/flow", headers=game.player).json()
     done = next(c for c in flow if c["card_number"] == 6)
-    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 1, 1)
+    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 1, 0)
+    assert done["cycle_time_days"] == 0
     waiting = next(c for c in flow if c["card_number"] == 1)
     assert waiting["pulled_day"] is None
     assert waiting["lead_time_days"] is None

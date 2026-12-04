@@ -541,6 +541,31 @@ fieldset {
   margin-bottom: 0;
 }
 
+/* Metric settings of a new session: folded, because the defaults follow the business analysis */
+.session-settings {
+  flex-basis: 100%;
+}
+
+.session-settings summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.session-settings[open] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.session-settings[open] summary {
+  flex-basis: 100%;
+}
+
+.session-settings .field {
+  margin-bottom: 0;
+}
+
 .stack > * {
   margin-bottom: 0.6rem;
 }

@@ -183,6 +183,8 @@ class SessionTools:
             "day": game.current_day,
             "days": GAME_DAYS,
             "wip_limits_enabled": game.wip_limits_enabled,
+            "lead_time_convention": game.lead_time_convention.value,
+            "cycle_time_definition": game.cycle_time_definition.value,
             "wip_limits": {s.code: layout.limits.get(s.id) for s in layout.work_stages()},
             "teams": [team.name for team in self._team_list()],
             "events": [
@@ -213,6 +215,7 @@ class SessionTools:
             "cards_done": int(result["done_cards"]) if result else 0,
             "money_earned": number(result["money_earned"]) if result else 0,
             "avg_lead_time_days": number(result["avg_lead_time_days"]) if result else None,
+            "avg_cycle_time_days": number(result["avg_cycle_time_days"]) if result else None,
             "rank": int(result["money_rank"]) if result else None,
             "cards_per_stage": by_stage,
             "wip": [{"stage": w.stage, "cards": w.count, "limit": w.limit} for w in board.wip],
@@ -246,6 +249,7 @@ class SessionTools:
                     "pulled_day": row.pulled_day,
                     "done_day": row.done_day,
                     "lead_time_days": row.lead_time_days,
+                    "cycle_time_days": row.cycle_time_days,
                 }
                 for row in flow
                 if row.pulled_day is not None

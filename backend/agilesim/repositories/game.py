@@ -235,7 +235,7 @@ class GameRepository:
         rows = self._session.execute(
             sa.text(
                 "SELECT team_id, team_name, done_cards, money_earned, "
-                "avg_lead_time_days, money_rank "
+                "avg_lead_time_days, avg_cycle_time_days, money_rank "
                 "FROM team_results WHERE session_id = :session_id ORDER BY money_rank, team_name"
             ),
             {"session_id": session_id},
@@ -245,7 +245,8 @@ class GameRepository:
     def card_flow(self, team_id: uuid.UUID) -> list[dict[str, Any]]:
         rows = self._session.execute(
             sa.text(
-                "SELECT card_number, title, value, pulled_day, done_day, lead_time_days "
+                "SELECT card_number, title, value, pulled_day, done_day, lead_time_days, "
+                "cycle_time_days "
                 "FROM card_flow WHERE team_id = :team_id ORDER BY card_number"
             ),
             {"team_id": team_id},
