@@ -19,6 +19,7 @@ from agilesim.schemas.game import (
     MoveOut,
     MoveRequest,
     NextDayRequest,
+    RoundOut,
     SpendOut,
     SpendRequest,
     TeamResultOut,
@@ -76,6 +77,14 @@ def session_results(
 def get_board(team_id: uuid.UUID, caller: CurrentPrincipal, service: GameServiceDep) -> BoardOut:
     """The board of a team: cards, WIP counters and today's dice."""
     return service.board(team_id, caller.id, caller.role)
+
+
+@router.get("/sessions/{session_id}/rounds")
+def rounds(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: GameServiceDep
+) -> list[RoundOut]:
+    """Metrics of each started round: Retrospective 1 after day 4, both rounds after day 8."""
+    return service.rounds(session_id, facilitator.id)
 
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

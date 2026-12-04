@@ -718,6 +718,20 @@ tbody tr:hover {
   background: var(--surface-2);
 }
 
+/* Rounds side by side: a rule between the rounds, numbers aligned for comparison */
+.rounds-table th[scope="colgroup"] {
+  text-align: center;
+}
+
+.rounds-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.rounds-table th[scope="colgroup"] + th[scope="colgroup"],
+.rounds-table td:nth-child(5n + 2) {
+  border-left: 2px solid var(--line);
+}
+
 .rank {
   display: inline-grid;
   place-items: center;

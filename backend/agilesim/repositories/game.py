@@ -242,6 +242,42 @@ class GameRepository:
         )
         return [dict(row._mapping) for row in rows]
 
+    def points_by_team(self, session_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        """Dice points every team has spent so far (US-20: money per work point)."""
+        rows = self._session.execute(
+            sa.text(
+                "SELECT t.id, COALESCE(sum(p.points_spent), 0) FROM teams t "
+                "LEFT JOIN point_spends p ON p.team_id = t.id "
+                "WHERE t.session_id = :session_id GROUP BY t.id"
+            ),
+            {"session_id": session_id},
+        )
+        return {team_id: int(points) for team_id, points in rows}
+
+    def round_summary(
+        self, session_id: uuid.UUID, first_day: int, last_day: int
+    ) -> list[dict[str, Any]]:
+        """Per team, for the days first_day..last_day (US-22): cards finished and money earned in
+        those days, cards stuck in Development or Testing at the end of last_day, points spent."""
+        rows = self._session.execute(
+            sa.text(
+                "SELECT t.id AS team_id, t.name AS team_name, "
+                "(SELECT count(*) FROM card_flow f WHERE f.team_id = t.id "
+                " AND f.done_day BETWEEN :first_day AND :last_day) AS done_cards, "
+                "(SELECT COALESCE(sum(f.value), 0) FROM card_flow f WHERE f.team_id = t.id "
+                " AND f.done_day BETWEEN :first_day AND :last_day) AS money_earned, "
+                "(SELECT count(*) FROM card_daily_state s WHERE s.team_id = t.id "
+                " AND s.day = :last_day AND s.stage_code IN ('development', 'testing')) "
+                " AS stuck_cards, "
+                "(SELECT COALESCE(sum(p.points_spent), 0) FROM point_spends p "
+                " WHERE p.team_id = t.id AND p.day BETWEEN :first_day AND :last_day) "
+                " AS points_spent "
+                "FROM teams t WHERE t.session_id = :session_id ORDER BY t.name"
+            ),
+            {"session_id": session_id, "first_day": first_day, "last_day": last_day},
+        )
+        return [dict(row._mapping) for row in rows]
+
     def card_flow(self, team_id: uuid.UUID) -> list[dict[str, Any]]:
         rows = self._session.execute(
             sa.text(

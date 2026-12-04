@@ -94,6 +94,28 @@ class TeamResultOut(BaseModel):
     avg_lead_time_days: float | None
     avg_cycle_time_days: float | None
     money_rank: int
+    points_spent: int = 0
+    roi: float | None = Field(
+        default=None, description="Money earned per dice point spent; null before any spend"
+    )
+
+
+class RoundTeamOut(BaseModel):
+    team_id: uuid.UUID
+    team_name: str
+    done_cards: int = Field(description="Cards that reached Done during the round")
+    money_earned: float = Field(description="Value of those cards")
+    stuck_cards: int = Field(description="Cards in Development or Testing at the end of the round")
+    points_spent: int
+    roi: float | None = Field(description="Money per dice point of the round")
+
+
+class RoundOut(BaseModel):
+    number: int
+    first_day: int
+    last_day: int
+    complete: bool = Field(description="All days of the round are closed")
+    teams: list[RoundTeamOut]
 
 
 class CardFlowOut(BaseModel):

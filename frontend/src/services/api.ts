@@ -9,6 +9,7 @@ import type {
   CardFlow,
   CycleTimeDefinition,
   GameEvent,
+  GameRound,
   GameSession,
   JoinResponse,
   LeadTimeConvention,
@@ -68,6 +69,8 @@ export const api = {
     post<GameSession>(`/sessions/${sessionId}/wip-limits`, { enabled }),
   results: (sessionId: string, signal?: AbortSignal) =>
     get<TeamResult[]>(`/sessions/${sessionId}/results`, signal),
+  rounds: (sessionId: string, signal?: AbortSignal) =>
+    get<GameRound[]>(`/sessions/${sessionId}/rounds`, signal),
   /** The log of the session: XLSX with a sheet per team, or CSV with every move (US-18). */
   exportLog: (sessionId: string, kind: "xlsx" | "csv") =>
     download(`/sessions/${sessionId}/export.${kind}`, `agilesim-log.${kind}`),

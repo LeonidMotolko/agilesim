@@ -8,6 +8,7 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
 import { LoadingState } from "../components/LoadingState";
 import { ResultsPanel } from "../components/ResultsPanel";
+import { RoundsPanel } from "../components/RoundsPanel";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
 import { FIRST_ROUND_LAST_DAY, GAME_DAYS } from "../constants";
@@ -156,6 +157,7 @@ export function SessionPage() {
 
       {game.status !== "lobby" ? (
         <>
+          <RoundsPanel sessionId={game.id} />
           <ResultsPanel sessionId={game.id} />
           <TeamBoardViewer teams={teamList} />
         </>

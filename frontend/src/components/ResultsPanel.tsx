@@ -43,6 +43,12 @@ export const RESULT_COLUMNS: Column<TeamResult>[] = [
     sortValue: (row) => row.avg_lead_time_days,
   },
   {
+    key: "roi",
+    header: "Money per point",
+    render: (row) => (row.roi === null ? "–" : `$${row.roi.toFixed(2)}`),
+    sortValue: (row) => row.roi,
+  },
+  {
     key: "cycle",
     header: "Avg Cycle Time (days)",
     render: (row) => row.avg_cycle_time_days ?? "–",
