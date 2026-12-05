@@ -41,6 +41,10 @@ export function SessionsPage() {
   const [name, setName] = useState("");
   const [leadTime, setLeadTime] = useState<LeadTimeConvention>("difference");
   const [cycleTime, setCycleTime] = useState<CycleTimeDefinition>("active");
+  const [penalty, setPenalty] = useState("0");
+  const [bonusCapped, setBonusCapped] = useState(false);
+  const [aiFreeText, setAiFreeText] = useState(false);
+  const [penaltyError, setPenaltyError] = useState<string | undefined>();
   const [nameError, setNameError] = useState<string | undefined>();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -49,13 +53,24 @@ export function SessionsPage() {
     event.preventDefault();
     const problem = validateName(name, "session name");
     setNameError(problem);
-    if (problem !== undefined) {
+    const penaltyValue = Number(penalty);
+    const penaltyProblem =
+      penalty.trim() === "" || !Number.isFinite(penaltyValue) || penaltyValue < 0
+        ? "Enter 0 or more"
+        : penaltyValue > 10000
+          ? "Enter at most 10000"
+          : undefined;
+    setPenaltyError(penaltyProblem);
+    if (problem !== undefined || penaltyProblem !== undefined) {
       return;
     }
     const created = await action.run(() =>
       api.createSession(name.trim(), {
         lead_time_convention: leadTime,
         cycle_time_definition: cycleTime,
+        emergency_penalty: penaltyValue,
+        dev_bonus_capped: bonusCapped,
+        ai_free_text: aiFreeText,
       }),
     );
     if (created !== undefined) {
@@ -84,7 +99,7 @@ export function SessionsPage() {
           Create session
         </button>
         <details className="session-settings">
-          <summary>Metrics settings</summary>
+          <summary>Game settings</summary>
           <div className="session-settings-fields">
             <div className="field">
               <label htmlFor="lead-time-convention">Lead Time</label>
@@ -108,6 +123,33 @@ export function SessionsPage() {
                 <option value="elapsed">Same as Lead Time</option>
               </select>
             </div>
+            <FormField
+              label="Emergency penalty ($)"
+              id="emergency-penalty"
+              type="number"
+              min={0}
+              max={10000}
+              step={1}
+              value={penalty}
+              error={penaltyError}
+              onChange={(event) => setPenalty(event.target.value)}
+            />
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={bonusCapped}
+                onChange={(event) => setBonusCapped(event.target.checked)}
+              />
+              Cap the refactoring bonus at 6
+            </label>
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={aiFreeText}
+                onChange={(event) => setAiFreeText(event.target.checked)}
+              />
+              Send my typed text to the AI
+            </label>
           </div>
         </details>
       </form>

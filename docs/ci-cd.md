@@ -59,13 +59,14 @@ deploys after the GitHub checks pass. **pre-commit** runs fast checks before a c
 | 2 | Build | `pnpm build` (Vite); `docker compose build`; `docker build` of the root `Dockerfile` | Proves the code compiles and the images build exactly as production builds them |
 | 3a | Unit and integration tests | pytest with a real PostgreSQL 17 (coverage gate 80 %); Vitest. Current numbers: [testing.md](testing.md#numbers) | The game rules, API, database constraints and UI components are checked on every change |
 | 3b | Smoke tests of containers | `compose.yml`: health checks, API, migrated schema, limited database role, nginx proxy; the production image plays a game | A green build is not enough: the containers must start and work together |
-| 3c | End-to-end tests | pytest + Playwright, Chromium, 25 tests on the running stack | The main user journeys work in a real browser |
+| 3c | End-to-end tests | pytest + Playwright, Chromium, on the running stack (count: [testing.md](testing.md#numbers)) | The main user journeys work in a real browser |
 | 4 | Security analysis | pip-audit (Python runtime dependencies), `pnpm audit --prod --audit-level=high` | Known vulnerabilities in dependencies stop the pipeline |
 | 5 | Artifacts | JUnit and coverage reports, frontend `dist/`, e2e report, Docker image on ghcr.io | Results can be downloaded and inspected; the image is versioned by commit |
 | 6 | Deploy | Render, triggered by a green commit on `main`; database migrations run in the container before the web process | Production always runs a commit whose checks passed, with no manual step |
 
 Generated files are also checked: `docs/schema.sql` must equal the schema the migrations produce,
-and `db/demo/demo_data.sql` must equal what the generator script produces.
+and `db/demo/demo_data.sql` and `db/demo/backlog.sql` must equal what the generator script
+produces (`generate_demo_data.py` and `generate_demo_data.py --backlog`).
 
 ## Artifacts
 
@@ -82,9 +83,9 @@ and `db/demo/demo_data.sql` must equal what the generator script produces.
 
 | Environment | What it is | How it is created | Data |
 | --- | --- | --- | --- |
-| **Development** | A developer's machine: `docker compose up` (PostgreSQL, backend, nginx + frontend) or the dev servers (`uv run uvicorn`, `pnpm dev`) | `docker-compose.yml`, `.env` from `.env.example` | Local database, demo data on request |
+| **Development** | A developer's machine: `docker compose up` (PostgreSQL, backend, nginx + frontend) or the dev servers (`uv run uvicorn`, `pnpm dev`) | `docker-compose.yml`, `.env` from `.env.example` | Local database; the backlog and the demo sessions loaded with `psql` ([database.md](database.md#test-data)) |
 | **Test (CI)** | Short-lived GitHub runners: PostgreSQL service containers, the Compose stack, the production image | The workflows, on every push and pull request; destroyed after the run | Throw-away databases, demo data, random test accounts |
-| **Production** | Render web service (Docker) + Render PostgreSQL, Frankfurt | `render.yaml` Blueprint; deployed from `main` | Real games; backlog cards loaded once at the first start |
+| **Production** | Render web service (Docker) + Render PostgreSQL, Frankfurt | `render.yaml` Blueprint; deployed from `main` | Real games only. The backlog (`db/demo/backlog.sql`: 18 cards, the start board, the emergency card) is loaded once at the first start; no demo sessions (`AGILESIM_LOAD_DEMO_DATA=false`; migration 0013 removed the old ones) |
 
 `dev` is the integration branch and is checked by the same workflows as `main`; only `main` is
 deployed. A pull request is the "staging" check: it runs the full pipeline, including the
@@ -99,7 +100,7 @@ workflow; manual run. Cache: `astral-sh/setup-uv` with `enable-cache`.
 
 Job **lint, types, tests** (with a PostgreSQL 17 service container): install, `ruff check`,
 `ruff format --check`, `ty check`, `pytest` with coverage (fails below 80 %), test summary,
-schema and demo data checks, upload of `backend-reports`.
+schema, demo data and backlog checks, upload of `backend-reports`.
 Job **dependency audit**: `pip-audit` of the runtime dependencies.
 
 ### frontend
@@ -124,8 +125,8 @@ manual run.
 
 ### e2e
 
-Triggers: like `backend` and `frontend` together. Starts the Compose stack, loads the backlog
-cards, installs Chromium, runs the browser tests, uploads `e2e-reports`, prints logs on failure.
+Triggers: like `backend` and `frontend` together. Starts the Compose stack, loads the demo data
+(it brings the backlog cards), installs Chromium, runs the browser tests, uploads `e2e-reports`, prints logs on failure.
 
 All workflows have `permissions: contents: read` (the publish job adds `packages: write`) and
 `concurrency` with `cancel-in-progress`, so a newer push cancels an older run of the same branch.
@@ -138,8 +139,8 @@ All workflows have `permissions: contents: read` (the publish job adds `packages
 | pytest, Vitest, Playwright | any failed test |
 | Coverage | backend line coverage below 80 % (`fail_under` in `backend/pyproject.toml`) |
 | pip-audit, `pnpm audit` | a known vulnerability (frontend: high or critical) |
-| Lockfile | `package.json` and `pnpm-lock.yaml` disagree |
-| Generated files | `schema.sql` or `demo_data.sql` differs from the generated one |
+| Lockfile | `package.json` and `pnpm-lock.yaml` disagree, or `backend/uv.lock` is out of date with `pyproject.toml` (`uv sync --locked` in CI and in the Dockerfiles) |
+| Generated files | `schema.sql`, `demo_data.sql` or `backlog.sql` differs from the generated one |
 | Smoke tests | a container is unhealthy, or an endpoint answers wrongly |
 | Publish | the smoke tests or the production image test of the same commit failed (the job does not start) |
 | Deploy | a check of the `main` commit failed (Render does not deploy), or the new version does not pass `/api/health/db` (Render keeps the old version) |
@@ -151,13 +152,16 @@ Each step has a descriptive name, so the failed stage is visible on the run page
 
 ## Deployment
 
-1. A pull request from `dev` is merged into `main`.
+1. A pull request from `dev` is merged into `main` (the documented flow, see
+   [CONTRIBUTING.md](../CONTRIBUTING.md)). Exception: on 4 December 2026 the feature pull
+   requests #53 to #59 were merged straight into `main` because of the review deadline; `dev`
+   must then be brought level with `main` (`git checkout dev; git merge main; git push`).
 2. GitHub Actions runs all checks on the merge commit; `compose` publishes the image to ghcr.io
    after its own container tests.
 3. When the checks pass, Render builds the `Dockerfile` (multi-stage: Node builds the frontend,
    uv installs the backend, the runtime image has neither and runs as a non-root user).
-4. The container applies the database migrations, loads the backlog cards once if the
-   database has none, and starts the web process without the migration credentials.
+4. The container applies the database migrations, loads `db/demo/backlog.sql` once if the
+   database has no cards, and starts the web process without the migration credentials.
 5. Render waits for `/api/health/db` and only then moves traffic to the new version; until then
    the old version keeps serving (no downtime). A failed health check cancels the deploy.
 
@@ -218,22 +222,28 @@ Actions*).
 | 1. Advanced CD | Zero-downtime deploy (traffic moves after the health check), rollback, automatic database migration in CD | [Deployment](#deployment); `python -m agilesim.db.migrate` runs before the web process |
 | 2. Containerization | Docker multi-stage build (3 stages, non-root runtime); Docker Compose with several services (PostgreSQL, backend, nginx + frontend), tested in CI | `Dockerfile`, `docker-compose.yml`, `compose.yml` |
 | 3. Observability (part) | Containers auto-tagged with versions (commit SHA, date) on ghcr.io; structured JSON logs with a request id in the app | job "publish image"; `backend/agilesim/core/logging.py` |
-| 4. Quality gates | Test coverage gate 80 % (current 96 %); a successful pipeline is required before merge (a project rule followed by hand; branch protection is not switched on) | `backend/pyproject.toml`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
+| 4. Quality gates | Test coverage gate 80 % (96.8 % on 4 December 2026); a successful pipeline is required before merge (a project rule followed by hand; branch protection is not switched on) | `backend/pyproject.toml`; [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 5. Infrastructure as code | The production environment (service, database, variables, deploy rule) is created from the versioned `render.yaml` Blueprint | `render.yaml` |
 
 ## Evidence: pipeline runs
 
 ### Successful runs
 
-The release merge of 3 December 2026 (`Merge pull request #44`, commit `5ef8008`) on `main`, all
-green, then deployed by Render:
+As of 4 December 2026: the last commit on `main`, `6df36e8` (pull request #59), all green, then
+deployed by Render. The backend and e2e logs show `uv sync --locked`:
 
 | Workflow | Run |
 | --- | --- |
-| backend | https://github.com/LeonidMotolko/agilesim/actions/runs/47097738691 |
-| frontend | https://github.com/LeonidMotolko/agilesim/actions/runs/47097738676 |
-| compose (smoke tests, production image, publish to ghcr.io) | https://github.com/LeonidMotolko/agilesim/actions/runs/47097739008 |
-| e2e | https://github.com/LeonidMotolko/agilesim/actions/runs/47097738790 |
+| backend | https://github.com/LeonidMotolko/agilesim/actions/runs/47425455580 |
+| frontend | https://github.com/LeonidMotolko/agilesim/actions/runs/47425455408 |
+| compose (smoke tests, production image, publish to ghcr.io) | https://github.com/LeonidMotolko/agilesim/actions/runs/47425455485 |
+| e2e | https://github.com/LeonidMotolko/agilesim/actions/runs/47425455482 |
+
+The earlier release merge of 3 December 2026 (`Merge pull request #44`, commit `5ef8008`):
+[backend](https://github.com/LeonidMotolko/agilesim/actions/runs/47097738691),
+[frontend](https://github.com/LeonidMotolko/agilesim/actions/runs/47097738676),
+[compose](https://github.com/LeonidMotolko/agilesim/actions/runs/47097739008),
+[e2e](https://github.com/LeonidMotolko/agilesim/actions/runs/47097738790).
 
 ### Failed runs
 
@@ -247,8 +257,9 @@ Real failures on pull requests; each stopped the merge until it was fixed:
 | 15.11.2026 | backend, "Type check (ty)" | Wrong argument type in the demo data generator | https://github.com/LeonidMotolko/agilesim/actions/runs/43763682147 |
 | 14.11.2026 | backend, "docs/schema.sql is up to date" | The committed schema did not match the migrations | https://github.com/LeonidMotolko/agilesim/actions/runs/43651615517 |
 
-From the run history on 4 December 2026, before the latest changes: 251 runs, 17 of them failed
-and 5 were cancelled by a newer push.
+From the run history on 4 December 2026, before the merges of that day: 251 runs, 17 of them
+failed and 5 were cancelled by a newer push. These numbers are not refreshed after the patch of
+5 December.
 
 ## Known limits
 

@@ -31,6 +31,8 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     paused: false,
     refactoring_available: false,
     refactored_on_day: null,
+    event_waiting: false,
+    emergency_open: false,
     ...overrides,
   };
 }
@@ -136,6 +138,27 @@ describe("BoardView", () => {
     fireEvent.drop(screen.getByLabelText("Backlog"), { dataTransfer });
 
     expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("clears the drop hint when a poll moves the dragged card away (S2)", () => {
+    const { rerender } = render(
+      <BoardView board={boardOf([card()])} onMove={vi.fn()} onSelect={vi.fn()} />,
+    );
+    const tile = screen.getByText("ID-101").closest("li") as HTMLElement;
+    fireEvent.dragStart(tile, { dataTransfer: fakeDataTransfer() });
+    expect(screen.getByText("Drop ID-101 here")).toBeInTheDocument();
+
+    // Another player moved the card; its tile is remounted and dragend never comes.
+    rerender(
+      <BoardView
+        board={boardOf([card({ stage: "development" })])}
+        onMove={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/^Drop ID-101 here$/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Testing")).not.toHaveClass("column-drop");
   });
 
   it("does not let a viewer, a card in Done or a busy board drag", () => {

@@ -10,14 +10,20 @@ export function formatSeconds(total: number): string {
 /**
  * The advisory day timer (Q14): counts down from the seconds the server reported at the last
  * poll, so a wrong device clock does not matter. It never blocks anything; at zero it says that
- * the time is up.
+ * the time is up. While the game is paused the server keeps the timer still, and so does this.
  */
-export function DayTimer({ secondsLeft }: { secondsLeft: number | null }) {
+export function DayTimer({
+  secondsLeft,
+  paused = false,
+}: {
+  secondsLeft: number | null;
+  paused?: boolean;
+}) {
   const [left, setLeft] = useState(secondsLeft);
 
   useEffect(() => {
     setLeft(secondsLeft);
-    if (secondsLeft === null || secondsLeft <= 0) {
+    if (secondsLeft === null || secondsLeft <= 0 || paused) {
       return undefined;
     }
     const startedAt = Date.now();
@@ -26,7 +32,7 @@ export function DayTimer({ secondsLeft }: { secondsLeft: number | null }) {
       setLeft(Math.max(0, secondsLeft - passed));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [secondsLeft]);
+  }, [secondsLeft, paused]);
 
   if (left === null) {
     return null;
@@ -35,6 +41,7 @@ export function DayTimer({ secondsLeft }: { secondsLeft: number | null }) {
   return (
     <span className={`day-timer${up ? " day-timer-up" : ""}`} role="timer" aria-live="off">
       {up ? "Time is up for this day" : `Day timer ${formatSeconds(left)}`}
+      {paused && !up ? " (paused)" : null}
     </span>
   );
 }

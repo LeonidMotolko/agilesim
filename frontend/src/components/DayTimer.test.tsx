@@ -30,6 +30,15 @@ describe("DayTimer", () => {
     expect(screen.getByRole("timer")).toHaveTextContent("Time is up for this day");
   });
 
+  it("stands still while the game is paused", () => {
+    render(<DayTimer secondsLeft={90} paused />);
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByRole("timer")).toHaveTextContent("Day timer 1:30 (paused)");
+  });
+
   it("shows nothing when no timer runs", () => {
     const { container } = render(<DayTimer secondsLeft={null} />);
 

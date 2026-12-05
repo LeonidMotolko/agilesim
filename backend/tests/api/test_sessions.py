@@ -41,6 +41,53 @@ def test_facilitator_creates_a_session_with_a_join_code(client: TestClient) -> N
     # US-19 defaults: Done day minus pull day, Cycle Time without waiting days.
     assert session["lead_time_convention"] == "difference"
     assert session["cycle_time_definition"] == "active"
+    # No penalty, no cap of the refactoring bonus, no typed text to the AI (US-13, US-14, US-23).
+    assert session["emergency_penalty"] == 0
+    assert session["dev_bonus_capped"] is False
+    assert session["ai_free_text"] is False
+    assert session["wip_switched_on_day"] is None
+
+
+def test_the_game_settings_are_chosen_when_the_session_is_created(client: TestClient) -> None:
+    headers = register_facilitator(client, "settings@example.com")
+    body = {
+        "name": "Group 4",
+        "emergency_penalty": 150,
+        "dev_bonus_capped": True,
+        "ai_free_text": True,
+    }
+
+    created = client.post("/v1/sessions", json=body, headers=headers)
+    negative = client.post(
+        "/v1/sessions", json={"name": "Group 5", "emergency_penalty": -1}, headers=headers
+    )
+
+    assert created.status_code == 201, created.text
+    session = created.json()
+    assert (session["emergency_penalty"], session["dev_bonus_capped"]) == (150, True)
+    assert session["ai_free_text"] is True
+    reread = client.get(f"/v1/sessions/{session['id']}", headers=headers).json()
+    assert reread["emergency_penalty"] == 150
+    assert negative.status_code == 422
+
+
+def test_the_facilitator_switches_the_ai_opt_in_during_the_game(client: TestClient) -> None:
+    headers = register_facilitator(client, "optin@example.com")
+    session = create_session(client, headers)
+    url = f"/v1/sessions/{session['id']}/settings"
+
+    switched = client.patch(url, json={"ai_free_text": True}, headers=headers)
+    unchanged = client.patch(url, json={}, headers=headers)
+    other = register_facilitator(client, "optin-other@example.com")
+
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["ai_free_text"] is True
+    assert unchanged.json()["ai_free_text"] is True  # a missing field changes nothing
+    assert client.patch(url, json={"ai_free_text": False}, headers=other).status_code == 403
+    assert (
+        client.patch(url, json={"ai_free_text": False}, headers=headers).json()["ai_free_text"]
+        is False
+    )
 
 
 def test_the_metric_conventions_are_chosen_when_the_session_is_created(client: TestClient) -> None:
@@ -212,6 +259,19 @@ def test_a_malformed_code_is_a_validation_error(client: TestClient) -> None:
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("name", ["An\x07na", "Bo\x1bris", "Del\x7f"])
+def test_a_name_with_a_control_character_is_refused(client: TestClient, name: str) -> None:
+    headers = register_facilitator(client, "ctrl@example.com")
+    session = create_session(client, headers)
+
+    response = client.post(
+        "/v1/join",
+        json={"join_code": session["join_code"], "display_name": name, "consent": True},
+    )
+
+    assert response.status_code == 422  # m12: it would break the XLSX export
 
 
 def test_a_name_can_be_used_once_per_session(client: TestClient) -> None:

@@ -19,9 +19,16 @@ are crossed out; it then shows the label Ready. Cards move forward only, one col
 
 ## Day 1 and dealing the cards
 
-At the start every team gets the same backlog cards. On day 1 the five most valuable cards are
-pulled into Analysis automatically. Later the team decides itself which backlog cards to pull,
-and the facilitator's events can pull more cards.
+At the start every team gets the same backlog cards. Two cards begin on the start board (see
+"Start board"). On day 1 the five most valuable cards still in the backlog are pulled into
+Analysis automatically. Later the team decides itself which backlog cards to pull, and the
+facilitator's events can pull more cards.
+
+## Start board
+
+The game does not start with an empty board. As on the supervisor's start board, card ID-101
+starts in Testing and card ID-102 starts in Development, with no work left in the stages before
+that column. Their Lead Time counts from day 1. All other cards start in the backlog.
 
 ## Dice and points
 
@@ -33,23 +40,27 @@ stage.
 
 ## Helping another stage
 
-Points of one stage may be spent on the work of another stage, for example Testing points on
-Development squares. Help counts half: two points cross out one square, rounded down, so help
-needs at least 2 points. Helping is how a team swarms on a bottleneck instead of starting new
-work.
+Points of a stage normally go to cards of the same stage: "Points of Development can only go to
+Development cards". Giving points to a card of another stage is a separate action, help, which
+the player chooses on purpose, for example Testing points on Development squares. Help counts
+half: two points cross out one square, rounded down, so help needs at least 2 points, and the
+screen says when a point is lost to rounding. Help on a card of the same stage is refused ("Help
+goes to a card of another stage"). Helping is how a team swarms on a bottleneck instead of
+starting new work.
 
 ## Moving cards
 
 A card moves to the next column when the work of its current stage is finished. Moving a card
 from Backlog to Analysis is called pulling; it starts the card's Lead Time. Moving it to Done
-finishes it. The server checks every move and explains a refused move, for example "Finish the
-work in Analysis first" or "Next stage is Development".
+finishes it. The server checks every move and explains a refused move, for example "Stage
+Development is not complete: 2 squares left" or "Next stage is Development".
 
 ## WIP limits
 
 Days 1 to 4 (Round 1) are played without work-in-progress (WIP) limits. After Retrospective 1
 the facilitator switches the limits on for Round 2 (days 5 to 8): Analysis 2 cards, Development
-3 cards, Testing 2 cards. The session overview says whether they are on. A card cannot enter a
+3 cards, Testing 2 cards. She can switch them on from day 4; once day 5 has started they stay on
+until the end of the game. The session overview says whether they are on. A card cannot enter a
 stage that already holds as many cards as its limit; cards already over the limit stay, and no
 card can enter that stage until it holds fewer cards than the limit. The emergency card ignores the limits. The facilitator may set
 other limits for a session. WIP limits reduce multitasking, make bottlenecks visible and shorten
@@ -66,8 +77,17 @@ growing.
 ## Emergency card
 
 The event "Critical bug" (day 7) adds an emergency card worth $0 to Analysis of every team. It
-is outside the WIP limits and should get all the dice until it is done, like a production
-incident in a real team. It earns no money, but ignoring it is against the event's rule.
+has no Analysis work, so it enters as Ready and can move on at once. It is outside the WIP
+limits. While it is not Done, all dice go to it: points spent on any other card are refused with
+"All dice go to the emergency card", like a production incident in a real team. It earns no
+money.
+
+## Unresolved emergency
+
+If the emergency card is still not Done when the game ends, the results table marks the team
+with "unresolved emergency". The facilitator sets a penalty when she creates the session (0 by
+default); that amount is taken off the team's money and the ranking uses the money after the
+penalty.
 
 ## Events of the scenario
 
@@ -81,8 +101,17 @@ until 3 full Development points are spent on it. Day 4 "Testing pile-up": a warn
 cards reach Testing while the team has one Testing die. Day 6 "Technical debt": once the event is
 applied, a team that has rolled its Development die and spent nothing of it may spend the whole
 roll on refactoring (the "Refactor" button): no card gets those points, and every later
-Development roll of that team gives one point more (a 3 counts as 4, a 6 as 7). Day 7 "Critical bug": the emergency card enters. The facilitator can add own events
-and the AI assistant can propose events; such events have no automatic effect.
+Development roll of that team gives one point more (a 3 counts as 4, a 6 as 7; if the session
+caps the bonus, a 6 stays 6). Day 7 "Critical bug": the emergency card enters. The facilitator
+can add own events; they have no automatic effect. The AI assistant does not create events: it
+can only word the scheduled event of the day, and the effect stays the scenario's.
+
+## Event of the day comes before the dice
+
+On a day with a scheduled event the facilitator decides the event first: she applies or
+dismisses it. Until then the players wait: rolling, spending, moving and refactoring are refused
+with "Wait for the facilitator to decide the event of the day". This way every team plays the
+day with the event's effect already on the board.
 
 ## Metrics: Lead Time and Cycle Time
 
@@ -130,6 +159,26 @@ in this game. Signs: a full column before it, an empty column after it, unused p
 stages. Remedies in the game: help the bottleneck stage with points of other stages (half
 value), stop pulling new cards, respect the WIP limits, and finish the most valuable cards
 first.
+
+## Facilitator controls: pause, timer and correction
+
+The facilitator can pause the game. While it is paused the players see their boards but cannot
+roll, spend, move or refactor, and the day timer stands still; it goes on when she resumes. The
+day timer is advisory: it shows the time left and does not end the day by itself. A correction
+puts a card into another column when something went wrong at the table. It needs a comment, is
+written to the log as a manual row with the facilitator's name, and removes a block from the
+card. Teams can be changed only in the lobby; after the start only a player without a team can
+be put into a team.
+
+## Facilitator controls: export, step bar and dashboard
+
+The step bar tells the facilitator what to do next, for example "Day 3: confirm the event",
+"Day 5: switch on the WIP limits", "Day 2: pull cards, then roll the dice", "Close day 4" or
+"Game paused". It shows "Close day N" once every team has rolled its three dice. The dashboard
+shows all teams at once: cards per column with the WIP counters, blocked cards, cards done,
+money and average Lead Time. The log of moves can be exported as XLSX and CSV; the CSV gives
+times in UTC and names the facilitator for her manual corrections. Boards and the dashboard
+update within about a second.
 
 ## Facilitator tips
 

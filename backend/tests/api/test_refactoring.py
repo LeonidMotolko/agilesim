@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.api.test_events import apply, event_with, go_to_day
-from tests.api.test_game import Game, new_game
+from tests.api.test_game import WAIT, Game, new_game
 
 pytestmark = pytest.mark.db
 
@@ -28,8 +28,8 @@ def test_refactoring_takes_the_whole_roll_and_adds_one_to_later_rolls(
 ):
     go_to_day(game, 6)
     early = refactor(game)
-    assert early.status_code == 422
-    assert "technical-debt event" in early.json()["error"]["message"]
+    assert early.status_code == 409  # the event of the day is decided first (Q19)
+    assert early.json()["error"]["message"] == WAIT
 
     assert apply(client, game, event_with(client, game, "dev_roll_bonus")).status_code == 200
     assert game.board()["refactoring_available"] is True
@@ -43,10 +43,11 @@ def test_refactoring_takes_the_whole_roll_and_adds_one_to_later_rolls(
     board = game.board()
     assert (board["refactored_on_day"], board["refactoring_available"]) == (6, False)
     assert development_die(game)["points_left"] == 0  # no card gets those points
-    assert game.spend(6, "development", 1).status_code == 422
+    assert game.spend(6, "development", 1, help=True).status_code == 422
     assert refactor(game).status_code == 409  # once per team
 
     game.next_day()  # day 7
+    game.dismiss_events()  # the critical bug is not played here
     dice.extend([3, 6])
     rolled = game.roll("development")
     assert (rolled.json()["value"], rolled.json()["points"]) == (3, 4)  # a 3 counts as 4
@@ -59,7 +60,7 @@ def test_refactoring_needs_the_whole_roll(client: TestClient, game: Game, dice: 
     apply(client, game, event_with(client, game, "dev_roll_bonus"))
     dice.append(6)
     game.roll("development")
-    assert game.spend(6, "development", 2).status_code == 200  # help to Analysis
+    assert game.spend(6, "development", 2, help=True).status_code == 200  # help to Analysis
 
     refused = refactor(game)
 
@@ -73,7 +74,56 @@ def test_a_team_that_did_not_refactor_keeps_its_rolls(
     go_to_day(game, 6)
     apply(client, game, event_with(client, game, "dev_roll_bonus"))
     game.next_day()
+    game.dismiss_events()
     dice.append(5)
 
     assert game.roll("development").json()["points"] == 5
     assert game.board()["refactoring_available"] is False  # the event belonged to day 6
+
+
+def test_refactoring_is_refused_when_the_event_was_dismissed(game: Game, dice: list[int]):
+    go_to_day(game, 6)
+    game.dismiss_events()
+    dice.append(4)
+    game.roll("development")
+
+    refused = refactor(game)
+
+    assert refused.status_code == 422
+    assert "technical-debt event" in refused.json()["error"]["message"]
+
+
+def refactor_on_day_six(client: TestClient, game: Game, dice: list[int]) -> None:
+    go_to_day(game, 6)
+    apply(client, game, event_with(client, game, "dev_roll_bonus"))
+    dice.append(2)
+    game.roll("development")
+    assert refactor(game).status_code == 200
+    game.next_day()  # day 7
+    game.dismiss_events()
+
+
+def test_a_six_counts_as_seven_and_seven_points_can_be_spent(
+    client: TestClient, game: Game, dice: list[int]
+):
+    refactor_on_day_six(client, game, dice)
+    dice.append(6)
+
+    rolled = game.roll("development")
+    spent = game.spend(6, "development", 7, help=True)  # card 6 waits in Analysis: 7 // 2 = 3
+
+    assert (rolled.json()["value"], rolled.json()["points"]) == (6, 7)
+    assert spent.status_code == 422  # Analysis has only 2 squares left: the schema took 7
+    assert spent.json()["error"]["message"] == "Analysis has only 2 squares left on this card"
+
+
+def test_the_session_can_cap_the_bonus_at_six(client: TestClient, db: Session, dice: list[int]):
+    game = new_game(client, db, settings={"dev_bonus_capped": True})
+    refactor_on_day_six(client, game, dice)
+    dice.append(6)
+
+    rolled = game.roll("development")
+
+    assert (rolled.json()["value"], rolled.json()["points"]) == (6, 6)
+    assert development_die(game)["points_left"] == 6
+    assert game.spend(6, "development", 4, help=True).json()["points_left"] == 2

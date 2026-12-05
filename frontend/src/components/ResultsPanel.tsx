@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 
+import { SAFETY_POLL_MS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -33,7 +34,8 @@ export const RESULT_COLUMNS: Column<TeamResult>[] = [
   {
     key: "money",
     header: "Money earned",
-    render: (row) => `$${row.money_earned}`,
+    render: (row) =>
+      row.money_earned < 0 ? `-$${Math.abs(row.money_earned)}` : `$${row.money_earned}`,
     sortValue: (row) => row.money_earned,
   },
   {
@@ -56,9 +58,27 @@ export const RESULT_COLUMNS: Column<TeamResult>[] = [
   },
 ];
 
-export function ResultsPanel({ sessionId }: { sessionId: string }) {
+/** Shown only when a team ended the game with the emergency card still open (US-13 AC2). */
+export const EMERGENCY_COLUMN: Column<TeamResult> = {
+  key: "emergency",
+  header: "Emergency",
+  render: (row) =>
+    row.emergency_unresolved
+      ? `Unresolved${row.penalty > 0 ? `: −$${row.penalty}` : ""}`
+      : "Resolved",
+  sortValue: (row) => row.penalty,
+};
+
+export function ResultsPanel({
+  sessionId,
+  version,
+}: {
+  sessionId: string;
+  /** The version of the session: the results are fetched again when it changes. */
+  version?: string | null;
+}) {
   const load = useCallback((signal: AbortSignal) => api.results(sessionId, signal), [sessionId]);
-  const results = useAsync(load, { pollMs: 5000 });
+  const results = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
   const [query, setQuery] = useState("");
   const exporting = useAction();
 
@@ -66,6 +86,8 @@ export function ResultsPanel({ sessionId }: { sessionId: string }) {
     void exporting.run(async () => saveFile(await api.exportLog(sessionId, kind)));
 
   const rows = filterRows(results.data ?? [], query, (row) => row.team_name);
+  const unresolved = (results.data ?? []).filter((row) => row.emergency_unresolved);
+  const columns = unresolved.length > 0 ? [...RESULT_COLUMNS, EMERGENCY_COLUMN] : RESULT_COLUMNS;
 
   return (
     <section className="panel">
@@ -97,9 +119,18 @@ export function ResultsPanel({ sessionId }: { sessionId: string }) {
       />
       {results.loading && results.data === null ? <LoadingState label="Loading results…" /> : null}
       <ErrorBanner error={results.error} />
+      {unresolved.length > 0 ? (
+        <p className="banner banner-warning" role="status">
+          The emergency card was still open after the last day for{" "}
+          {unresolved.map((row) => row.team_name).join(", ")}
+          {unresolved.some((row) => row.penalty > 0)
+            ? ": the penalty is taken off their money."
+            : "."}
+        </p>
+      ) : null}
       {results.data !== null ? (
         <SortableTable
-          columns={RESULT_COLUMNS}
+          columns={columns}
           rows={rows}
           rowKey={(row) => row.team_id}
           emptyText="No teams match."

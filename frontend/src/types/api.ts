@@ -45,6 +45,27 @@ export interface GameSession {
   timer_seconds_left: number | null;
   /** Moves, rolls and spends wait (US-06). */
   paused: boolean;
+  /** Money lost when the emergency card is still open after the last day (US-13). */
+  emergency_penalty: number;
+  /** After refactoring a Development roll gives at most 6 (US-14). */
+  dev_bonus_capped: boolean;
+  /** The facilitator's own typed text may go to the AI service (US-23, opt-in). */
+  ai_free_text: boolean;
+  wip_switched_on_day: number | null;
+}
+
+/** Settings of a new session; every field has a default on the server. */
+export interface SessionSettings {
+  lead_time_convention: LeadTimeConvention;
+  cycle_time_definition: CycleTimeDefinition;
+  emergency_penalty: number;
+  dev_bonus_capped: boolean;
+  ai_free_text: boolean;
+}
+
+/** Changes whenever the page would show something new (live updates, US-04, US-21). */
+export interface Version {
+  version: string;
 }
 
 export interface Team {
@@ -96,6 +117,10 @@ export interface Board {
   /** Today the technical-debt event is applied and the team may refactor (US-14). */
   refactoring_available: boolean;
   refactored_on_day: number | null;
+  /** A scenario event of today waits for the facilitator: no rolls, spends or moves (Q19). */
+  event_waiting: boolean;
+  /** The emergency card is on the board: all dice go to it (US-13). */
+  emergency_open: boolean;
 }
 
 export interface MoveResult {
@@ -123,11 +148,34 @@ export interface TeamResult {
   points_spent: number;
   /** Money per dice point spent (US-20); null before any spend. */
   roi: number | null;
+  /** The emergency card was still open after the last day (US-13). */
+  emergency_unresolved: boolean;
+  /** Money taken off for the unresolved emergency. */
+  penalty: number;
+}
+
+export interface DashboardColumn {
+  stage: string;
+  count: number;
+  /** The WIP limit when the limits are on. */
+  limit: number | null;
+}
+
+/** One team on the facilitator's dashboard (US-21). */
+export interface DashboardTeam {
+  team_id: string;
+  team_name: string;
+  backlog_cards: number;
+  columns: DashboardColumn[];
+  blocked_cards: number;
+  done_cards: number;
+  money_earned: number;
+  avg_lead_time_days: number | null;
 }
 
 /** What the facilitator should do now (US-32). */
 export interface GameStep {
-  code: "lobby" | "decide_event" | "switch_on_wip" | "play" | "close" | "finished";
+  code: "lobby" | "paused" | "decide_event" | "switch_on_wip" | "play" | "close" | "finished";
   day: number;
   title: string;
   detail: string;
@@ -202,14 +250,29 @@ export interface ToolUse {
 export interface ChatReply {
   reply: string;
   tools_used: ToolUse[];
+  /** Always empty: the assistant no longer creates events (Q22). */
   created_events: GameEvent[];
   model: string;
   input_tokens: number;
   output_tokens: number;
 }
 
+export interface AffectedCards {
+  team_id: string;
+  team_name: string;
+  cards: number[];
+}
+
+/** The AI's wording of today's scheduled event (US-24); nothing changes until approval. */
 export interface EventProposal {
+  /** The scheduled event, as it is now. */
   event: GameEvent;
+  title: string;
+  description: string;
+  /** The event's effect, checked against the allowed list. */
+  action: string;
+  /** What applying the event will do, per team. */
+  affected: AffectedCards[];
   reason: string;
   draft_id: string;
   model: string;
@@ -230,6 +293,26 @@ export interface RetroDraft {
   verified: boolean;
   unverified_numbers: number[];
   model: string;
+  /** template: the AI did not answer in time, failed or wrote wrong numbers (US-23). */
+  source: "ai" | "template";
+  fallback_reason: string | null;
+}
+
+/** Approve (with the facilitator's edits) or reject a draft. */
+export interface DraftReview {
+  approve: boolean;
+  /** The retrospective text as the facilitator edited it. */
+  content?: RetroContent;
+  /** The event wording as the facilitator edited it. */
+  title?: string;
+  description?: string;
+}
+
+/** Approved retrospective feedback, as the team sees it (US-23). */
+export interface TeamFeedback {
+  draft_id: string;
+  content: RetroContent;
+  approved_at: string | null;
 }
 
 export type DraftStatus = "draft" | "approved" | "rejected";
@@ -243,4 +326,65 @@ export interface AiDraft {
   status: DraftStatus;
   created_at: string;
   reviewed_at: string | null;
+}
+
+// ---------------------------------------------------------------- survey (US-25)
+
+export type SurveyPhase = "pre" | "post";
+
+export interface MySurvey {
+  pre: number | null;
+  post: number | null;
+  /** The question the player can answer now, null when there is none. */
+  open_phase: SurveyPhase | null;
+}
+
+export interface SurveyRow {
+  display_name: string;
+  pre: number | null;
+  post: number | null;
+}
+
+export interface SurveyResults {
+  answers: SurveyRow[];
+  /** Players who answered before and after. */
+  paired: number;
+  mean_pre: number | null;
+  mean_post: number | null;
+}
+
+// ---------------------------------------------------------------- administration (US-28)
+
+export interface Me {
+  id: string;
+  display_name: string;
+  email: string;
+  is_admin: boolean;
+}
+
+export interface FacilitatorAdmin {
+  id: string;
+  display_name: string;
+  email: string;
+  is_active: boolean;
+  is_admin: boolean;
+  created_at: string;
+  sessions: number;
+}
+
+export interface SessionAdmin {
+  id: string;
+  name: string;
+  join_code: string;
+  status: SessionStatus;
+  facilitator_name: string;
+  participants: number;
+  created_at: string;
+}
+
+export interface ParticipantAdmin {
+  id: string;
+  display_name: string;
+  team_name: string | null;
+  survey_answers: number;
 }

@@ -26,10 +26,14 @@ services:
       # A random value created once; never stored in the repository.
       - key: AGILESIM_JWT_SECRET
         generateValue: true
-      # A game cannot start without the scenario's backlog cards: load them once, at start-up,
-      # when the database has none (nothing to run by hand).
+      # The scenario's backlog is loaded on the first start by default (AGILESIM_LOAD_BACKLOG);
+      # production plays real sessions only, so no demo sessions here.
       - key: AGILESIM_LOAD_DEMO_DATA
-        value: "true"
+        value: "false"
+      # Facilitators who may open the administration page (US-28), comma-separated; set in the
+      # Render dashboard.
+      - key: AGILESIM_ADMIN_EMAILS
+        sync: false
       # The AI assistant's key: entered once in the Render dashboard (sync: false), never stored
       # in the repository. Empty means the assistant is switched off.
       - key: AGILESIM_ANTHROPIC_API_KEY

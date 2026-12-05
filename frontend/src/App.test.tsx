@@ -55,6 +55,29 @@ describe("routes", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("do not have access");
   });
 
+  it("links the administration only for an administrator (US-28)", async () => {
+    setAuth({ token: "t", role: "facilitator", participant: null, rejoinToken: null });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              url.endsWith("/auth/me")
+                ? { id: "f1", display_name: "Admin", email: "a@example.com", is_admin: true }
+                : [],
+            ),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        ),
+      ),
+    );
+
+    renderAt("/sessions");
+
+    expect(await screen.findByRole("link", { name: "Administration" })).toBeInTheDocument();
+  });
+
   it("shows a not-found page for unknown addresses", () => {
     renderAt("/nowhere");
 

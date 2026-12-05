@@ -11,10 +11,15 @@ PostgreSQL 17, schema `public`, managed only through Alembic migrations
 
 ![Logical schema](er-diagram.svg)
 
+The diagram shows the key columns only; the full list of columns is in the
+[data dictionary](#data-dictionary).
+
 The tables fall into four blocks; the diagram shows each block in its own colour:
 
 * **Scenario catalogue** (blue) (reference data): `scenarios`, `scenario_stages`, `scenario_cards`,
-  `scenario_card_work`, `scenario_events`. Changed by administrators only.
+  `scenario_card_work`, `scenario_events`. Changed only by migrations and the data script
+  `db/demo/backlog.sql` (the DB role `app_admin`); the administration pages (US-28) do not edit
+  the catalogue: managing scenario templates is not built.
 * **Accounts and sessions** (green): `facilitators`, `game_sessions`, `session_stage_limits`, `teams`,
   `participants`.
 * **Game state** (yellow): `cards`, `card_work`, `game_events`, `survey_responses`, `ai_drafts`.
@@ -53,7 +58,8 @@ non-key column; each is kept for a stated reason and cannot drift from its sourc
 is never edited after it is used (a change is a new `version` row).
 
 **No JSON.** No column stores JSON or JSONB. Scenario rules that are not tabular (event effects)
-are a closed list in `scenario_events.effect`, applied by the rule engine.
+are a closed list in `scenario_events.effect`, applied by the services (`services/events.py`);
+the game rules are pure functions in `rules/startup_flow.py`.
 
 **Enumerations** are `varchar` columns with a CHECK constraint listing the values (`*_valid`
 constraints), not native PostgreSQL enums, so a new value is a one-line migration.
@@ -90,9 +96,8 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   per session; one answer per participant and survey phase.
 * Composite foreign keys keep related rows inside one team or session: a log row's card must
   belong to the log row's team; a participant's team must belong to the participant's session.
-* Each game action is to be one transaction in the API (the game endpoints are not written yet):
-  the log row, the card update (done by trigger) and the work squares change commit or roll back
-  together. Isolation is the PostgreSQL default (read committed); two concurrent moves of one card
+* Each game action is one transaction in the API (`services/game.py`): the log row, the card
+  update (done by trigger) and the work squares change commit or roll back together. Isolation is the PostgreSQL default (read committed); two concurrent moves of one card
   cannot both succeed because the `apply_card_movement` trigger updates the card only if it is
   still where the move says (a move without a source stage locks the card and is accepted only as
   its first movement).
@@ -102,13 +107,14 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   *session's* scenario (only `scenario_card_work` checks this, with composite keys). The API
   takes them from the session's scenario; today the catalogue holds a single scenario.
 
-## Functions, triggers and views (migrations 0002, 0005 and 0007)
+## Functions, triggers and views (migrations 0002, 0005, 0007 and 0013)
 
 | Object | What it does |
 | --- | --- |
 | `forbid_modification()` + triggers `*_append_only` | `card_movements`, `dice_rolls` and `point_spends` reject direct UPDATE and DELETE. Cascades (deleting a session) and the anonymising `SET NULL` still work because they arrive from a foreign-key trigger one level deeper (`pg_trigger_depth()`). |
 | `apply_card_movement()` + trigger `card_movements_apply` | After a log row is inserted, moves the card to the logged position; refuses a move whose source position is stale. A row without a source stage (a card entering the board directly, such as the emergency card) is accepted only as the card's first movement. |
 | `set_updated_at()` + triggers `*_set_updated_at` | Maintains `updated_at` on `facilitators`, `game_sessions`, `cards`. |
+| sequence `state_version_seq` + triggers (0013) | Set `teams.state_version` when a card of the team is updated, a log row, die roll or point spend is inserted, or `refactored_on_day` changes; set `game_sessions.state_version` on any update of the session, a new or changed event, a participant joining, changing or leaving, and a new team. `GET /sessions/{id}/version` and `GET /teams/{id}/version` read these numbers; the browser polls them every second and reloads only when they change. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
@@ -122,9 +128,16 @@ team in the layout of the supervisor's logging table: a row per card (also the c
 pulled, with empty cells), the day each state was entered since the last pull (Analysis,
 Development and "To test", each in progress and ready), the Done day, the income of Done cards,
 Lead Time and Cycle Time from `card_flow`, and a total row. `…/export.csv` has one row per
-`card_movements` row: team, day, time (UTC), card, from, to, who (player name, `facilitator` or
-`system`), request id, manual correction and its comment. Only the facilitator of the session can
+`card_movements` row: team, day, time (UTC), card, from, to, who (player name, the facilitator's
+display name for her manual corrections, or `system`), request id, manual correction and its
+comment. A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading
+`'`, so a spreadsheet does not run it as a formula. Only the facilitator of the session can
 export; the XLSX file is written with the standard library (`core/xlsx.py`).
+
+**Survey (US-25).** A player answers the confidence question (1 to 5) once before the game (lobby
+or running game, `pre`) and once after it (`post`) through `POST /participants/me/survey`.
+`GET /sessions/{id}/survey` gives the facilitator the answers, the number of pairs and the means;
+`…/survey.csv` exports them (display name, pre, post).
 
 ## Roles and access (migration 0003)
 
@@ -145,8 +158,12 @@ The test `test_every_table_and_view_is_readable_by_app_read` fails when a table 
 
 Game roles are a different layer: a *facilitator* owns sessions (`game_sessions.facilitator_id`) and
 may act on all of its teams; a *participant* is bound to one team of one session
-(`participants.team_id`) and acts only on that team. The API is to enforce that, using the
-database keys above.
+(`participants.team_id`) and acts only on that team. The services enforce this (for example
+`GameService._play_context` and `_authorize_view`), and the API tests check the 403 answers.
+An *administrator* is a facilitator whose e-mail is in `AGILESIM_ADMIN_EMAILS` (US-28). She can
+switch accounts off (`facilitators.is_active`), delete a participant (the survey answers are
+deleted by cascade; the logs keep the moves and set the actor to NULL) and delete a finished
+session with everything in it.
 
 ## Indexes (and why)
 
@@ -191,6 +208,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0010` | `game_sessions.timer_ends_at`: advisory day timer (Q14) |
 | `0011` | `game_sessions.paused_at`: pause of a running game (US-06) |
 | `0012` | `teams.refactored_on_day`: the technical-debt refactoring (US-14) |
+| `0013` | Start board (`scenario_cards.start_stage_code`, `start_state`; Q20); session settings `emergency_penalty` (US-13), `dev_bonus_capped` (US-14), `ai_free_text` (US-23), `wip_switched_on_day` (US-15); `state_version` on `game_sessions` and `teams` with the sequence `state_version_seq` and its triggers (live updates within 2 s, US-04/US-21); known card values of the logging table; demo sessions removed from databases that got them with the old catalogue loader |
 
 ```bash
 cd backend
@@ -206,14 +224,29 @@ the models and the migrations cannot drift apart.
 ## Test data
 
 * Reference data (`0004`): the scenario, the stages Backlog, Analysis, Development, Testing, Done
-  (WIP defaults 2/3/2) and the five event cards of days 2, 3, 4, 6, 7. The 18 backlog cards
-  belong to the course materials and are not in the repository yet; they will be loaded as data,
-  not as a migration. Tests create the cards they need.
+  (WIP defaults 2/3/2) and the five event cards of days 2, 3, 4, 6, 7.
+* Backlog (`db/demo/backlog.sql`): the 18 backlog cards with their work squares, the start board
+  (ID-101 starts in Testing, ID-102 in Development; Q20) and the emergency card. It is loaded as
+  data, not as a migration: after the migrations, `python -m agilesim.db.migrate` runs it once
+  when the database has no scenario cards yet (`AGILESIM_LOAD_BACKLOG`, default `true`; the file
+  is `AGILESIM_BACKLOG_FILE`, default `db/demo/backlog.sql` relative to the working directory).
+  Running it again changes nothing. The all-in-one image (production on Render) contains the
+  file, so it loads it on the first start. The backend image of Docker Compose does not contain
+  `db/demo/`, so it prints "backlog skipped: … not found"; there the cards come from loading
+  `backlog.sql` or `demo_data.sql` with `psql` (as the `e2e` and `compose` workflows do). Without
+  Docker, run the migration from `backend/` with `AGILESIM_BACKLOG_FILE=../db/demo/backlog.sql`. The values of
+  cards 101, 102, 104, 105, 106, 115, 116 and 118 come from the supervisor's logging table (BA
+  1.1.2, A.2, Q13). The other values, all titles and all work squares are illustrative: the table
+  does not record them (the physical cards do). Migration 0013 sets the known values and the start
+  positions in a database that loaded the older catalogue. Tests create the cards they need.
 * Demo data (`db/demo/demo_data.sql`): a finished session of eight days with two teams and a
-  second session still in the lobby. It fills every table: 19 scenario cards with their work
-  squares, 9 participants, 48 dice rolls, 86 card movements, 57 point spends (18 of them help at
-  half value), the five scenario events, an AI event that was dismissed, AI drafts in each
-  status and the survey answers. It covers the edge cases the views must handle: cards never
+  second session still in the lobby. It is loaded only when `AGILESIM_LOAD_DEMO_DATA=true`
+  (Docker Compose and CI); production keeps it off (`render.yaml`). Migration 0013 deleted the
+  demo sessions and the demo facilitator from databases that got them with the old loader. The
+  file fills every table: the 19 scenario cards with their work squares (if they are not there
+  yet), 9 participants, 48 dice rolls, 91 card movements, 64 point spends (12 of them help at half
+  value), the five scenario events, an AI event that was dismissed, AI drafts in each status and
+  the survey answers. It covers the edge cases the views must handle: cards never
   pulled, cards still in work, a facilitator's correction that takes a card back out of Done,
   the emergency card that enters the board without a source column, players without a team and
   a player who skipped the second survey. Load it as the schema owner after the migrations:
@@ -221,15 +254,13 @@ the models and the migrations cannot drift apart.
   Running it again replaces the two demo sessions (join codes `DEMO01`, `DEMO02`) and touches
   nothing else. The file is generated by `backend/scripts/generate_demo_data.py`, which plays
   the scenario rules with a fixed random seed; CI checks that the file matches the generator
-  and that it loads into the Compose stack. The backlog in it is illustrative: only the values
-  of cards 102, 104, 105, 106, 115 and 116 come from the analysis; the other values, the titles
-  and the work squares are placeholders until the course backlog is loaded. The demo
+  and that it loads into the Compose stack; the same check runs for `backlog.sql`. The demo
   facilitator's password hash is not the hash of any password, so the account cannot sign in.
   Known limit: the logs have no row for the points that remove a block or pay for refactoring
   (they cross out no squares), so on those days the points spent are fewer than the roll.
 * Tests build their own rows (`backend/tests/db/factories.py`) inside a transaction that is rolled
-  back. They cover the reference set of the analysis (cards 104, 105, 115, 102: Lead Time 5, 3, 8, 2,
-  money 330), unfinished cards, cards never pulled, two teams ranked by money, deleting a session
+  back. They cover the reference set of the analysis (cards 104, 105, 115, 102: Lead Time 4, 2, 7, 1
+  under the default convention "difference", 5, 3, 8, 2 under "inclusive"; money 330), unfinished cards, cards never pulled, two teams ranked by money, deleting a session
   with players and logs, and an invalid row for every CHECK constraint
   (`test_every_check_constraint_has_a_test` fails when a new one has no test) and for the UNIQUE
   rules of the game.
@@ -275,6 +306,8 @@ A ticket of the scenario backlog.
 | `title` | varchar(200) | NN |
 | `value` | numeric(10,2) | NN, business value in dollars, `>= 0` |
 | `is_emergency` | boolean | NN, default false; the emergency card of day 7 (outside the WIP limits) |
+| `start_stage_code` | varchar(32) | The column the card starts the game in (Q20, the supervisor's start board: ID-101 `testing`, ID-102 `development`); NULL: the card waits in the backlog. Set together with `start_state` (0013) |
+| `start_state` | varchar(11) | `in_progress` or `ready`; NULL exactly when `start_stage_code` is NULL (0013) |
 
 ### `scenario_card_work`
 Work squares a scenario card needs on a stage.
@@ -324,14 +357,19 @@ One game run by a facilitator for several teams.
 | `scenario_id` | uuid | FK `scenarios`, restrict |
 | `name` | varchar(120) | NN |
 | `join_code` | varchar(6) | NN, UK, `^[A-Z0-9]{6}$` |
-| `status` | varchar(8) | NN, default `lobby`; `lobby`, `running`, `paused`, `finished` |
+| `status` | varchar(8) | NN, default `lobby`; `lobby`, `running`, `paused`, `finished`. The value `paused` is allowed by the CHECK but never set: a pause is `paused_at`, and the status stays `running` |
 | `current_day` | smallint | NN, default 0, `>= 0` |
 | `wip_limits_enabled` | boolean | NN, default false; switched on after Retrospective 1 |
 | `lead_time_convention` | varchar(10) | NN, default `difference` (Done day minus pull day, since 0007; before: `inclusive`); or `inclusive` (+1) |
 | `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
 | `help_opened` | integer | NN, default 0, CHECK `>= 0`: help openings of the step bar, a pilot measure (US-32, 0009) |
 | `timer_ends_at` | timestamptz | When the advisory day timer runs out (Q14); NULL: no timer. Closing the day stops it (0010) |
-| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls and spends are refused while it is set (US-06, 0011) |
+| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls and spends are refused while it is set, and the day timer stands still (US-06, 0011) |
+| `emergency_penalty` | numeric(10,2) | NN, default 0, CHECK `>= 0`: money taken off a team whose emergency card is still open after the last day ("unresolved emergency", US-13, Q7; 0013) |
+| `dev_bonus_capped` | boolean | NN, default false: after refactoring a Development roll gives at most 6 (US-14 "a cap at 6 is a setting"; 0013) |
+| `ai_free_text` | boolean | NN, default false: the facilitator's own typed text (chat, event wish) is sent to the AI only when she switches this on (US-23; 0013) |
+| `wip_switched_on_day` | smallint | CHECK `>= 1`: the day the WIP limits were switched on (US-15); NULL while they are off (0013) |
+| `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by a trigger on every update of the session and on new events and participants; clients poll it with the teams' versions and reload on change (0013) |
 | `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
 | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
 
@@ -352,6 +390,7 @@ WIP limit of one stage in one session (overrides the scenario default).
 | `name` | varchar(60) | NN |
 | `created_at` | timestamptz | NN, default now |
 | `refactored_on_day` | smallint | CHECK `>= 1`: the day the team spent its whole Development roll on refactoring (technical debt, US-14); later Development rolls give one point more. NULL: no refactoring (0012) |
+| `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by triggers when a card of the team moves, a die is rolled, points are spent, a card is blocked or the team refactors (0013) |
 
 ### `participants`
 A player without an account.
@@ -405,6 +444,8 @@ An event in one session: from the scenario, drafted by the AI, or entered by han
 | `created_at` | timestamptz | NN, default now |
 
 ### `survey_responses`
+The confidence survey before and after the game (US-25; written by `POST /participants/me/survey`).
+
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | uuid | PK |

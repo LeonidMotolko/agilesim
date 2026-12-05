@@ -91,6 +91,13 @@ jobs:
             exit 1
           }
 
+      - name: db/demo/backlog.sql is up to date
+        run: |
+          uv run python scripts/generate_demo_data.py --backlog | diff -u ../db/demo/backlog.sql - || {
+            echo "::error::db/demo/backlog.sql is stale. Regenerate it: python backend/scripts/generate_demo_data.py --backlog > db/demo/backlog.sql"
+            exit 1
+          }
+
       - name: Upload test and coverage reports
         if: always()
         uses: actions/upload-artifact@v7

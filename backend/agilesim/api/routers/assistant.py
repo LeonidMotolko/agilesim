@@ -1,14 +1,15 @@
 """AI assistant of the facilitator: chat with tools, event proposals, retrospective drafts.
 
 Only the facilitator who runs a session can use its assistant. Without an API key on the server
-every endpoint except the status answers 503 ``assistant_disabled``.
+the chat and the event proposal answer 503 ``assistant_disabled``; the retrospective draft still
+works with its template text (US-23). The approved feedback of a team is readable by its players.
 """
 
 import uuid
 
 from fastapi import APIRouter, status
 
-from agilesim.api.deps import AssistantServiceDep, CurrentFacilitator
+from agilesim.api.deps import AssistantServiceDep, CurrentFacilitator, CurrentParticipant
 from agilesim.schemas.assistant import (
     AssistantStatusOut,
     ChatReply,
@@ -17,6 +18,7 @@ from agilesim.schemas.assistant import (
     DraftReview,
     EventProposalOut,
     EventProposalRequest,
+    FeedbackOut,
     RetroDraftOut,
     RetroRequest,
 )
@@ -37,7 +39,7 @@ def chat(
     facilitator: CurrentFacilitator,
     service: AssistantServiceDep,
 ) -> ChatReply:
-    """Ask the assistant; it reads the session through its tools and may propose an event."""
+    """Ask the assistant; it reads the session through its tools (needs the AI opt-in)."""
     return service.chat(session_id, facilitator.id, body)
 
 
@@ -48,7 +50,7 @@ def propose_event(
     facilitator: CurrentFacilitator,
     service: AssistantServiceDep,
 ) -> EventProposalOut:
-    """Generate an event for the current day; it waits as 'proposed' in the Events panel."""
+    """Word today's scheduled event within its allowed action; nothing changes until approval."""
     return service.propose_event(session_id, facilitator.id, body)
 
 
@@ -79,5 +81,13 @@ def review_draft(
     facilitator: CurrentFacilitator,
     service: AssistantServiceDep,
 ) -> DraftOut:
-    """Approve or reject a draft (human in the loop)."""
-    return service.review_draft(session_id, facilitator.id, draft_id, body.approve)
+    """Approve (with the facilitator's edits) or reject a draft (human in the loop)."""
+    return service.review_draft(session_id, facilitator.id, draft_id, body)
+
+
+@router.get("/teams/{team_id}/feedback")
+def team_feedback(
+    team_id: uuid.UUID, participant: CurrentParticipant, service: AssistantServiceDep
+) -> list[FeedbackOut]:
+    """The retrospective feedback the facilitator approved for the player's team."""
+    return service.team_feedback(team_id, participant.id)

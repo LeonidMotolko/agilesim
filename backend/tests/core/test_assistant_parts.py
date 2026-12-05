@@ -15,6 +15,8 @@ from agilesim.assistant.knowledge import (
     tokenize,
 )
 from agilesim.assistant.llm import ANTHROPIC_VERSION, AnthropicClient, parse_reply
+from agilesim.assistant.service import template_retro
+from agilesim.assistant.tools import TOOL_NAMES
 from agilesim.config import Settings
 from agilesim.core.errors import AssistantUnavailableError, TooManyRequestsError
 
@@ -298,3 +300,50 @@ def test_the_assistant_is_switched_on_only_with_a_key():
     assert with_key.assistant_enabled is True
     assert isinstance(get_llm_client(with_key), AnthropicClient)
     assert get_llm_client(Settings(anthropic_api_key=None)) is None
+
+
+def test_the_retro_timeout_is_ten_seconds_by_default():
+    assert Settings().assistant_retro_timeout_seconds == 10.0
+
+
+# --------------------------------------------------------------------------- tools and template
+
+
+def test_the_chat_reads_the_game_but_creates_no_events():
+    # Q22: the AI no longer creates events; the scenario fixes them.
+    assert TOOL_NAMES == ["get_game_overview", "get_team_metrics", "get_card_flow", "search_rules"]
+
+
+def test_the_template_retro_uses_only_the_metrics():
+    metrics = {
+        "team": "Alpha",
+        "cards_done": 5,
+        "money_earned": 405,
+        "avg_lead_time_days": 4.6,
+        "blocked_cards": [104],
+        "ready_to_move": [{"card": 105, "stage": "analysis"}],
+        "in_progress": [{"card": 104}, {"card": 105}],
+    }
+
+    content = template_retro(metrics)
+
+    assert content.summary == (
+        "Team Alpha has 5 cards done and earned 405. The average Lead Time is 4.6 days."
+    )
+    assert content.went_well == ["5 cards reached Done."]
+    assert content.to_improve == [
+        "2 cards are still in progress on the board.",
+        "Cards waiting in a ready column: 105.",
+        "Blocked cards: 104.",
+    ]
+    assert len(content.experiments) == 2
+    facts = {"metrics": metrics, "card_flow": [], "overview": {}}
+    texts = [content.summary, *content.went_well, *content.to_improve, *content.experiments]
+    assert check_claims(texts, facts) == []  # the template never invents a number
+
+
+def test_the_template_retro_of_a_team_without_results_is_short():
+    content = template_retro({"team": "Beta", "cards_done": 0, "money_earned": 0})
+
+    assert content.summary == "Team Beta has 0 cards done and earned 0."
+    assert (content.went_well, content.to_improve) == ([], [])

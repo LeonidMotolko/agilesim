@@ -25,6 +25,9 @@ FIRST_ROUND_LAST_DAY = 4  # days 1-4 are played without WIP limits
 DAY_ONE_PULL = 5  # the five most valuable cards are pulled on day 1
 BLOCK_RELEASE_POINTS = 3  # full Development points that remove a BLOCKED marker
 HELP_DIVISOR = 2  # help from another stage counts half, rounded down
+# A Development roll of 6 counts as 7 after refactoring (US-14), so one spend can be 7 points.
+SPEND_MAX = DICE_MAX + 1
+ROLLS_PER_DAY = 3  # every team rolls the Analysis, Development and Testing die once a day
 
 # Limits of input fields.
 MIN_PASSWORD_LENGTH = 10

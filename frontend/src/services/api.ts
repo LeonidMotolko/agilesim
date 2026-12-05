@@ -3,33 +3,44 @@ import type {
   AssistantStatus,
   Board,
   Card,
+  CardFlow,
   ChatMessage,
   ChatReply,
+  DashboardTeam,
   Dice,
+  DraftReview,
   EventProposal,
-  RetroDraft,
-  CardFlow,
-  CycleTimeDefinition,
+  FacilitatorAdmin,
   GameEvent,
   GameRound,
-  GameStep,
   GameSession,
+  GameStep,
   JoinResponse,
-  LeadTimeConvention,
+  Me,
   MoveResult,
+  MySurvey,
   Participant,
+  ParticipantAdmin,
+  RetroDraft,
+  SessionAdmin,
+  SessionSettings,
   SpendResult,
+  StageCode,
+  SurveyPhase,
+  SurveyResults,
   Team,
+  TeamFeedback,
   TeamResult,
   TokenResponse,
+  Version,
   WorkStage,
-  StageCode,
 } from "../types/api";
 import { download, request } from "./http";
 
 const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, { signal });
 const post = <T>(path: string, body?: unknown, auth = true) =>
   request<T>("POST", path, { body, auth });
+const remove = (path: string) => request<null>("DELETE", path);
 
 export interface Credentials {
   email: string;
@@ -44,16 +55,22 @@ export interface Registration extends Credentials {
 export const api = {
   register: (body: Registration) => post<TokenResponse>("/auth/register", body, false),
   login: (body: Credentials) => post<TokenResponse>("/auth/login", body, false),
+  /** The signed-in facilitator, with whether she may open the administration (US-28). */
+  authMe: (signal?: AbortSignal) => get<Me>("/auth/me", signal),
 
   listSessions: (signal?: AbortSignal) => get<GameSession[]>("/sessions", signal),
-  createSession: (
-    name: string,
-    conventions: {
-      lead_time_convention: LeadTimeConvention;
-      cycle_time_definition: CycleTimeDefinition;
-    },
-  ) => post<GameSession>("/sessions", { name, ...conventions }),
+  createSession: (name: string, settings: SessionSettings) =>
+    post<GameSession>("/sessions", { name, ...settings }),
   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
+  /** A setting the facilitator may change during the game: the AI opt-in (US-23). */
+  updateSettings: (sessionId: string, settings: { ai_free_text: boolean }) =>
+    request<GameSession>("PATCH", `/sessions/${sessionId}/settings`, { body: settings }),
+  /** Changes with every change of the session or its boards: poll it, reload on change. */
+  sessionVersion: (sessionId: string, signal?: AbortSignal) =>
+    get<Version>(`/sessions/${sessionId}/version`, signal),
+  /** US-21: all teams at a glance. */
+  dashboard: (sessionId: string, signal?: AbortSignal) =>
+    get<DashboardTeam[]>(`/sessions/${sessionId}/dashboard`, signal),
   listTeams: (sessionId: string, signal?: AbortSignal) =>
     get<Team[]>(`/sessions/${sessionId}/teams`, signal),
   listParticipants: (sessionId: string, signal?: AbortSignal) =>
@@ -91,8 +108,12 @@ export const api = {
     post<JoinResponse>("/rejoin", { rejoin_token: rejoinToken }, false),
 
   startGame: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/start`),
-  nextDay: (sessionId: string, skipEvents = false) =>
-    post<GameSession>(`/sessions/${sessionId}/next-day`, { skip_events: skipEvents }),
+  /** Closes the day; `dismissEventIds` dismisses only the waiting events the facilitator saw. */
+  nextDay: (sessionId: string, dismissEventIds: string[] | null = null) =>
+    post<GameSession>(
+      `/sessions/${sessionId}/next-day`,
+      dismissEventIds === null ? {} : { dismiss_event_ids: dismissEventIds },
+    ),
   setWipLimits: (sessionId: string, enabled: boolean) =>
     post<GameSession>(`/sessions/${sessionId}/wip-limits`, { enabled }),
   results: (sessionId: string, signal?: AbortSignal) =>
@@ -106,6 +127,15 @@ export const api = {
   exportLog: (sessionId: string, kind: "xlsx" | "csv") =>
     download(`/sessions/${sessionId}/export.${kind}`, `agilesim-log.${kind}`),
 
+  /** US-25: the confidence question of the player before and after the game. */
+  mySurvey: (signal?: AbortSignal) => get<MySurvey>("/participants/me/survey", signal),
+  answerSurvey: (phase: SurveyPhase, confidence: number) =>
+    post<MySurvey>("/participants/me/survey", { phase, confidence }),
+  surveyResults: (sessionId: string, signal?: AbortSignal) =>
+    get<SurveyResults>(`/sessions/${sessionId}/survey`, signal),
+  exportSurvey: (sessionId: string) =>
+    download(`/sessions/${sessionId}/survey.csv`, "agilesim-survey.csv"),
+
   listEvents: (sessionId: string, signal?: AbortSignal) =>
     get<GameEvent[]>(`/sessions/${sessionId}/events`, signal),
   createEvent: (sessionId: string, body: { title: string; description: string }) =>
@@ -116,13 +146,25 @@ export const api = {
     post<GameEvent>(`/sessions/${sessionId}/events/${eventId}/dismiss`),
 
   board: (teamId: string, signal?: AbortSignal) => get<Board>(`/teams/${teamId}/board`, signal),
+  teamVersion: (teamId: string, signal?: AbortSignal) =>
+    get<Version>(`/teams/${teamId}/version`, signal),
+  /** US-23: the retrospective feedback the facilitator approved for the team. */
+  teamFeedback: (teamId: string, signal?: AbortSignal) =>
+    get<TeamFeedback[]>(`/teams/${teamId}/feedback`, signal),
   flow: (teamId: string, signal?: AbortSignal) => get<CardFlow[]>(`/teams/${teamId}/flow`, signal),
   rollDie: (teamId: string, stage: WorkStage) => post<Dice>(`/teams/${teamId}/dice`, { stage }),
   /** US-14: the whole Development roll of today goes to refactoring; later rolls +1. */
   refactor: (teamId: string) => post<Dice>(`/teams/${teamId}/refactor`),
+  /** US-08/US-09: points go to cards of their own stage; `help` gives them to another stage. */
   spend: (
     teamId: string,
-    body: { card_id: string; source_stage: WorkStage; points: number; request_id: string },
+    body: {
+      card_id: string;
+      source_stage: WorkStage;
+      points: number;
+      request_id: string;
+      help: boolean;
+    },
   ) => post<SpendResult>(`/teams/${teamId}/spend`, body),
   moveCard: (teamId: string, cardId: string, body: { to_stage: StageCode; request_id: string }) =>
     post<MoveResult>(`/teams/${teamId}/cards/${cardId}/move`, body),
@@ -130,10 +172,24 @@ export const api = {
   assistantStatus: (signal?: AbortSignal) => get<AssistantStatus>("/assistant/status", signal),
   assistantChat: (sessionId: string, body: { message: string; history: ChatMessage[] }) =>
     post<ChatReply>(`/sessions/${sessionId}/assistant/chat`, body),
+  /** US-24: the AI words today's scheduled event; nothing changes until the review. */
   proposeEvent: (sessionId: string, hint: string) =>
     post<EventProposal>(`/sessions/${sessionId}/assistant/event-proposal`, { hint }),
   retroDraft: (sessionId: string, teamId: string) =>
     post<RetroDraft>(`/sessions/${sessionId}/assistant/retro`, { team_id: teamId }),
-  reviewDraft: (sessionId: string, draftId: string, approve: boolean) =>
-    post<AiDraft>(`/sessions/${sessionId}/assistant/drafts/${draftId}/review`, { approve }),
+  reviewDraft: (sessionId: string, draftId: string, review: DraftReview) =>
+    post<AiDraft>(`/sessions/${sessionId}/assistant/drafts/${draftId}/review`, review),
+
+  /** US-28: administration, for the facilitators named in AGILESIM_ADMIN_EMAILS. */
+  adminFacilitators: (signal?: AbortSignal) =>
+    get<FacilitatorAdmin[]>("/admin/facilitators", signal),
+  setFacilitatorActive: (facilitatorId: string, active: boolean) =>
+    request<FacilitatorAdmin>("PUT", `/admin/facilitators/${facilitatorId}/active`, {
+      body: { active },
+    }),
+  adminSessions: (signal?: AbortSignal) => get<SessionAdmin[]>("/admin/sessions", signal),
+  adminParticipants: (sessionId: string, signal?: AbortSignal) =>
+    get<ParticipantAdmin[]>(`/admin/sessions/${sessionId}/participants`, signal),
+  deleteParticipant: (participantId: string) => remove(`/admin/participants/${participantId}`),
+  deleteSession: (sessionId: string) => remove(`/admin/sessions/${sessionId}`),
 };

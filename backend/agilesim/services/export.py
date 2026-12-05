@@ -11,6 +11,7 @@ import csv
 import io
 import uuid
 from collections import defaultdict
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -69,11 +70,17 @@ def state_label(stage_name: str | None, state: str | None) -> str:
     return f"{stage_name} {state.replace('_', ' ')}"
 
 
+STAGES_IN_ORDER = ("backlog", "analysis", "development", "testing", "done")
+STAGE_ORDER = {stage: position for position, stage in enumerate(STAGES_IN_ORDER)}
+
+
 def entered_days(movements: list[dict[str, Any]]) -> dict[int, dict[tuple[str, str], int]]:
     """Per card number: the day each (stage, state) was entered since the card's last pull.
 
     A card returned to the backlog by a correction starts again at its next pull, as the
-    ``card_flow`` view counts it; a state entered twice keeps the later day.
+    ``card_flow`` view counts it; a state entered twice keeps the later day. A correction that
+    moves a card back forgets the states from the target column on, so the row never shows
+    Testing before Development (m2).
     """
     days: dict[int, dict[tuple[str, str], int]] = defaultdict(dict)
     for move in movements:  # oldest first
@@ -83,9 +90,29 @@ def entered_days(movements: list[dict[str, Any]]) -> dict[int, dict[tuple[str, s
             continue
         if move["from_stage"] in (None, "backlog"):
             days[number] = {}  # a (new) pull
+        elif STAGE_ORDER.get(move["to_stage"], 0) < STAGE_ORDER.get(move["from_stage"], 0) or (
+            move["to_stage"] == move["from_stage"]
+            and move["from_state"] == CardColumnState.READY.value
+            and move["to_state"] == CardColumnState.IN_PROGRESS.value
+        ):
+            target = STAGE_ORDER.get(move["to_stage"], 0)
+            days[number] = {
+                key: day for key, day in days[number].items() if STAGE_ORDER.get(key[0], 0) < target
+            }
         if move["to_state"] is not None:
             days[number][(move["to_stage"], move["to_state"])] = move["day"]
     return days
+
+
+# A cell that starts with one of these is a formula to Excel (CSV injection, OWASP).
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value: Any) -> Any:
+    """Text that a spreadsheet would read as a formula gets a leading apostrophe (M3)."""
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        return "'" + value
+    return value
 
 
 def team_sheet(name: str, flow: list[dict[str, Any]], movements: list[dict[str, Any]]) -> Sheet:
@@ -120,23 +147,23 @@ def movements_csv(movements: list[dict[str, Any]]) -> str:
         if move["participant_name"] is not None:
             actor = move["participant_name"]
         elif move["actor_facilitator_id"] is not None:
-            actor = FACILITATOR
+            # US-06: a manual row names the facilitator who made it.
+            actor = move.get("facilitator_name") or FACILITATOR
         else:
             actor = SYSTEM  # moves made by the game itself, such as the start board
-        writer.writerow(
-            [
-                move["team_name"],
-                move["day"],
-                move["occurred_at"].isoformat(timespec="seconds"),
-                card_label(move["card_number"]),
-                state_label(move["from_stage_name"], move["from_state"]),
-                state_label(move["to_stage_name"], move["to_state"]),
-                actor,
-                move["request_id"],
-                "yes" if move["is_manual"] else "no",
-                move["comment"] or "",
-            ]
-        )
+        row = [
+            move["team_name"],
+            move["day"],
+            move["occurred_at"].astimezone(UTC).isoformat(timespec="seconds"),
+            card_label(move["card_number"]),
+            state_label(move["from_stage_name"], move["from_state"]),
+            state_label(move["to_stage_name"], move["to_state"]),
+            actor,
+            move["request_id"],
+            "yes" if move["is_manual"] else "no",
+            move["comment"] or "",
+        ]
+        writer.writerow([csv_safe(cell) for cell in row])
     return buffer.getvalue()
 
 
@@ -171,10 +198,10 @@ class ExportService:
         return f"{file_stem(game)}.csv", movements_csv(self._repo.movements_for_session(game.id))
 
 
-def file_stem(game: GameSession) -> str:
+def file_stem(game: GameSession, suffix: str = "log") -> str:
     """A file name from the session name and join code: ASCII only, safe on every system and
     in an HTTP header."""
     safe = "".join(
         ch if (ch.isascii() and ch.isalnum()) or ch in "-_ " else "_" for ch in game.name
     ).strip()
-    return f"{safe or 'session'} {game.join_code} log".replace(" ", "_")
+    return f"{safe or 'session'} {game.join_code} {suffix}".replace(" ", "_")

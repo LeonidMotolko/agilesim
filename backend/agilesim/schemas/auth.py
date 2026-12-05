@@ -16,8 +16,16 @@ Email = Annotated[
         pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
     ),
 ]
+# No control characters: a name ends up in exports, and a control character makes an XLSX file
+# unreadable (m12).
 DisplayName = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME_LENGTH)
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=MAX_NAME_LENGTH,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    ),
 ]
 
 
@@ -36,3 +44,12 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"  # noqa: S105
     role: str
+
+
+class MeOut(BaseModel):
+    """The signed-in facilitator (US-28: whether she may open the administration pages)."""
+
+    id: str
+    display_name: str
+    email: str
+    is_admin: bool

@@ -32,15 +32,26 @@ def check_spend(
     points: int,
     points_left: int,
     same_stage: bool,
+    help: bool = False,
     squares_left: int,
     blocked: bool,
+    source_name: str = "",
     target_name: str,
 ) -> int:
-    """Validate spending ``points`` on a card and return the squares it crosses out."""
+    """Validate spending ``points`` on a card and return the squares it crosses out.
+
+    Points go to cards of their own stage (US-08). Giving them to a card of another stage is a
+    separate action, help, and counts half (US-09).
+    """
     if blocked:
         raise RuleViolationError("Card blocked")
+    if not same_stage and not help:
+        raise RuleViolationError(f"Points of {source_name} can only go to {source_name} cards")
+    if same_stage and help:
+        raise RuleViolationError("Help goes to a card of another stage")
     if points > points_left:
-        raise RuleViolationError(f"Only {points_left} points left")
+        noun = "point" if points_left == 1 else "points"
+        raise RuleViolationError(f"Only {points_left} {noun} left")
     if not same_stage and points < HELP_DIVISOR:
         raise RuleViolationError("Help from another stage needs at least 2 points")
     if squares_left <= 0:
@@ -67,7 +78,10 @@ def check_move(
     if target.position != current.position + 1:
         raise RuleViolationError(f"Next stage is {next_stage_name or target.name}")
     if current.kind is StageKind.WORK and work_left_in_current > 0:
-        raise RuleViolationError(f"Finish the work in {current.name} first")
+        noun = "square" if work_left_in_current == 1 else "squares"
+        raise RuleViolationError(
+            f"Stage {current.name} is not complete: {work_left_in_current} {noun} left"
+        )
     if (
         wip_enabled
         and not is_emergency

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from agilesim.assistant.knowledge import KnowledgeBase, default_knowledge_base
 from agilesim.core.constants import GAME_DAYS, ROLE_FACILITATOR, STAGE_BACKLOG, STAGE_DONE
-from agilesim.db.enums import CardColumnState, EventSource, EventStatus, SessionStatus
+from agilesim.db.enums import CardColumnState, EventStatus
 from agilesim.db.models import GameEvent, GameSession, Team
 from agilesim.repositories.events import EventRepository
 from agilesim.repositories.game import GameRepository
@@ -72,22 +72,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["query"],
         },
     },
-    {
-        "name": "propose_event",
-        "description": (
-            "Create an event proposal for the current day. It appears in the facilitator's "
-            "Events panel as 'proposed' and has no automatic effect until the facilitator "
-            "applies it. Only while the game is running."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string", "maxLength": MAX_EVENT_TITLE},
-                "description": {"type": "string", "maxLength": MAX_EVENT_DESCRIPTION},
-            },
-            "required": ["title", "description"],
-        },
-    },
 ]
 
 TOOL_NAMES = [tool["name"] for tool in TOOL_DEFINITIONS]
@@ -103,29 +87,6 @@ def number(value: Any) -> int | float | None:
         return None
     as_float = float(value) if isinstance(value, Decimal | int | float) else float(str(value))
     return int(as_float) if as_float.is_integer() else round(as_float, 2)
-
-
-def create_ai_event(session: Session, game: GameSession, title: str, description: str) -> GameEvent:
-    """An AI proposal on the current day, waiting for the facilitator like any other event."""
-    title, description = title.strip(), description.strip()
-    if game.status is not SessionStatus.RUNNING:
-        raise ToolError("The game is not running; events can be proposed only during a game")
-    if not title or not description:
-        raise ToolError("An event needs a title and a description")
-    if len(title) > MAX_EVENT_TITLE or len(description) > MAX_EVENT_DESCRIPTION:
-        raise ToolError(
-            f"Title at most {MAX_EVENT_TITLE} and description at most "
-            f"{MAX_EVENT_DESCRIPTION} characters"
-        )
-    return EventRepository(session).add(
-        session_id=game.id,
-        scenario_event_id=None,
-        day=game.current_day,
-        title=title,
-        description=description,
-        source=EventSource.AI,
-        status=EventStatus.PROPOSED,
-    )
 
 
 class SessionTools:
@@ -162,10 +123,6 @@ class SessionTools:
                     result = self.card_flow(self.team(arguments.get("team")))
                 case "search_rules":
                     result = self.search_rules(str(arguments.get("query") or ""))
-                case "propose_event":
-                    result = self.propose_event(
-                        str(arguments.get("title") or ""), str(arguments.get("description") or "")
-                    )
                 case _:
                     raise ToolError(f"Unknown tool {name}")
         except ToolError as exc:
@@ -270,17 +227,6 @@ class SessionTools:
             "query": query,
             "passages": [{"title": h.title, "text": h.text, "score": h.score} for h in hits],
             "note": None if hits else "No passage matches; the rules do not cover this.",
-        }
-
-    def propose_event(self, title: str, description: str) -> dict[str, Any]:
-        event = create_ai_event(self._session, self._game, title, description)
-        self.created_events.append(event)
-        return {
-            "created": True,
-            "event_id": str(event.id),
-            "day": event.day,
-            "status": "proposed",
-            "note": "The facilitator must apply or dismiss it in the Events panel.",
         }
 
     # ------------------------------------------------------------------ helpers

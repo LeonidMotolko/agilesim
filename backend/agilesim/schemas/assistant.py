@@ -53,8 +53,20 @@ class EventProposalRequest(BaseModel):
     hint: str = Field(default="", max_length=300, description="Optional wish of the facilitator")
 
 
+class AffectedCards(BaseModel):
+    team_id: uuid.UUID
+    team_name: str
+    cards: list[int] = Field(description="Card numbers the event affects on this team's board")
+
+
 class EventProposalOut(BaseModel):
-    event: EventOut
+    """The AI's wording of today's scheduled event (US-24); nothing changes until approval."""
+
+    event: EventOut = Field(description="The scheduled event, as it is now")
+    title: str
+    description: str
+    action: str = Field(description="The event's effect, checked against the allowed list")
+    affected: list[AffectedCards] = Field(description="What applying the event will do")
     reason: str
     draft_id: uuid.UUID
     model: str
@@ -85,6 +97,12 @@ class RetroDraftOut(BaseModel):
     )
     unverified_numbers: list[float]
     model: str
+    source: Literal["ai", "template"] = Field(
+        default="ai",
+        description="template: the AI did not answer in time, failed, or wrote numbers that do "
+        "not match the data, so a text filled from the metrics is offered (US-23)",
+    )
+    fallback_reason: str | None = None
 
 
 class DraftOut(BaseModel):
@@ -100,3 +118,16 @@ class DraftOut(BaseModel):
 
 class DraftReview(BaseModel):
     approve: bool
+    content: RetroContent | None = Field(
+        default=None, description="The retrospective text as the facilitator edited it"
+    )
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
+class FeedbackOut(BaseModel):
+    """Approved retrospective feedback, as the team sees it (US-23)."""
+
+    draft_id: uuid.UUID
+    content: RetroContent
+    approved_at: datetime | None

@@ -37,9 +37,10 @@ def downgrade(revision: str, url: str | None = None) -> None:
 
 
 def load_demo_data(url: str, script: Path) -> bool:
-    """Run the demo data script once, into a database that has no backlog cards yet.
+    """Run a data script (demo data or the backlog) once, into a database that has no backlog
+    cards yet.
 
-    A game cannot start without the scenario's cards, and the demo data brings them. Returns
+    A game cannot start without the scenario's cards, and both scripts bring them. Returns
     False when the cards are already there (nothing is changed), True after loading. The script
     has its own transaction, so the connection must not start one.
     """
@@ -52,13 +53,32 @@ def load_demo_data(url: str, script: Path) -> bool:
     return True
 
 
-if __name__ == "__main__":
-    upgrade(sys.argv[1] if len(sys.argv) > 1 else "head")
+def load_reference_data() -> None:
+    """After the migrations: the demo data (it brings the catalogue too) when asked for, then
+    the scenario's catalogue when the database still has no cards (a game needs it)."""
     settings = get_settings()
+    if not (settings.load_demo_data or settings.load_backlog):
+        return
+    owner_url = settings.migration_database_url or settings.database_url
+    if owner_url is None:
+        msg = "AGILESIM_MIGRATION_DATABASE_URL is needed to load the reference data"
+        raise SystemExit(msg)
     if settings.load_demo_data:
-        owner_url = settings.migration_database_url or settings.database_url
-        if owner_url is None:
-            msg = "AGILESIM_MIGRATION_DATABASE_URL is needed to load the demo data"
-            raise SystemExit(msg)
         loaded = load_demo_data(owner_url, settings.demo_data_file)
         print("demo data loaded" if loaded else "demo data skipped: backlog cards exist")
+    if settings.load_backlog:
+        # The path is relative to the working directory (/app in the image); a run from
+        # backend/ in a clone finds the file at the repository root.
+        here = Path(__file__).resolve()
+        candidates = [settings.backlog_file, *(p / settings.backlog_file for p in here.parents)]
+        backlog = next((path for path in candidates if path.is_file()), None)
+        if backlog is None:
+            print(f"backlog skipped: {settings.backlog_file} not found")
+            return
+        loaded = load_demo_data(owner_url, backlog)
+        print("backlog loaded" if loaded else "backlog skipped: backlog cards exist")
+
+
+if __name__ == "__main__":
+    upgrade(sys.argv[1] if len(sys.argv) > 1 else "head")
+    load_reference_data()

@@ -1,0 +1,148 @@
+"""Live updates (US-04, US-21): version values to poll and the facilitator's dashboard."""
+
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from tests.api.conftest import join, register_facilitator
+from tests.api.test_events import apply, event_with
+from tests.api.test_game import Game, new_game
+
+pytestmark = pytest.mark.db
+
+
+@pytest.fixture
+def game(client: TestClient, db: Session) -> Game:
+    return new_game(client, db)
+
+
+def team_version(game: Game, headers: dict[str, str] | None = None) -> str:
+    url = f"/v1/teams/{game.team_id}/version"
+    response = game.client.get(url, headers=headers or game.player)
+    assert response.status_code == 200, response.text
+    return response.json()["version"]
+
+
+def session_version(game: Game) -> str:
+    url = f"/v1/sessions/{game.session_id}/version"
+    response = game.client.get(url, headers=game.facilitator)
+    assert response.status_code == 200, response.text
+    return response.json()["version"]
+
+
+def test_the_team_version_changes_with_every_roll_spend_and_move(game: Game, dice: list[int]):
+    seen = [team_version(game)]
+    game.board()
+    assert team_version(game) == seen[0]  # reading changes nothing
+
+    dice.append(6)
+    game.roll("analysis")
+    seen.append(team_version(game))
+    game.spend(6, "analysis", 1)
+    seen.append(team_version(game))
+    game.spend(6, "analysis", 1)  # the last square: the card becomes ready
+    seen.append(team_version(game))
+    game.move(6, "development")
+    seen.append(team_version(game, game.facilitator))  # the facilitator may poll it too
+
+    assert len(set(seen)) == len(seen)
+
+
+def test_the_session_version_follows_its_teams_events_and_days(client: TestClient, game: Game):
+    seen = [session_version(game)]
+    game.next_day()  # day 2: a new day and a new event
+    seen.append(session_version(game))
+    apply(client, game, event_with(client, game, "pull_cards"))
+    seen.append(session_version(game))
+    session = client.get(f"/v1/sessions/{game.session_id}", headers=game.facilitator).json()
+    join(client, session["join_code"], "Boris")  # a player waiting for a team
+    seen.append(session_version(game))
+    game.client.post(
+        f"/v1/sessions/{game.session_id}/timer", json={"minutes": 5}, headers=game.facilitator
+    )
+    seen.append(session_version(game))
+
+    assert len(set(seen)) == len(seen)
+
+
+def test_a_move_of_a_team_changes_the_session_version_too(game: Game, dice: list[int]):
+    before = session_version(game)
+    dice.append(4)
+
+    game.roll("testing")
+
+    assert session_version(game) != before  # the dashboard reloads
+
+
+def test_versions_are_private_to_the_session(client: TestClient, game: Game):
+    other = register_facilitator(client, "versions@x.com")
+    session = client.get(f"/v1/sessions/{game.session_id}", headers=game.facilitator).json()
+    waiting = join(client, session["join_code"], "Boris")  # no team: not a player of Alpha
+    stranger = {"Authorization": f"Bearer {waiting['access_token']}"}
+
+    assert client.get(f"/v1/sessions/{game.session_id}/version", headers=other).status_code == 403
+    assert client.get(f"/v1/teams/{game.team_id}/version", headers=other).status_code == 403
+    assert client.get(f"/v1/teams/{game.team_id}/version", headers=stranger).status_code == 403
+    assert client.get(f"/v1/teams/{game.team_id}/version").status_code == 401
+    unknown = client.get(f"/v1/teams/{uuid.uuid4()}/version", headers=game.facilitator)
+    assert unknown.status_code == 404
+    session_url = f"/v1/sessions/{game.session_id}/version"
+    assert client.get(session_url, headers=game.player).status_code == 403
+
+
+# --------------------------------------------------------------------------- dashboard
+
+
+def dashboard(game: Game) -> list[dict]:
+    url = f"/v1/sessions/{game.session_id}/dashboard"
+    response = game.client.get(url, headers=game.facilitator)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_the_dashboard_shows_every_team_at_a_glance(game: Game, dice: list[int]):
+    [start] = dashboard(game)
+    assert start["team_id"] == game.team_id
+    assert start["team_name"] == "Alpha"
+    assert start["backlog_cards"] == 1
+    assert start["columns"] == [
+        {"stage": "analysis", "count": 5, "limit": None},  # no limits in Round 1
+        {"stage": "development", "count": 0, "limit": None},
+        {"stage": "testing", "count": 0, "limit": None},
+    ]
+    assert (start["blocked_cards"], start["done_cards"], start["money_earned"]) == (0, 0, 0)
+    assert start["avg_lead_time_days"] is None
+
+    dice.extend([6, 6, 6])
+    for stage in ("analysis", "development", "testing"):
+        game.roll(stage)
+    game.spend(6, "analysis", 2)
+    game.move(6, "development")
+    game.spend(6, "development", 3)
+    game.move(6, "testing")
+    game.spend(6, "testing", 2)
+    game.move(6, "done")
+    [after] = dashboard(game)
+
+    assert [column["count"] for column in after["columns"]] == [4, 0, 0]
+    assert (after["done_cards"], after["money_earned"], after["avg_lead_time_days"]) == (1, 60, 0)
+
+
+def test_the_dashboard_shows_the_limits_once_they_are_on(game: Game):
+    for _ in range(3):
+        game.next_day()  # day 4
+    game.wip_limits()
+
+    [team] = dashboard(game)
+
+    assert [column["limit"] for column in team["columns"]] == [2, 3, 2]
+
+
+def test_the_dashboard_belongs_to_the_facilitator_of_the_session(client: TestClient, game: Game):
+    other = register_facilitator(client, "dashboard@x.com")
+    url = f"/v1/sessions/{game.session_id}/dashboard"
+
+    assert client.get(url, headers=other).status_code == 403
+    assert client.get(url, headers=game.player).status_code == 403

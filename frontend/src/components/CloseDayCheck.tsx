@@ -7,6 +7,13 @@ export function waitingEvents(events: GameEvent[]): GameEvent[] {
   return events.filter((event) => event.status === "proposed" || event.status === "confirmed");
 }
 
+/** What the facilitator chose in the dialog. */
+export interface CloseChoice {
+  switchOnWipLimits: boolean;
+  /** The waiting events shown in the dialog, to dismiss (m6); null when none was shown. */
+  dismissEventIds: string[] | null;
+}
+
 /**
  * Asks before a day is closed when something is still open: an event that was neither applied
  * nor dismissed (US-11), or, at the end of Round 1, the WIP limits that Round 2 needs (US-15).
@@ -25,7 +32,7 @@ export function CloseDayCheck({
   waiting: GameEvent[];
   offerWipLimits: boolean;
   busy: boolean;
-  onConfirm: (choice: { switchOnWipLimits: boolean }) => void;
+  onConfirm: (choice: CloseChoice) => void;
   onCancel: () => void;
 }) {
   const [switchOn, setSwitchOn] = useState(true);
@@ -36,7 +43,7 @@ export function CloseDayCheck({
         <p>
           {waiting.length === 1 ? "This event is" : "These events are"} still waiting:{" "}
           <strong>{waiting.map((event) => event.title).join(", ")}</strong>. Apply{" "}
-          {waiting.length === 1 ? "it" : "them"} in Events first, or skip:{" "}
+          {waiting.length === 1 ? "it" : "them"} in Events first, or confirm:{" "}
           {waiting.length === 1 ? "it is" : "they are"} then dismissed.
         </p>
       ) : null}
@@ -54,7 +61,12 @@ export function CloseDayCheck({
         <button
           type="button"
           disabled={busy}
-          onClick={() => onConfirm({ switchOnWipLimits: offerWipLimits && switchOn })}
+          onClick={() =>
+            onConfirm({
+              switchOnWipLimits: offerWipLimits && switchOn,
+              dismissEventIds: waiting.length > 0 ? waiting.map((event) => event.id) : null,
+            })
+          }
         >
           Confirm: {action}
         </button>

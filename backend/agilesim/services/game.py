@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -59,6 +60,8 @@ from agilesim.schemas.game import (
     CardFlowOut,
     CardOut,
     CorrectionRequest,
+    DashboardColumn,
+    DashboardTeamOut,
     DiceOut,
     DiceRequest,
     MoveOut,
@@ -68,6 +71,7 @@ from agilesim.schemas.game import (
     SpendOut,
     SpendRequest,
     TeamResultOut,
+    VersionOut,
     WipCounter,
 )
 from agilesim.services.board import Layout, build_layout, log_move
@@ -89,14 +93,17 @@ class PlayContext:
     layout: Layout
 
 
-def roll_points(team: Team, stage_code: str, day: int, value: int) -> int:
+def roll_points(team: Team, stage_code: str, day: int, value: int, *, capped: bool = False) -> int:
     """Points a roll gives (US-14): after refactoring every later Development roll gives one
-    point more (a 3 counts as 4, a 6 as 7); on the refactoring day the whole roll went to it."""
+    point more (a 3 counts as 4, a 6 as 7, or 6 when the session caps the bonus at 6); on the
+    refactoring day the whole roll went to it."""
     if stage_code != STAGE_DEVELOPMENT or team.refactored_on_day is None:
         return value
     if day == team.refactored_on_day:
         return 0
-    return value + 1 if day > team.refactored_on_day else value
+    if day < team.refactored_on_day:
+        return value
+    return min(value + 1, DICE_MAX) if capped else value + 1
 
 
 # Round 1: days 1-4 without WIP limits; Round 2: days 5-8 with them.
@@ -138,7 +145,8 @@ class GameService:
             raise RuleViolationError(f"{without_team} {noun} no team")
         layout = self._layout(game)
         playable = self._repo.playable_scenario_cards(game.scenario_id)
-        if len(playable) < DAY_ONE_PULL:
+        in_backlog = [card for card in playable if card.start_stage_code is None]
+        if len(in_backlog) < DAY_ONE_PULL:
             raise RuleViolationError(f"The scenario needs at least {DAY_ONE_PULL} backlog cards")
         work = self._repo.scenario_work(game.scenario_id)
         backlog = layout.by_code[STAGE_BACKLOG]
@@ -147,7 +155,13 @@ class GameService:
         for team in teams:
             self._repo.add_cards(team.id, playable, work, backlog.id)
             rows = self._repo.cards_with_scenario(team.id)
-            best_first = sorted(rows, key=lambda row: (-row[1].value, row[1].number))
+            # The start board (Q20): cards such as ID-101 (Testing) and ID-102 (Development)
+            # begin the game in their column; their Lead Time counts from day 1.
+            for card, scenario_card in rows:
+                if scenario_card.start_stage_code is not None:
+                    self._place_on_start_board(card, scenario_card, layout)
+            waiting = [row for row in rows if row[1].start_stage_code is None]
+            best_first = sorted(waiting, key=lambda row: (-row[1].value, row[1].number))
             for card, _ in best_first[:DAY_ONE_PULL]:
                 self._log_move(card, 1, analysis, CardColumnState.IN_PROGRESS)
 
@@ -159,13 +173,20 @@ class GameService:
         return game
 
     def next_day(
-        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, skip_events: bool = False
+        self,
+        session_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        *,
+        skip_events: bool = False,
+        dismiss_event_ids: list[uuid.UUID] | None = None,
     ) -> GameSession:
         """Close the day; after the last day the game ends.
 
         An event still waiting for the facilitator stops the day from closing (US-11), unless
-        she chooses to skip it: then it is dismissed. The WIP limits are not switched on here;
-        the facilitator does it after Retrospective 1 (US-15, ``set_wip_limits``).
+        she chooses to skip it: then it is dismissed. With ``dismiss_event_ids`` only the events
+        she saw are dismissed; an event that appeared meanwhile stops the closing. The WIP
+        limits are not switched on here; the facilitator does it after Retrospective 1 (US-15,
+        ``set_wip_limits``).
         """
         # Locked: concurrent calls see each other's day instead of proposing the same events
         # twice (unique key violation) or overwriting the day.
@@ -177,8 +198,13 @@ class GameService:
             for event, _ in self._events.list_for_session(game.id)
             if event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED)
         ]
-        if waiting and not skip_events:
-            titles = ", ".join(f'"{event.title}"' for event in waiting)
+        if dismiss_event_ids is not None:
+            chosen = set(dismiss_event_ids)
+            unseen = [event for event in waiting if event.id not in chosen]
+        else:
+            unseen = [] if skip_events else waiting
+        if unseen:
+            titles = ", ".join(f'"{event.title}"' for event in unseen)
             raise ConflictError(
                 f"Apply or dismiss the event of the day before closing it: {titles}"
             )
@@ -188,6 +214,7 @@ class GameService:
             game.status = SessionStatus.FINISHED
             game.finished_at = datetime.now(UTC)
             game.timer_ends_at = None
+            game.paused_at = None  # a finished game is not paused (m4)
         else:
             game.current_day += 1
             game.timer_ends_at = None  # the timer belonged to the closed day
@@ -202,9 +229,13 @@ class GameService:
         game = self._owned_game(session_id, facilitator_id, lock=True)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
+        now = datetime.now(UTC)
         if paused and game.paused_at is None:
-            game.paused_at = datetime.now(UTC)
-        elif not paused:
+            game.paused_at = now
+        elif not paused and game.paused_at is not None:
+            # The day timer stood still during the pause (m4).
+            if game.timer_ends_at is not None:
+                game.timer_ends_at += now - game.paused_at
             game.paused_at = None
         self._session.commit()
         return game
@@ -221,9 +252,9 @@ class GameService:
         The rules are not checked: the facilitator corrects what went wrong. The log keeps a
         row marked manual with her and the comment, and the metrics follow the new position.
         """
-        team, game = self._team_and_game(team_id)
-        if game.facilitator_id != facilitator_id:
-            raise ForbiddenError("This session belongs to another facilitator")
+        team, _ = self._team_and_game(team_id)
+        # Locked: a correction that runs while the day is closed waits and gets the new day.
+        game = self._owned_game(team.session_id, facilitator_id, lock=True)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
         comment = body.comment.strip()
@@ -242,6 +273,11 @@ class GameService:
         card, scenario_card = found
         if card.stage_id == target.id and card.stage_state == state:
             raise RuleViolationError("The card is already there")
+        if card.is_blocked:
+            # A corrected card starts clean: a block left on a card outside Development could
+            # never be removed (m1).
+            card.is_blocked = False
+            self._session.flush()
         self._log_move(
             card,
             game.current_day,
@@ -257,10 +293,10 @@ class GameService:
     def set_wip_limits(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, enabled: bool
     ) -> GameSession:
-        """Switch the WIP limits on (or off again) from the end of Round 1 (US-15).
+        """Switch the WIP limits on at the end of Round 1 (US-15); they stay on in Round 2.
 
         Cards already over a limit stay where they are; no card can enter that column until it
-        holds fewer cards than the limit.
+        holds fewer cards than the limit. The day of the switch is kept for the record.
         """
         game = self._owned_game(session_id, facilitator_id, lock=True)
         if game.status is not SessionStatus.RUNNING:
@@ -269,6 +305,12 @@ class GameService:
             raise RuleViolationError(
                 f"The WIP limits start with Round 2: switch them on from day {FIRST_ROUND_LAST_DAY}"
             )
+        if not enabled and game.current_day > FIRST_ROUND_LAST_DAY:
+            raise RuleViolationError("The WIP limits stay on in Round 2")
+        if enabled and not game.wip_limits_enabled:
+            game.wip_switched_on_day = game.current_day
+        elif not enabled:
+            game.wip_switched_on_day = None
         game.wip_limits_enabled = enabled
         self._session.commit()
         return game
@@ -303,6 +345,9 @@ class GameService:
             paused=game.paused,
             refactoring_available=self._can_refactor(team, game),
             refactored_on_day=team.refactored_on_day,
+            event_waiting=game.status is SessionStatus.RUNNING
+            and self._repo.scenario_event_waiting(game.id, game.current_day),
+            emergency_open=self._repo.open_emergency_card(team.id),
         )
 
     def _can_refactor(self, team: Team, game: GameSession) -> bool:
@@ -326,6 +371,7 @@ class GameService:
         day = ctx.game.current_day
         development = ctx.layout.by_code[STAGE_DEVELOPMENT]
         self._repo.lock_team(ctx.team.id)
+        self._session.refresh(ctx.team)  # a spend or refactor that just committed (m3)
         if ctx.team.refactored_on_day is not None:
             raise ConflictError("Your team has already refactored")
         if not self._repo.event_applied_today(ctx.game.id, day, EventEffect.DEV_ROLL_BONUS):
@@ -344,15 +390,88 @@ class GameService:
         return DiceOut(stage=development.code, day=day, value=roll.value, points=0, points_left=0)
 
     def results(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[TeamResultOut]:
+        """Money from Done cards, ranked (US-20). An emergency card still open after the last day
+        is an unresolved emergency and costs the session's penalty (US-13, Q7; default 0)."""
         game = self._owned_game(session_id, facilitator_id)
         points = self._repo.points_by_team(game.id)
-        results = []
+        open_emergency = self._repo.teams_with_open_emergency(game.id)
+        finished = game.status is SessionStatus.FINISHED
+        rows: list[dict[str, Any]] = []
         for row in self._repo.team_results(game.id):
-            spent = points.get(row["team_id"], 0)
-            results.append(
-                TeamResultOut(**row, points_spent=spent, roi=roi(row["money_earned"], spent))
+            unresolved = finished and row["team_id"] in open_emergency
+            penalty = Decimal(game.emergency_penalty) if unresolved else Decimal(0)
+            rows.append(
+                {
+                    **row,
+                    "money_earned": Decimal(row["money_earned"] or 0) - penalty,
+                    "emergency_unresolved": unresolved,
+                    "penalty": float(penalty),
+                }
             )
+        if any(row["penalty"] for row in rows):
+            # Rank again by the money after the penalty (rank(): equal money, equal rank).
+            ordered = sorted(rows, key=lambda row: -row["money_earned"])
+            for row in rows:
+                row["money_rank"] = 1 + sum(
+                    1 for other in ordered if other["money_earned"] > row["money_earned"]
+                )
+            rows.sort(key=lambda row: (row["money_rank"], row["team_name"]))
+        results = []
+        for row in rows:
+            spent = points.get(row["team_id"], 0)
+            data: dict[str, Any] = {
+                **row,
+                "money_earned": float(row["money_earned"]),
+                "points_spent": spent,
+                "roi": roi(row["money_earned"], spent),
+            }
+            results.append(TeamResultOut.model_validate(data))
         return results
+
+    def dashboard(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[DashboardTeamOut]:
+        """All teams at a glance (US-21): cards per column with the WIP counters, blocked
+        cards, Done, money and the average Lead Time."""
+        game = self._owned_game(session_id, facilitator_id)
+        layout = self._layout(game)
+        results = {row["team_id"]: row for row in self._repo.team_results(game.id)}
+        teams = []
+        for team in self._teams.list_for_session(game.id):
+            cards = [card for card, _ in self._repo.cards_with_scenario(team.id)]
+            columns = [
+                DashboardColumn(
+                    stage=stage.code,
+                    count=self._repo.count_in_stage(team.id, stage.id),
+                    limit=layout.limits.get(stage.id) if game.wip_limits_enabled else None,
+                )
+                for stage in layout.work_stages()
+            ]
+            result = results.get(team.id, {})
+            teams.append(
+                DashboardTeamOut(
+                    team_id=team.id,
+                    team_name=team.name,
+                    backlog_cards=sum(
+                        1 for c in cards if layout.by_id[c.stage_id].code == STAGE_BACKLOG
+                    ),
+                    columns=columns,
+                    blocked_cards=sum(1 for c in cards if c.is_blocked),
+                    done_cards=int(result.get("done_cards") or 0),
+                    money_earned=float(result.get("money_earned") or 0),
+                    avg_lead_time_days=result.get("avg_lead_time_days"),
+                )
+            )
+        return teams
+
+    def session_version(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> VersionOut:
+        """A value that changes whenever the facilitator's page would show something new."""
+        game = self._owned_game(session_id, facilitator_id)
+        return VersionOut(version=self._repo.session_version(game.id))
+
+    def team_version(self, team_id: uuid.UUID, caller_id: uuid.UUID, role: str) -> VersionOut:
+        """A value that changes whenever the team's board would show something new."""
+        team, game = self._team_and_game(team_id)
+        self._authorize_view(team, game, caller_id, role)
+        return VersionOut(version=self._repo.team_version(team.id))
 
     def rounds(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[RoundOut]:
         """The metrics of every round that has started (US-22): Retrospective 1 after day 4,
@@ -405,7 +524,7 @@ class GameService:
         except IntegrityError as exc:  # two players rolled at the same moment
             self._session.rollback()
             raise ConflictError(f"The {stage.name} die was already rolled today") from exc
-        points = roll_points(ctx.team, stage.code, day, value)
+        points = roll_points(ctx.team, stage.code, day, value, capped=ctx.game.dev_bonus_capped)
         return DiceOut(stage=stage.code, day=day, value=value, points=points, points_left=points)
 
     # ------------------------------------------------------------------ players: points
@@ -419,19 +538,23 @@ class GameService:
         found = self._repo.get_card(ctx.team.id, body.card_id, lock=True)
         if found is None:
             raise NotFoundError("Card not found in this team")
-        card, _ = found
+        card, scenario_card = found
         target = ctx.layout.by_id[card.stage_id]
         if target.kind is not StageKind.WORK:
             raise RuleViolationError("Points can only be spent on a card in a work stage")
         source = ctx.layout.by_code[body.source_stage]
         day = ctx.game.current_day
         self._repo.lock_team(ctx.team.id)
+        self._session.refresh(ctx.team)  # a refactoring that just committed (m3)
+        if not scenario_card.is_emergency and self._repo.open_emergency_card(ctx.team.id):
+            # Day 7: the team throws every die at the critical bug until it is fixed (US-13).
+            raise RuleViolationError("All dice go to the emergency card")
         roll = self._repo.get_roll(ctx.team.id, source.id, day)
         if roll is None:
             raise RuleViolationError(f"Roll the {source.name} die first")
-        points_left = roll_points(ctx.team, source.code, day, roll.value) - self._repo.points_spent(
-            ctx.team.id, source.id, day
-        )
+        points_left = roll_points(
+            ctx.team, source.code, day, roll.value, capped=ctx.game.dev_bonus_capped
+        ) - self._repo.points_spent(ctx.team.id, source.id, day)
         if card.is_blocked:
             return self._spend_on_block(ctx, found, source, target, body, points_left)
         squares = self._repo.squares_left(card.id)
@@ -441,8 +564,10 @@ class GameService:
             points=body.points,
             points_left=points_left,
             same_stage=source.id == target.id,
+            help=body.help,
             squares_left=left_here,
             blocked=card.is_blocked,
+            source_name=source.name,
             target_name=target.name,
         )
         try:
@@ -574,6 +699,9 @@ class GameService:
             raise ConflictError("The game is not running")
         if game.paused:  # US-06: the facilitator stopped the game for a moment
             raise ConflictError("Game paused")
+        if self._repo.scenario_event_waiting(game.id, game.current_day):
+            # UC-01 step 3, Q19: the event of the day is decided before the dice are used.
+            raise ConflictError("Wait for the facilitator to decide the event of the day")
         return PlayContext(team=team, game=game, participant=participant, layout=self._layout(game))
 
     def _layout(self, game: GameSession) -> Layout:
@@ -588,6 +716,22 @@ class GameService:
         **fields: Any,
     ) -> None:
         log_move(self._repo, card, day, target, state, **fields)
+
+    def _place_on_start_board(
+        self, card: Card, scenario_card: ScenarioCard, layout: Layout
+    ) -> None:
+        """Put a card into its start column on day 1, with no work left before that column."""
+        start = layout.by_code[scenario_card.start_stage_code or STAGE_BACKLOG]
+        squares = self._repo.squares_left(card.id)
+        for stage in layout.work_stages():
+            if stage.position < start.position and squares.get(stage.id):
+                self._repo.set_squares_left(card.id, stage.id, 0)
+        state = None
+        if start.kind is StageKind.WORK:
+            state = CardColumnState(scenario_card.start_state or CardColumnState.IN_PROGRESS)
+            if not squares.get(start.id):
+                state = CardColumnState.READY
+        self._log_move(card, 1, start, state)
 
     def _card_out(self, card: Card, scenario_card: ScenarioCard, layout: Layout) -> CardOut:
         squares = self._repo.squares_left(card.id)
@@ -610,7 +754,9 @@ class GameService:
             if roll is None:
                 continue
             spent = self._repo.points_spent(team.id, stage.id, game.current_day)
-            points = roll_points(team, stage.code, roll.day, roll.value)
+            points = roll_points(
+                team, stage.code, roll.day, roll.value, capped=game.dev_bonus_capped
+            )
             dice.append(
                 DiceOut(
                     stage=stage.code,
@@ -680,7 +826,9 @@ class GameService:
         roll = self._repo.get_roll(ctx.team.id, spend.source_stage_id, spend.day)
         source = ctx.layout.by_id[spend.source_stage_id]
         left = (
-            roll_points(ctx.team, source.code, spend.day, roll.value)
+            roll_points(
+                ctx.team, source.code, spend.day, roll.value, capped=ctx.game.dev_bonus_capped
+            )
             - self._repo.points_spent(ctx.team.id, spend.source_stage_id, spend.day)
             if roll
             else 0

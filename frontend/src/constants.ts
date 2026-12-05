@@ -14,6 +14,14 @@ export const GAME_DAYS = 8;
 /** Days 1-4 are Round 1, without WIP limits; the facilitator switches them on from day 4. */
 export const FIRST_ROUND_LAST_DAY = 4;
 export const POLL_MS = 3000;
+/** Live updates (US-04, US-21: within 2 s): the version is asked for every second... */
+export const VERSION_POLL_MS = 1000;
+/** ...and the data is fetched again on a change, plus this slow safety reload. */
+export const SAFETY_POLL_MS = 15000;
+/** Points one spend can use: a 6 counts as 7 after refactoring (US-14). */
+export const SPEND_MAX = 7;
+/** Help from another stage counts half, so it needs at least 2 points (US-09). */
+export const HELP_MIN_POINTS = 2;
 
 export function stageLabel(code: string): string {
   return STAGES.find((stage) => stage.code === code)?.label ?? code;

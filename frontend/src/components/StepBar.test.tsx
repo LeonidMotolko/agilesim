@@ -7,8 +7,8 @@ import { StepBar } from "./StepBar";
 const STEP: GameStep = {
   code: "decide_event",
   day: 3,
-  title: "Day 3: apply or dismiss the event",
-  detail: "Waiting: Integration error. Close day 3 becomes possible once it is decided.",
+  title: "Day 3: confirm the event",
+  detail: "Waiting: Integration error. The teams roll after it is decided; then Close day 3.",
   help: "Read the event of the day to the teams.",
   close_allowed: false,
   help_opened: 0,
@@ -19,9 +19,23 @@ describe("StepBar", () => {
     render(<StepBar step={STEP} onHelpOpened={vi.fn()} />);
 
     const bar = screen.getByRole("region", { name: "Current step" });
-    expect(bar).toHaveTextContent("Day 3: apply or dismiss the event");
+    expect(bar).toHaveTextContent("Day 3: confirm the event");
     expect(bar).toHaveTextContent("Waiting: Integration error.");
     expect(screen.queryByText(STEP.help)).not.toBeInTheDocument();
+  });
+
+  it("shows the pause as a step of its own", () => {
+    const paused: GameStep = {
+      ...STEP,
+      code: "paused",
+      title: "Game paused",
+      detail: "Moves, rolls and spends wait until you resume the game.",
+    };
+    render(<StepBar step={paused} onHelpOpened={vi.fn()} />);
+
+    const bar = screen.getByRole("region", { name: "Current step" });
+    expect(bar).toHaveTextContent("Game paused");
+    expect(bar).toHaveClass("step-paused");
   });
 
   it("opens the rule of the step and counts only openings", () => {

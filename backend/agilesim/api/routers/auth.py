@@ -1,9 +1,9 @@
-"""Facilitator accounts: ``POST /v1/auth/register`` and ``POST /v1/auth/login``."""
+"""Facilitator accounts: register, login and ``GET /v1/auth/me``."""
 
 from fastapi import APIRouter, status
 
-from agilesim.api.deps import AuthServiceDep
-from agilesim.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from agilesim.api.deps import AdminServiceDep, AuthServiceDep, CurrentFacilitator
+from agilesim.schemas.auth import LoginRequest, MeOut, RegisterRequest, TokenResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -18,3 +18,9 @@ def register(request: RegisterRequest, service: AuthServiceDep) -> TokenResponse
 def login(request: LoginRequest, service: AuthServiceDep) -> TokenResponse:
     """Exchange e-mail and password for an access token."""
     return service.login(request)
+
+
+@router.get("/me")
+def me(facilitator: CurrentFacilitator, service: AdminServiceDep) -> MeOut:
+    """The signed-in facilitator, with whether she may open the administration pages."""
+    return service.me(facilitator.id)

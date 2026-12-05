@@ -15,26 +15,47 @@ export interface AsyncState<T> {
 interface Options {
   /** Reload quietly (no loading state) every this many milliseconds. */
   pollMs?: number;
+  /**
+   * Reload quietly whenever this value changes, e.g. the version of the session (live updates,
+   * US-04, US-21). A change while a request is running reloads once that request is done.
+   */
+  refreshKey?: string | null;
 }
 
 /**
  * Runs `load` when the component mounts and when `load` changes (wrap it in useCallback), and
  * keeps the loading and error state next to the data so pages need no boilerplate.
+ *
+ * Polling never cancels a running request (C3): a poll tick or a new `refreshKey` while a
+ * request runs waits for it instead of aborting it. Only `reload()`, which follows an action of
+ * the user, starts over at once.
  */
 export function useAsync<T>(
   load: (signal: AbortSignal) => Promise<T>,
   options: Options = {},
 ): AsyncState<T> {
-  const { pollMs } = options;
+  const { pollMs, refreshKey } = options;
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const silent = useRef(false);
+  const inFlight = useRef(false);
+  const pending = useRef(false);
   const waiters = useRef<(() => void)[]>([]);
 
   const settle = useCallback(() => {
     waiters.current.splice(0).forEach((resolve) => resolve());
+  }, []);
+
+  /** A quiet reload that does not abort a running request: it follows it instead. */
+  const refresh = useCallback(() => {
+    if (inFlight.current) {
+      pending.current = true;
+      return;
+    }
+    silent.current = true;
+    setTick((value) => value + 1);
   }, []);
 
   useEffect(() => {
@@ -43,23 +64,36 @@ export function useAsync<T>(
       setLoading(true);
     }
     silent.current = false;
+    pending.current = false;
+    inFlight.current = true;
+    const finish = () => {
+      inFlight.current = false;
+      setLoading(false);
+      settle();
+      if (pending.current) {
+        pending.current = false;
+        silent.current = true;
+        setTick((value) => value + 1);
+      }
+    };
     load(controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) {
           setData(result);
           setError(null);
-          setLoading(false);
-          settle();
+          finish();
         }
       })
       .catch((caught: unknown) => {
         if (!controller.signal.aborted) {
           setError(asApiError(caught));
-          setLoading(false);
-          settle();
+          finish();
         }
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      inFlight.current = false;
+    };
   }, [load, tick, settle]);
 
   // Nobody keeps waiting for a reload after the page is gone.
@@ -70,11 +104,23 @@ export function useAsync<T>(
       return undefined;
     }
     const timer = window.setInterval(() => {
-      silent.current = true;
-      setTick((value) => value + 1);
+      // A tick while the last request still runs is skipped, not stacked or aborted (C3).
+      if (!inFlight.current) {
+        silent.current = true;
+        setTick((value) => value + 1);
+      }
     }, pollMs);
     return () => window.clearInterval(timer);
   }, [pollMs]);
+
+  const lastKey = useRef(refreshKey);
+  useEffect(() => {
+    if (lastKey.current === refreshKey) {
+      return;
+    }
+    lastKey.current = refreshKey;
+    refresh();
+  }, [refreshKey, refresh]);
 
   const reload = useCallback(() => {
     silent.current = true;

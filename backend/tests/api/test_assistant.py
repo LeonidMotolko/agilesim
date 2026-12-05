@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -16,10 +17,18 @@ from agilesim.api.deps import get_budget_limiter, get_llm_client, get_rate_limit
 from agilesim.assistant.checks import RateLimiter
 from agilesim.assistant.llm import LlmReply, ToolCall
 from agilesim.assistant.prompts import SYSTEM_PROMPT
+from agilesim.assistant.service import FREE_TEXT_OFF
 from agilesim.config import get_settings
 from agilesim.core.errors import AssistantUnavailableError
-from tests.api.conftest import create_session, create_team, register_facilitator
-from tests.api.test_game import Game, new_game
+from tests.api.conftest import (
+    auth_header,
+    create_session,
+    create_team,
+    join,
+    register_facilitator,
+)
+from tests.api.test_events import name_marketing_cards
+from tests.api.test_game import EMERGENCY_NUMBER, Game, new_game
 
 pytestmark = pytest.mark.db
 
@@ -79,7 +88,8 @@ def last_tool_result(request: dict[str, Any]) -> tuple[dict[str, Any], bool]:
 
 @pytest.fixture
 def game(client: TestClient, db: Session) -> Game:
-    return new_game(client, db)
+    """A session whose facilitator lets her typed text go to the AI (US-23 AC1)."""
+    return new_game(client, db, settings={"ai_free_text": True})
 
 
 @pytest.fixture
@@ -99,6 +109,18 @@ def use_llm(client: TestClient) -> Callable[..., ScriptedLlm]:
 def chat(game: Game, message: str, **extra: Any):
     url = f"/v1/sessions/{game.session_id}/assistant/chat"
     return game.client.post(url, json={"message": message, **extra}, headers=game.facilitator)
+
+
+def drafts(game: Game) -> list[dict]:
+    url = f"/v1/sessions/{game.session_id}/assistant/drafts"
+    response = game.client.get(url, headers=game.facilitator)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def review(game: Game, draft_id: str, **body: Any):
+    url = f"/v1/sessions/{game.session_id}/assistant/drafts/{draft_id}/review"
+    return game.client.post(url, json=body, headers=game.facilitator)
 
 
 # --------------------------------------------------------------------------- switched off
@@ -128,6 +150,22 @@ def test_status_names_the_models_when_switched_on(client: TestClient, game, use_
 # --------------------------------------------------------------------------- chat with tools
 
 
+def test_the_chat_needs_the_opt_in_for_typed_text(client: TestClient, db: Session, use_llm):
+    use_llm(text_reply("Hello."))
+    game = new_game(client, db)  # ai_free_text is off by default (US-23 AC1)
+
+    refused = chat(game, "Hello")
+    client.patch(
+        f"/v1/sessions/{game.session_id}/settings",
+        json={"ai_free_text": True},
+        headers=game.facilitator,
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["message"] == FREE_TEXT_OFF
+    assert chat(game, "Hello").status_code == 200
+
+
 def test_chat_reads_the_numbers_through_a_tool(game, use_llm):
     def answer(request: dict[str, Any]) -> LlmReply:
         result, is_error = last_tool_result(request)
@@ -152,12 +190,11 @@ def test_chat_reads_the_numbers_through_a_tool(game, use_llm):
     first = llm.requests[0]
     assert first["system"].startswith(SYSTEM_PROMPT)
     assert first["model"] == get_settings().assistant_chat_model
-    assert {tool["name"] for tool in first["tools"]} >= {
+    assert {tool["name"] for tool in first["tools"]} == {
         "get_game_overview",
         "get_team_metrics",
         "get_card_flow",
         "search_rules",
-        "propose_event",
     }
     assert first["messages"] == [{"role": "user", "content": "How is team Alpha doing?"}]
 
@@ -192,7 +229,7 @@ def test_the_overview_says_which_events_can_still_be_applied(game, use_llm):
         seen["overview"] = last_tool_result(request)[0]
         return text_reply("Done.")
 
-    for _ in range(2):  # day 3: the day-2 event is still waiting, the day-3 event is new
+    for _ in range(2):  # day 3: the day-2 event was skipped, the day-3 event is new
         assert game.next_day().status_code == 200
     use_llm(tool_reply("get_game_overview", {}), after_overview)
     assert chat(game, "Which events can I apply?").status_code == 200
@@ -242,43 +279,22 @@ def test_an_empty_rules_query_is_refused(game, use_llm):
     assert seen[0][1] is True
 
 
-def test_the_assistant_can_propose_an_event_but_only_the_facilitator_applies_it(
-    client: TestClient, game, use_llm
-):
-    use_llm(
-        tool_reply(
-            "propose_event",
-            {"title": "Investor demo", "description": "Finish one card today for a demo."},
-        ),
-        text_reply("I proposed 'Investor demo'; apply it in the Events panel if you like it."),
-    )
-    body = chat(game, "Propose an event about focus").json()
-
-    [created] = body["created_events"]
-    assert created["source"] == "ai"
-    assert created["status"] == "proposed"
-    assert created["effect"] is None
-    events = client.get(f"/v1/sessions/{game.session_id}/events", headers=game.facilitator).json()
-    assert [(e["title"], e["status"]) for e in events] == [("Investor demo", "proposed")]
-
-    url = f"/v1/sessions/{game.session_id}/events/{created['id']}/apply"
-    applied = client.post(url, headers=game.facilitator)
-    assert applied.status_code == 200
-    assert applied.json()["status"] == "applied"
-
-
-def test_an_event_cannot_be_proposed_before_the_game_starts(client: TestClient, db, use_llm):
-    lobby = new_game(client, db, start=False)
+def test_the_chat_can_no_longer_create_an_event(client: TestClient, game, use_llm):
     seen: list[tuple[dict, bool]] = []
 
     def answer(request: dict[str, Any]) -> LlmReply:
         seen.append(last_tool_result(request))
-        return text_reply("The game has not started yet.")
+        return text_reply("I cannot create events; the scenario fixes them.")
 
     use_llm(tool_reply("propose_event", {"title": "X", "description": "Y"}), answer)
-    body = chat(lobby, "Propose an event").json()
-    assert seen[0][1] is True
+    body = chat(game, "Propose an event about focus").json()
+
+    result, is_error = seen[0]
+    assert is_error is True
+    assert result["error"] == "Unknown tool propose_event"  # Q22: the tool is gone
     assert body["created_events"] == []
+    events = client.get(f"/v1/sessions/{game.session_id}/events", headers=game.facilitator)
+    assert events.json() == []
 
 
 def test_tool_rounds_are_limited(game, use_llm):
@@ -350,7 +366,9 @@ def test_the_daily_budget_of_all_facilitators_together_is_limited(
     app_of(client).dependency_overrides[get_budget_limiter] = lambda: budget
     assert chat(game, "a").status_code == 200
     other = register_facilitator(client, "second@x.com")  # a new account does not help
-    session = create_session(client, other, "Other group")
+    session = client.post(
+        "/v1/sessions", json={"name": "Other group", "ai_free_text": True}, headers=other
+    ).json()
     url = f"/v1/sessions/{session['id']}/assistant/chat"
     response = client.post(url, json={"message": "b"}, headers=other)
     assert response.status_code == 429
@@ -365,76 +383,243 @@ def propose(game: Game, hint: str = ""):
     return game.client.post(url, json={"hint": hint}, headers=game.facilitator)
 
 
+# Day 2 of the test game: Marketing push pulls the most valuable backlog card, card 1.
 EVENT = {
     "title": "Customer on the phone",
-    "description": "A key customer asks for a demo tomorrow: finish one card before you start "
-    "a new one.",
+    "description": "A key customer asks for a demo tomorrow: pull card 1 now.",
+    "action": "pull_cards",
+    "cards": [1],
     "reason": "Five cards are in Analysis and none is finished.",
 }
+OUTSIDE = "The AI proposed an action outside the allowed list; the draft was discarded"
 
 
-def test_an_event_proposal_waits_for_the_facilitator(client: TestClient, game, use_llm):
+def to_day_two(db: Session, game: Game) -> Game:
+    name_marketing_cards(db, None)  # the test cards are 1..6: the event pulls by value
+    assert game.next_day().status_code == 200
+    return game
+
+
+@pytest.fixture
+def day_two(db: Session, game: Game) -> Game:
+    return to_day_two(db, game)
+
+
+def test_the_ai_words_the_scheduled_event_and_nothing_changes_yet(
+    client: TestClient, day_two: Game, use_llm
+):
     llm = use_llm(tool_reply("submit_event", EVENT))
-    response = propose(game, "something about focus")
+    response = propose(day_two, "something about focus")
 
     assert response.status_code == 201, response.text
     body = response.json()
-    assert body["event"]["title"] == EVENT["title"]
-    assert body["event"]["source"] == "ai"
-    assert body["event"]["status"] == "proposed"
+    assert body["event"]["title"] == "Marketing push"  # the scheduled event, unchanged
+    assert (body["event"]["source"], body["event"]["status"]) == ("template", "proposed")
+    assert (body["title"], body["action"]) == (EVENT["title"], "pull_cards")
+    assert body["description"] == EVENT["description"]
+    assert body["affected"] == [{"team_id": day_two.team_id, "team_name": "Alpha", "cards": [1]}]
     assert body["reason"] == EVENT["reason"]
+    assert body["model"] == "claude-test"
     request = llm.requests[0]
     assert request["model"] == get_settings().assistant_fast_model
     assert request["tool_choice"] is None  # asked for in the prompt, not forced
     assert [tool["name"] for tool in request["tools"]] == ["submit_event"]
     prompt = request["messages"][0]["content"]
-    assert "something about focus" in prompt
+    assert "something about focus" in prompt  # the opt-in is on in this session
     assert '"team": "Alpha"' in prompt
+    assert '"effect": "pull_cards"' in prompt
+    assert '{"Alpha": [1]}' in prompt
 
-    drafts = client.get(
-        f"/v1/sessions/{game.session_id}/assistant/drafts", headers=game.facilitator
-    ).json()
-    assert [(d["id"], d["kind"], d["status"]) for d in drafts] == [
+    events = client.get(f"/v1/sessions/{day_two.session_id}/events", headers=day_two.facilitator)
+    assert [(e["title"], e["status"]) for e in events.json()] == [("Marketing push", "proposed")]
+    assert day_two.card(1)["stage"] == "backlog"
+    assert [(d["id"], d["kind"], d["status"]) for d in drafts(day_two)] == [
         (body["draft_id"], "event", "draft")
     ]
 
 
-def test_an_invalid_event_is_repaired_once(game, use_llm):
+def test_the_hint_is_sent_only_with_the_opt_in(client: TestClient, db: Session, use_llm):
+    game = to_day_two(db, new_game(client, db))  # ai_free_text off
+    llm = use_llm(tool_reply("submit_event", EVENT))
+
+    assert propose(game, "my secret wish").status_code == 201
+
+    prompt = llm.requests[0]["messages"][0]["content"]
+    assert "my secret wish" not in prompt
+    assert "(none)" in prompt
+
+
+def test_a_proposal_needs_a_scheduled_event_waiting_today(game, db: Session, use_llm):
+    use_llm(tool_reply("submit_event", EVENT))
+    no_event = propose(game)  # day 1 has no event
+    to_day_two(db, game)
+    game.dismiss_events()
+
+    decided = propose(game)
+
+    for response in (no_event, decided):
+        assert response.status_code == 409
+        assert response.json()["error"]["message"] == "No scheduled event waits today"
+
+
+def test_a_proposal_without_a_key_answers_503(day_two: Game):
+    response = propose(day_two)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "assistant_disabled"
+
+
+def test_an_invalid_event_is_repaired_once(day_two: Game, use_llm):
     llm = use_llm(
         tool_reply("submit_event", {**EVENT, "title": "x" * 100}),
         tool_reply("submit_event", EVENT, "tu_2"),
     )
-    assert propose(game).status_code == 201
+    assert propose(day_two).status_code == 201
     repair = llm.requests[1]["messages"][-1]["content"][0]
     assert repair["type"] == "tool_result"
     assert "title" in repair["content"]
 
 
-def test_an_answer_without_the_tool_is_repaired_once(game, use_llm):
+def test_an_answer_without_the_tool_is_repaired_once(day_two: Game, use_llm):
     llm = use_llm(text_reply("Here is an idea..."), tool_reply("submit_event", EVENT))
-    assert propose(game).status_code == 201
+    assert propose(day_two).status_code == 201
     assert "did not call submit_event" in llm.requests[1]["messages"][-1]["content"]
 
 
-def test_an_answer_cut_off_at_the_token_limit_is_repaired(game, use_llm):
+def test_an_answer_cut_off_at_the_token_limit_is_repaired(day_two: Game, use_llm):
     cut = replace(tool_reply("submit_event", {"title": EVENT["title"]}), stop_reason="max_tokens")
     llm = use_llm(cut, tool_reply("submit_event", EVENT, "tu_2"))
-    assert propose(game).status_code == 201
+    assert propose(day_two).status_code == 201
     assert "cut off" in llm.requests[1]["messages"][-1]["content"][0]["content"]
 
 
-def test_an_event_that_stays_invalid_is_not_saved(client: TestClient, game, use_llm):
+def test_an_event_that_stays_invalid_is_not_saved(day_two: Game, use_llm):
     use_llm(tool_reply("submit_event", {"title": "x"}), tool_reply("submit_event", {"title": "y"}))
-    response = propose(game)
+    response = propose(day_two)
     assert response.status_code == 503
-    events = client.get(f"/v1/sessions/{game.session_id}/events", headers=game.facilitator).json()
-    assert events == []
+    assert drafts(day_two) == []
+
+
+def test_an_action_outside_the_allowed_list_is_repaired_once(day_two: Game, use_llm):
+    llm = use_llm(
+        tool_reply("submit_event", {**EVENT, "action": "dev_roll_bonus"}),
+        tool_reply("submit_event", EVENT, "tu_2"),
+    )
+
+    assert propose(day_two).status_code == 201
+    repair = llm.requests[1]["messages"][-1]["content"][0]["content"]
+    assert "the action must be one of: pull_cards" in repair
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"action": "emergency_card"}, {"cards": [5]}],  # card 5 is in Analysis, not pulled
+    ids=["action", "card"],
+)
+def test_an_action_that_stays_outside_the_list_discards_the_draft(
+    day_two: Game, use_llm, wrong: dict
+):
+    answer = tool_reply("submit_event", {**EVENT, **wrong})
+    use_llm(answer, answer)
+
+    response = propose(day_two)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == OUTSIDE
+    assert drafts(day_two) == []
+    assert day_two.events()[0]["title"] == "Marketing push"
+
+
+@pytest.mark.parametrize(
+    ("day", "effect", "cards"),
+    [
+        (2, "pull_cards", []),  # the seeded event names ID-107, ID-108, ID-106: not in this game
+        (3, "block_top_card", [6]),  # card 6 is the most valuable card in Development
+        (4, "none", []),
+        (7, "emergency_card", [EMERGENCY_NUMBER]),
+    ],
+)
+def test_the_affected_cards_follow_the_effect_of_the_day(
+    client: TestClient, db: Session, dice: list[int], use_llm, day: int, effect: str, cards: list
+):
+    game = new_game(client, db, emergency=True)
+    dice.append(6)
+    game.roll("analysis")
+    game.spend(6, "analysis", 2)
+    game.move(6, "development")
+    for _ in range(day - 1):
+        game.next_day()
+    llm = use_llm(tool_reply("submit_event", {**EVENT, "action": effect, "cards": cards}))
+
+    response = propose(game)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["affected"][0]["cards"] == cards
+    assert (
+        f"Allowed actions (the only effect the event may have): {effect}"
+        in (llm.requests[0]["messages"][0]["content"])
+    )
 
 
 def test_events_are_proposed_only_while_the_game_runs(client: TestClient, db, use_llm):
     use_llm(tool_reply("submit_event", EVENT))
     lobby = new_game(client, db, start=False)
     assert propose(lobby).status_code == 409
+
+
+def test_an_approved_proposal_gives_the_scheduled_event_its_edited_text(day_two: Game, use_llm):
+    use_llm(tool_reply("submit_event", EVENT))
+    draft_id = propose(day_two).json()["draft_id"]
+
+    approved = review(
+        day_two,
+        draft_id,
+        approve=True,
+        title="Big customer call",
+        description="The customer wants card 1 today.",
+    )
+
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    assert json.loads(approved.json()["content"])["title"] == "Big customer call"
+    [event] = day_two.events()
+    assert (event["title"], event["description"]) == (
+        "Big customer call",
+        "The customer wants card 1 today.",
+    )
+    assert event["status"] == "proposed"  # the facilitator still applies it herself
+    url = f"/v1/sessions/{day_two.session_id}/events/{event['id']}/apply"
+    assert day_two.client.post(url, headers=day_two.facilitator).status_code == 200
+    assert day_two.card(1)["stage"] == "analysis"  # the scenario's effect, as announced
+
+
+def test_an_approved_proposal_without_edits_uses_the_ai_text(day_two: Game, use_llm):
+    use_llm(tool_reply("submit_event", EVENT))
+    draft_id = propose(day_two).json()["draft_id"]
+
+    assert review(day_two, draft_id, approve=True).status_code == 200
+
+    assert day_two.events()[0]["title"] == EVENT["title"]
+
+
+def test_a_rejected_proposal_changes_nothing(day_two: Game, use_llm):
+    use_llm(tool_reply("submit_event", EVENT))
+    draft_id = propose(day_two).json()["draft_id"]
+
+    assert review(day_two, draft_id, approve=False).json()["status"] == "rejected"
+
+    assert day_two.events()[0]["title"] == "Marketing push"
+
+
+def test_a_proposal_for_a_decided_event_cannot_be_approved(day_two: Game, use_llm):
+    use_llm(tool_reply("submit_event", EVENT))
+    draft_id = propose(day_two).json()["draft_id"]
+    day_two.dismiss_events()
+
+    response = review(day_two, draft_id, approve=True)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "The event is already dismissed"
 
 
 # --------------------------------------------------------------------------- retrospective
@@ -457,12 +642,17 @@ def retro_answer(summary: str) -> dict[str, Any]:
     }
 
 
-def test_a_retro_draft_with_correct_numbers_is_verified(client: TestClient, game, use_llm):
-    llm = use_llm(tool_reply("submit_retro", retro_answer("Alpha has 0 cards done on day 1.")))
+GOOD = "Alpha has 0 cards done on day 1."
+TEMPLATE_SUMMARY = "Team Alpha has 0 cards done and earned 0."
+
+
+def test_a_retro_draft_with_correct_numbers_comes_from_the_ai(client: TestClient, game, use_llm):
+    llm = use_llm(tool_reply("submit_retro", retro_answer(GOOD)))
     response = retro(game)
 
     assert response.status_code == 201, response.text
     body = response.json()
+    assert (body["source"], body["fallback_reason"], body["model"]) == ("ai", None, "claude-test")
     assert body["verified"] is True
     assert body["unverified_numbers"] == []
     assert body["team_name"] == "Alpha"
@@ -475,22 +665,103 @@ def test_a_retro_draft_with_correct_numbers_is_verified(client: TestClient, game
     assert "Anna" not in request["messages"][0]["content"]  # no player names go to the model
 
 
-def test_an_invented_number_is_sent_back_and_reported_if_it_stays(game, use_llm):
+def test_a_number_that_stays_wrong_after_the_repair_blocks_the_draft(game, use_llm):
     wrong = retro_answer("Alpha finished 42 cards.")
     llm = use_llm(tool_reply("submit_retro", wrong), tool_reply("submit_retro", wrong, "tu_2"))
     body = retro(game).json()
 
     assert "42" in llm.requests[1]["messages"][-1]["content"][0]["content"]
-    assert body["verified"] is False
-    assert body["unverified_numbers"] == [42.0]
+    # US-23 AC2: the AI text is never shown; the template filled from the metrics is.
+    assert body["source"] == "template"
+    assert body["fallback_reason"].startswith("The AI draft was blocked: ")
+    assert "42" in body["fallback_reason"]
+    assert body["content"]["summary"] == TEMPLATE_SUMMARY
+    assert "42" not in json.dumps(body["content"])
+    assert (body["verified"], body["model"]) == (True, "template")
+    [draft] = drafts(game)
+    assert draft["model"] == "template"
+    assert "42" not in draft["content"]
 
 
-def test_an_invented_number_fixed_after_the_repair_is_verified(game, use_llm):
+def test_an_invented_number_fixed_after_the_repair_comes_from_the_ai(game, use_llm):
     use_llm(
         tool_reply("submit_retro", retro_answer("Alpha finished 42 cards.")),
         tool_reply("submit_retro", retro_answer("Alpha finished 0 cards."), "tu_2"),
     )
-    assert retro(game).json()["verified"] is True
+    body = retro(game).json()
+    assert (body["source"], body["verified"]) == ("ai", True)
+
+
+def test_without_a_key_the_retro_is_the_template(game):
+    response = retro(game)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["source"], body["model"]) == ("template", "template")
+    assert "not configured" in body["fallback_reason"]
+    assert body["content"]["summary"] == TEMPLATE_SUMMARY
+    assert body["content"]["to_improve"] == ["5 cards are still in progress on the board."]
+
+
+def test_a_failing_ai_gives_the_template(game, use_llm):
+    use_llm(AssistantUnavailableError("The AI service did not answer, try again in a moment"))
+
+    body = retro(game).json()
+
+    assert body["source"] == "template"
+    assert body["fallback_reason"] == "The AI service did not answer, try again in a moment"
+
+
+def test_a_slow_ai_gives_the_template_after_the_timeout(client: TestClient, game, use_llm):
+    settings = get_settings().model_copy(update={"assistant_retro_timeout_seconds": 0.05})
+    app_of(client).dependency_overrides[get_settings] = lambda: settings
+
+    def slow(_: dict[str, Any]) -> LlmReply:
+        time.sleep(2.0)  # much longer than the timeout of this test
+        return tool_reply("submit_retro", retro_answer(GOOD))
+
+    use_llm(slow)
+    started = time.monotonic()
+
+    body = retro(game).json()
+
+    assert time.monotonic() - started < 1.5  # the endpoint did not wait for the model
+    assert body["source"] == "template"
+    assert body["fallback_reason"] == "The AI did not answer within 0.05 s"
+    assert body["content"]["summary"] == TEMPLATE_SUMMARY
+
+
+def test_a_rate_limited_facilitator_gets_the_template(client: TestClient, game, use_llm):
+    use_llm(tool_reply("submit_retro", retro_answer(GOOD)))
+    limiter = RateLimiter(1, 600)
+    app_of(client).dependency_overrides[get_rate_limiter] = lambda: limiter
+
+    first = retro(game).json()
+    second = retro(game).json()
+
+    assert first["source"] == "ai"
+    assert second["source"] == "template"
+    assert "try again" in second["fallback_reason"]
+
+
+def test_exactly_the_drafts_with_a_wrong_number_are_blocked(game, use_llm):
+    """BA US-23 AC4: of 20 sample drafts, the 5 with a wrong number are blocked."""
+    wrong = {2, 6, 9, 13, 17}
+    steps: list[Step] = []
+    for i in range(20):
+        if i in wrong:
+            bad = tool_reply("submit_retro", retro_answer(f"Alpha finished {40 + i} cards."))
+            steps += [bad, bad]  # still wrong after the repair
+        else:
+            steps.append(tool_reply("submit_retro", retro_answer(GOOD)))
+    llm = use_llm(*steps)
+
+    bodies = [retro(game).json() for _ in range(20)]
+
+    blocked = {i for i, body in enumerate(bodies) if body["source"] == "template"}
+    assert blocked == wrong
+    assert all(body["content"]["summary"] == GOOD for body in bodies if body["source"] == "ai")
+    assert llm.steps == []  # one repair for each wrong draft, none for the others
 
 
 def test_a_retro_needs_a_team_of_the_session_and_a_started_game(client: TestClient, game, use_llm):
@@ -507,14 +778,55 @@ def test_a_retro_needs_a_team_of_the_session_and_a_started_game(client: TestClie
 def test_a_draft_is_approved_or_rejected_once(client: TestClient, game, use_llm):
     use_llm(tool_reply("submit_retro", retro_answer("Alpha has 0 cards done.")))
     draft_id = retro(game).json()["draft_id"]
-    url = f"/v1/sessions/{game.session_id}/assistant/drafts/{draft_id}/review"
 
-    approved = client.post(url, json={"approve": True}, headers=game.facilitator)
+    approved = review(game, draft_id, approve=True)
     assert approved.status_code == 200
     assert approved.json()["status"] == "approved"
     assert approved.json()["reviewed_at"] is not None
-    again = client.post(url, json={"approve": False}, headers=game.facilitator)
+    again = review(game, draft_id, approve=False)
     assert again.status_code == 409
 
     missing = f"/v1/sessions/{game.session_id}/assistant/drafts/{game.session_id}/review"
     assert client.post(missing, json={"approve": True}, headers=game.facilitator).status_code == 404
+
+
+def edited(summary: str) -> dict[str, Any]:
+    return {
+        "summary": summary,
+        "went_well": ["Every pulled card started."],
+        "to_improve": [],
+        "experiments": ["Finish card 6 first."],
+    }
+
+
+def test_an_edited_retro_is_checked_again(game):
+    draft_id = retro(game).json()["draft_id"]  # the template, without a key
+
+    wrong = review(game, draft_id, approve=True, content=edited("Alpha finished 7 cards."))
+    right = review(game, draft_id, approve=True, content=edited("Alpha finished 0 cards."))
+
+    assert wrong.status_code == 422
+    assert wrong.json()["error"]["message"].startswith("These numbers do not match the game data")
+    assert right.status_code == 200, right.text
+    assert json.loads(right.json()["content"])["summary"] == "Alpha finished 0 cards."
+
+
+def test_the_team_reads_only_the_approved_feedback(client: TestClient, game):
+    approved_id = retro(game).json()["draft_id"]
+    review(game, approved_id, approve=True, content=edited("Alpha finished 0 cards."))
+    rejected_id = retro(game).json()["draft_id"]
+    review(game, rejected_id, approve=False)
+    retro(game)  # a draft still waiting for review
+    url = f"/v1/teams/{game.team_id}/feedback"
+
+    response = client.get(url, headers=game.player)
+
+    assert response.status_code == 200, response.text
+    [feedback] = response.json()
+    assert feedback["draft_id"] == approved_id
+    assert feedback["content"]["summary"] == "Alpha finished 0 cards."
+    assert feedback["approved_at"] is not None
+    session = client.get(f"/v1/sessions/{game.session_id}", headers=game.facilitator).json()
+    waiting = join(client, session["join_code"], "Boris")  # not a player of Alpha
+    assert client.get(url, headers=auth_header(waiting["access_token"])).status_code == 403
+    assert client.get(url, headers=game.facilitator).status_code == 403

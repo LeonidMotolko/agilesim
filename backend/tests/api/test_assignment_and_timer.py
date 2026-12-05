@@ -81,6 +81,29 @@ def test_only_the_facilitator_assigns_and_only_teams_of_the_session(
     assert client.get("/v1/participants/me", headers=game.facilitator).status_code == 403
 
 
+def test_while_the_game_runs_only_a_player_without_a_team_gets_one(client: TestClient, db: Session):
+    game = new_game(client, db, start=False)
+    beta = create_team(client, game.facilitator, game.session_id, "Beta")
+    started = client.post(f"/v1/sessions/{game.session_id}/start", headers=game.facilitator)
+    assert started.status_code == 200, started.text
+    late = join(client, join_code(client, game), "Boris")  # joins during the game
+    anna = client.get("/v1/participants/me", headers=game.player).json()
+
+    placed = assign(client, game, late["participant"]["id"], beta["id"])
+    moved = assign(client, game, anna["id"], beta["id"])
+    taken_out = assign(client, game, anna["id"], None)
+    same_team = assign(client, game, anna["id"], game.team_id)
+
+    assert placed.status_code == 200, placed.text
+    assert placed.json()["team_id"] == beta["id"]
+    for refused in (moved, taken_out):
+        assert refused.status_code == 409
+        assert refused.json()["error"]["message"] == "Players change teams only in the lobby"
+    assert same_team.status_code == 200  # nothing changes
+    me = client.get("/v1/participants/me", headers=game.player).json()
+    assert me["team_id"] == game.team_id
+
+
 def test_the_day_timer_counts_down_for_everybody_and_stops_with_the_day(game: Game):
     url = f"/v1/sessions/{game.session_id}/timer"
 

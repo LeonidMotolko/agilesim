@@ -108,6 +108,10 @@ class ScenarioCard(Base):
         sa.UniqueConstraint("id", "scenario_id", name="uq_scenario_cards_id_scenario"),
         sa.CheckConstraint("number >= 0", name="number_non_negative"),
         sa.CheckConstraint("value >= 0", name="value_non_negative"),
+        sa.CheckConstraint("start_state IN ('in_progress', 'ready')", name="start_state_valid"),
+        sa.CheckConstraint(
+            "(start_stage_code IS NULL) = (start_state IS NULL)", name="start_position_complete"
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -118,6 +122,10 @@ class ScenarioCard(Base):
     title: Mapped[str] = mapped_column(sa.String(200))
     value: Mapped[Decimal] = mapped_column(sa.Numeric(10, 2))
     is_emergency: Mapped[bool] = mapped_column(server_default=sa.false())
+    # The column the card starts the game in (Q20: the supervisor's start board; 0013); NULL:
+    # the card waits in the backlog.
+    start_stage_code: Mapped[str | None] = mapped_column(sa.String(32))
+    start_state: Mapped[str | None] = mapped_column(sa.String(11))
 
 
 class ScenarioCardWork(Base):
@@ -206,6 +214,8 @@ class GameSession(Base):
         sa.CheckConstraint("join_code ~ '^[A-Z0-9]{6}$'", name="join_code_format"),
         sa.CheckConstraint("current_day >= 0", name="current_day_non_negative"),
         sa.CheckConstraint("help_opened >= 0", name="help_opened_non_negative"),
+        sa.CheckConstraint("emergency_penalty >= 0", name="emergency_penalty_non_negative"),
+        sa.CheckConstraint("wip_switched_on_day >= 1", name="wip_switched_on_day_positive"),
         sa.CheckConstraint(
             "finished_at IS NULL OR started_at IS NOT NULL", name="finished_after_started"
         ),
@@ -238,6 +248,16 @@ class GameSession(Base):
     timer_ends_at: Mapped[datetime | None] = mapped_column()
     # When the facilitator paused the game (US-06; 0011); NULL while it runs.
     paused_at: Mapped[datetime | None] = mapped_column()
+    # Settings of the session (0013): money lost when the emergency card is open after the last
+    # day (US-13), the +1 of refactoring capped at 6 (US-14), the facilitator's own text sent to
+    # the AI (US-23).
+    emergency_penalty: Mapped[Decimal] = mapped_column(sa.Numeric(10, 2), server_default="0")
+    dev_bonus_capped: Mapped[bool] = mapped_column(server_default=sa.false())
+    ai_free_text: Mapped[bool] = mapped_column(server_default=sa.false())
+    # The day the WIP limits were switched on (US-15; 0013); NULL while they are off.
+    wip_switched_on_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # Taken from state_version_seq by a trigger on every change (0013): clients poll it.
+    state_version: Mapped[int] = mapped_column(sa.BigInteger(), server_default="0")
 
     @property
     def paused(self) -> bool:
@@ -248,10 +268,11 @@ class GameSession(Base):
         """Seconds until the day timer runs out (0 once it has), None when no timer runs.
 
         Sent as a number instead of a time, so a wrong clock on a player's device does not
-        change the countdown."""
+        change the countdown. While the game is paused the countdown stands still."""
         if self.timer_ends_at is None:
             return None
-        left = (self.timer_ends_at - datetime.now(UTC)).total_seconds()
+        now = self.paused_at or datetime.now(UTC)
+        left = (self.timer_ends_at - now).total_seconds()
         return max(0, math.ceil(left))
 
     started_at: Mapped[datetime | None] = mapped_column()
@@ -291,6 +312,8 @@ class Team(Base):
     created_at: Mapped[datetime] = created_at()
     # The day the team spent its whole Development roll on refactoring (US-14; 0012).
     refactored_on_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # Taken from state_version_seq by triggers when the team's board changes (0013).
+    state_version: Mapped[int] = mapped_column(sa.BigInteger(), server_default="0")
 
 
 class Participant(Base):

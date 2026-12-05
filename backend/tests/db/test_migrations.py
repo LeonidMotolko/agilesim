@@ -43,3 +43,30 @@ def test_downgrade_to_base_and_upgrade_again(engine: Engine, database_url: str) 
     migrate.upgrade("head", url=database_url)
 
     assert set(sa.inspect(engine).get_table_names()) - {"alembic_version"} == EXPECTED_TABLES
+
+
+def columns(engine: Engine, table: str) -> set[str]:
+    return {column["name"] for column in sa.inspect(engine).get_columns(table)}
+
+
+def test_revision_0013_can_be_undone(engine: Engine, database_url: str) -> None:
+    migrate.downgrade("0012", url=database_url)
+
+    assert "state_version" not in columns(engine, "teams")
+    assert columns(engine, "game_sessions").isdisjoint(
+        {"emergency_penalty", "dev_bonus_capped", "ai_free_text", "wip_switched_on_day"}
+    )
+    assert columns(engine, "scenario_cards").isdisjoint({"start_stage_code", "start_state"})
+    with engine.connect() as connection:
+        leftovers = connection.scalars(
+            sa.text(
+                "SELECT relname FROM pg_class WHERE relname = 'state_version_seq' "
+                "UNION ALL SELECT tgname FROM pg_trigger WHERE tgname LIKE '%_version'"
+            )
+        ).all()
+    assert leftovers == []
+
+    migrate.upgrade("head", url=database_url)
+
+    assert {"state_version", "refactored_on_day"} <= columns(engine, "teams")
+    assert "emergency_penalty" in columns(engine, "game_sessions")

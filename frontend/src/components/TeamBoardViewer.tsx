@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from "react";
 
-import { POLL_MS, stageLabel } from "../constants";
+import { SAFETY_POLL_MS, stageLabel } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -123,9 +123,17 @@ export function CorrectionForm({
   );
 }
 
-function SelectedBoard({ teamId, canCorrect }: { teamId: string; canCorrect: boolean }) {
+function SelectedBoard({
+  teamId,
+  canCorrect,
+  version,
+}: {
+  teamId: string;
+  canCorrect: boolean;
+  version?: string | null;
+}) {
   const load = useCallback((signal: AbortSignal) => api.board(teamId, signal), [teamId]);
-  const board = useAsync(load, { pollMs: POLL_MS });
+  const board = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
   return (
     <>
       {board.loading && board.data === null ? <LoadingState label="Loading board…" /> : null}
@@ -139,7 +147,16 @@ function SelectedBoard({ teamId, canCorrect }: { teamId: string; canCorrect: boo
 }
 
 /** The facilitator watches any team's board and can correct a card by hand. */
-export function TeamBoardViewer({ teams, canCorrect }: { teams: Team[]; canCorrect: boolean }) {
+export function TeamBoardViewer({
+  teams,
+  canCorrect,
+  version,
+}: {
+  teams: Team[];
+  canCorrect: boolean;
+  /** The version of the session (it covers the boards): the board is fetched again on change. */
+  version?: string | null;
+}) {
   const [selected, setSelected] = useState("");
   const teamId = selected !== "" ? selected : (teams[0]?.id ?? "");
 
@@ -163,7 +180,7 @@ export function TeamBoardViewer({ teams, canCorrect }: { teams: Team[]; canCorre
           ))}
         </select>
       </div>
-      <SelectedBoard teamId={teamId} canCorrect={canCorrect} />
+      <SelectedBoard teamId={teamId} canCorrect={canCorrect} version={version} />
     </section>
   );
 }

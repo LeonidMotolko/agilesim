@@ -118,7 +118,8 @@ def sheet_names(names: Sequence[str]) -> list[str]:
     """Names Excel accepts: no forbidden characters, at most 31 characters, unique."""
     result: list[str] = []
     for name in names:
-        base = _FORBIDDEN_IN_NAME.sub("_", name).strip("' ") or "Sheet"
+        # Control characters would make workbook.xml invalid (m12).
+        base = _FORBIDDEN_IN_NAME.sub("_", _CONTROL.sub("", name)).strip("' ") or "Sheet"
         candidate = base[:MAX_SHEET_NAME]
         number = 2
         while candidate.lower() in (taken.lower() for taken in result):

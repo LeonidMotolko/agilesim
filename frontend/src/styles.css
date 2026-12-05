@@ -955,7 +955,8 @@ tbody tr:hover {
 }
 
 .step-decide_event,
-.step-switch_on_wip {
+.step-switch_on_wip,
+.step-paused {
   border-left-color: var(--testing);
 }
 
@@ -1300,6 +1301,17 @@ tbody tr:hover {
 
 .stepper .spend-go {
   margin-left: auto;
+}
+
+/* "Give as help" sits right after "Spend" (US-09: a separate action, half value) */
+.stepper .spend-help {
+  margin-left: 0;
+  color: var(--ink);
+  background: transparent;
+}
+
+.stepper {
+  flex-wrap: wrap;
 }
 
 .hint {
@@ -1834,4 +1846,108 @@ tbody tr:hover {
 .assistant-result ul {
   margin: 0;
   padding-left: 1.1rem;
+}
+
+/* ------------------------------------------------------------------ patch: live game, survey,
+ * dashboard, administration
+ */
+
+/* a participant who keeps her team while the game runs (M1) */
+.participant-team {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* the facilitator's dashboard (US-21): a column over its WIP limit stands out */
+.dashboard-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.dashboard-over {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.survey-summary {
+  margin: 0.4rem 0 0.8rem;
+}
+
+/* the confidence question on the player's page (US-25) */
+.survey-scale {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.survey-scale button {
+  width: 2.8rem;
+  height: 2.8rem;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.survey-thanks {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* approved retrospective feedback of the team (US-23) */
+.feedback-item + .feedback-item {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+.feedback h3 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 1rem;
+}
+
+.feedback ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+/* the AI opt-in and the event wording in the assistant panel */
+.assistant-optin {
+  margin-bottom: 0.9rem;
+}
+
+.assistant .assistant-optin label.choice {
+  display: flex;
+  margin: 0;
+}
+
+.assistant .assistant-optin input[type="checkbox"] {
+  width: auto;
+}
+
+.affected {
+  margin: 0.4rem 0;
+  padding-left: 1.1rem;
+}
+
+/* an action that cannot be undone asks on the spot */
+.confirm-step {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+button.danger {
+  color: #ffffff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.admin-participants {
+  margin-top: 1rem;
 }
