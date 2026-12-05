@@ -18,6 +18,7 @@ import statistics
 import sys
 import time
 import uuid
+from typing import Any
 
 import httpx
 
@@ -92,7 +93,9 @@ async def run(base_url: str) -> int:
         for team_id, players in teams:
             mover = {"Authorization": f"Bearer {players[0]}"}
             board = (await client.get(f"/teams/{team_id}/board", headers=mover)).json()
-            actions = [("dice", {"stage": stage}) for stage in STAGES]
+            actions: list[tuple[str, dict[str, Any]]] = [
+                ("dice", {"stage": stage}) for stage in STAGES
+            ]
             card = next(c for c in board["cards"] if c["stage"] == "analysis")
             actions.append(
                 (

@@ -396,7 +396,7 @@ class GameService:
         points = self._repo.points_by_team(game.id)
         open_emergency = self._repo.teams_with_open_emergency(game.id)
         finished = game.status is SessionStatus.FINISHED
-        rows = []
+        rows: list[dict[str, Any]] = []
         for row in self._repo.team_results(game.id):
             unresolved = finished and row["team_id"] in open_emergency
             penalty = Decimal(game.emergency_penalty) if unresolved else Decimal(0)
