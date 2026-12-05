@@ -17,6 +17,7 @@ from agilesim.schemas.game import (
     CardFlowOut,
     CardOut,
     CorrectionRequest,
+    DashboardTeamOut,
     DiceOut,
     DiceRequest,
     HelpOpenedOut,
@@ -28,6 +29,7 @@ from agilesim.schemas.game import (
     SpendRequest,
     StepOut,
     TeamResultOut,
+    VersionOut,
     WipLimitsRequest,
 )
 from agilesim.schemas.sessions import PauseRequest, SessionOut
@@ -52,10 +54,17 @@ def next_day(
 ) -> SessionOut:
     """Close the current day; closing the last day finishes the game.
 
-    A waiting event refuses the close with 409, unless ``skip_events`` dismisses it.
+    A waiting event refuses the close with 409, unless ``skip_events`` dismisses it, or
+    ``dismiss_event_ids`` names it (the events the facilitator saw in the dialog).
     """
-    skip = body.skip_events if body is not None else False
-    return SessionOut.model_validate(service.next_day(session_id, facilitator.id, skip_events=skip))
+    body = body or NextDayRequest()
+    game = service.next_day(
+        session_id,
+        facilitator.id,
+        skip_events=body.skip_events,
+        dismiss_event_ids=body.dismiss_event_ids,
+    )
+    return SessionOut.model_validate(game)
 
 
 @router.post("/sessions/{session_id}/wip-limits")
@@ -65,7 +74,7 @@ def set_wip_limits(
     facilitator: CurrentFacilitator,
     service: GameServiceDep,
 ) -> SessionOut:
-    """Switch the WIP limits on after Retrospective 1 (allowed from day 4), or off again."""
+    """Switch the WIP limits on after Retrospective 1 (from day 4); they stay on in Round 2."""
     game = service.set_wip_limits(session_id, facilitator.id, enabled=body.enabled)
     return SessionOut.model_validate(game)
 
@@ -76,6 +85,30 @@ def session_results(
 ) -> list[TeamResultOut]:
     """Cards done, money earned, average Lead Time and rank of every team."""
     return service.results(session_id, facilitator.id)
+
+
+@router.get("/sessions/{session_id}/dashboard")
+def dashboard(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: GameServiceDep
+) -> list[DashboardTeamOut]:
+    """All teams at a glance: cards per column with WIP counters, blocks, Done and money (US-21)."""
+    return service.dashboard(session_id, facilitator.id)
+
+
+@router.get("/sessions/{session_id}/version")
+def session_version(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: GameServiceDep
+) -> VersionOut:
+    """A small value that changes with every change of the session: poll it, reload on change."""
+    return service.session_version(session_id, facilitator.id)
+
+
+@router.get("/teams/{team_id}/version")
+def team_version(
+    team_id: uuid.UUID, caller: CurrentPrincipal, service: GameServiceDep
+) -> VersionOut:
+    """A small value that changes with every change of the team's board."""
+    return service.team_version(team_id, caller.id, caller.role)
 
 
 @router.get("/teams/{team_id}/board")

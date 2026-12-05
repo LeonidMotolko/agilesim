@@ -24,9 +24,13 @@ HELP: dict[str, str] = {
         "valuable cards in Analysis on every board."
     ),
     "decide_event": (
-        "Read the event of the day to the teams. Apply it to change the boards as the card "
-        "says, or dismiss it. The day can be closed only when the event is decided, because an "
-        "event can be applied only on its own day."
+        "Read the event of the day to the teams. Confirm it to change the boards as the card "
+        "says, or dismiss it. The teams roll the dice only after the event is decided, and the "
+        "day can be closed only then, because an event can be applied only on its own day."
+    ),
+    "paused": (
+        "The game is paused: the teams can look at their boards, but they cannot roll, spend "
+        "or move, and the day timer stands still. Resume the game to go on."
     ),
     "switch_on_wip": (
         "Round 2 is played with WIP limits: Analysis 2, Development 3, Testing 2. Switch them "
@@ -39,8 +43,8 @@ HELP: dict[str, str] = {
         "one column forward. Cards only move forward. When the teams are done, close the day."
     ),
     "close": (
-        "All teams have rolled today. Close the day when they have moved their cards: the "
-        "next day starts and its event, if any, appears in Events."
+        "All teams have rolled their three dice today. Close the day when they have moved their "
+        "cards: the next day starts and its event, if any, appears in Events."
     ),
     "finished": (
         "The game is over. Lead the debrief with the rounds side by side (Retrospective 1 "
@@ -75,19 +79,22 @@ def current_step(
         detail = "The rounds, the results and the log are below."
         return Step("finished", day, "The game is over: lead the debrief", detail, False)
     close = "Finish the game" if day >= GAME_DAYS else f"Close day {day}"
+    if game.paused:
+        detail = "Moves, rolls and spends wait until you resume the game."
+        return Step("paused", day, "Game paused", detail, False)
     if waiting:
         names = ", ".join(waiting)
-        detail = f"Waiting: {names}. {close} becomes possible once it is decided."
-        return Step("decide_event", day, f"Day {day}: apply or dismiss the event", detail, False)
+        detail = f"Waiting: {names}. The teams roll after it is decided; then {close}."
+        return Step("decide_event", day, f"Day {day}: confirm the event", detail, False)
     if day > FIRST_ROUND_LAST_DAY and not game.wip_limits_enabled:
         detail = "Round 2 is played with the limits Analysis 2, Development 3, Testing 2."
-        return Step("switch_on_wip", day, f"Day {day}: switch on the WIP limits", detail, True)
-    rolled = f"{teams_rolled} of {teams_total} teams have rolled today."
+        return Step("switch_on_wip", day, f"Day {day}: switch on the WIP limits", detail, False)
+    rolled = f"{teams_rolled} of {teams_total} teams have rolled all three dice today."
     if day == FIRST_ROUND_LAST_DAY:
         rolled += " After this day: Retrospective 1 and the WIP limits of Round 2."
     if teams_total > 0 and teams_rolled >= teams_total:
         return Step("close", day, close, rolled, True)
-    title = f"Day {day}: teams pull cards, roll the dice and move cards"
+    title = f"Day {day}: pull cards, then roll the dice"
     return Step("play", day, title, rolled, True)
 
 

@@ -1,7 +1,19 @@
 # Contributing
 
 This repository is developed like a production project, even though it has a single author.
-Nothing is committed straight to `main` or `dev`.
+Nothing is committed straight to `main` or `dev`: every change arrives through a pull request.
+
+**Exception, 4 December 2026.** Because of the review deadline, the feature pull requests #53 to
+#59 were merged from their feature branches straight into `main` (as merge commits, not
+squashed), so `dev` fell behind `main`. Bring `dev` level with `main` before the next change:
+
+```bash
+git checkout dev
+git merge main
+git push
+```
+
+From then on the documented flow below applies again: `feature -> dev -> main`.
 
 ## Branching model
 

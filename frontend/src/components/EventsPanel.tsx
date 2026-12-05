@@ -1,5 +1,6 @@
 import { useCallback, useState, type FormEvent } from "react";
 
+import { SAFETY_POLL_MS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -70,16 +71,19 @@ export function EventsPanel({
   sessionId,
   running,
   currentDay,
+  version,
   onChange,
 }: {
   sessionId: string;
   running: boolean;
   currentDay: number;
+  /** The version of the session: the list is fetched again when it changes. */
+  version?: string | null;
   /** Called after an event is applied, dismissed or added (the step bar reloads). */
   onChange?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.listEvents(sessionId, signal), [sessionId]);
-  const events = useAsync(load, { pollMs: 4000 });
+  const events = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
   const action = useAction();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");

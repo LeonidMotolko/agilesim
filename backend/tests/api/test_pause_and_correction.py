@@ -2,11 +2,15 @@
 
 import csv
 import io
+import uuid
+from datetime import timedelta
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from agilesim.db.models import Card, GameSession
 from tests.api.conftest import register_facilitator
 from tests.api.test_game import Game, new_game
 
@@ -70,7 +74,66 @@ def test_a_correction_is_logged_as_manual_with_the_comment(game: Game):
     rows = list(csv.DictReader(io.StringIO(export.content.decode("utf-8-sig"))))
     last = [row for row in rows if row["card"] == "ID-6"][-1]
     assert (last["from"], last["to"]) == ("Analysis in progress", "Testing in progress")
-    assert (last["by"], last["manual"], last["comment"]) == ("facilitator", "yes", "wrong drop")
+    # US-06 AC2: the row names the facilitator who made the correction.
+    assert (last["by"], last["manual"], last["comment"]) == ("Katsiaryna", "yes", "wrong drop")
+    assert last["time_utc"].endswith("+00:00")
+
+
+def test_a_comment_that_looks_like_a_formula_is_exported_as_text(game: Game):
+    correct(game, 6, {"to_stage": "backlog", "comment": "=HYPERLINK(1)"})
+
+    export = game.client.get(f"/v1/sessions/{game.session_id}/export.csv", headers=game.facilitator)
+
+    rows = list(csv.DictReader(io.StringIO(export.content.decode("utf-8-sig"))))
+    assert rows[-1]["comment"] == "'=HYPERLINK(1)"  # M3: no formula in Excel
+
+
+def test_a_correction_removes_a_block(db: Session, game: Game):
+    card_id = uuid.UUID(game.card(6)["id"])
+    db.execute(sa.update(Card).where(Card.id == card_id).values(is_blocked=True))
+    assert game.card(6)["is_blocked"] is True
+
+    corrected = correct(
+        game, 6, {"to_stage": "testing", "to_state": "in_progress", "comment": "blocked by mistake"}
+    )
+
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["is_blocked"] is False  # m1: no block left outside Development
+    assert game.card(6)["is_blocked"] is False
+
+
+def test_the_day_timer_stands_still_during_a_pause(db: Session, game: Game):
+    game.client.post(
+        f"/v1/sessions/{game.session_id}/timer", json={"minutes": 5}, headers=game.facilitator
+    )
+    pause(game)
+    session = db.get(GameSession, uuid.UUID(game.session_id))
+    assert session is not None
+    paused_at, ends_at = session.paused_at, session.timer_ends_at
+    assert paused_at is not None
+    assert ends_at is not None
+    # Two minutes of pause pass: the clock moves on, the countdown does not (m4).
+    session.paused_at = paused_at - timedelta(minutes=2)
+    session.timer_ends_at = ends_at - timedelta(minutes=2)
+
+    assert 295 <= game.board()["timer_seconds_left"] <= 300
+    resumed = pause(game, paused=False)
+
+    assert resumed.json()["paused"] is False
+    assert 295 <= resumed.json()["timer_seconds_left"] <= 300  # moved on by the pause length
+
+
+def test_finishing_the_game_ends_the_pause(game: Game):
+    for _ in range(7):
+        game.next_day()  # day 8
+    pause(game)
+    assert game.board()["paused"] is True
+
+    finished = game.next_day()
+
+    assert finished.json()["status"] == "finished"
+    assert finished.json()["paused"] is False
+    assert pause(game, paused=False).status_code == 409  # nothing left to resume
 
 
 def test_a_correction_needs_a_state_a_change_and_a_comment(game: Game):

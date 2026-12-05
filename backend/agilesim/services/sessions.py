@@ -4,6 +4,7 @@ import secrets
 import string
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -47,8 +48,11 @@ class SessionService:
         name: str,
         lead_time_convention: LeadTimeConvention = LeadTimeConvention.DIFFERENCE,
         cycle_time_definition: CycleTimeDefinition = CycleTimeDefinition.ACTIVE,
+        **settings: Any,
     ) -> GameSession:
-        """A new session in the lobby; the metric conventions are fixed for the whole game."""
+        """A new session in the lobby; the metric conventions are fixed for the whole game.
+
+        ``settings``: ``emergency_penalty``, ``dev_bonus_capped`` and ``ai_free_text``."""
         scenario = self._games.latest_scenario(SCENARIO_CODE)
         if scenario is None:
             msg = f"Scenario {SCENARIO_CODE!r} is not loaded"
@@ -65,6 +69,7 @@ class SessionService:
                     join_code,
                     lead_time_convention=lead_time_convention,
                     cycle_time_definition=cycle_time_definition,
+                    **settings,
                 )
                 self._session.commit()
             except IntegrityError:  # another request took the code between check and insert
@@ -120,13 +125,23 @@ class SessionService:
         participant_id: uuid.UUID,
         team_id: uuid.UUID | None,
     ) -> Participant:
-        """Put a participant into a team, move them to another one or take them out (US-03)."""
+        """Put a participant into a team, move them to another one or take them out (US-03).
+
+        Once the game runs, only a player who waits without a team can be put into one: a
+        player who changed teams mid-game would act on a board that is no longer theirs (M1).
+        """
         game = self.owned(session_id, facilitator_id)
         if game.status is SessionStatus.FINISHED:
             raise ConflictError("The session is finished")
         participant = self._participants.get(participant_id)
         if participant is None or participant.session_id != game.id:
             raise NotFoundError("Participant not found in this session")
+        if (
+            game.status is SessionStatus.RUNNING
+            and participant.team_id is not None
+            and participant.team_id != team_id
+        ):
+            raise ConflictError("Players change teams only in the lobby")
         if team_id is not None:
             team = self._teams.get(team_id)
             if team is None or team.session_id != game.id:
@@ -135,6 +150,16 @@ class SessionService:
         self._session.commit()
         return participant
 
+    def update_settings(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, ai_free_text: bool | None
+    ) -> GameSession:
+        """Change a setting that may change during the game (US-23: the AI opt-in)."""
+        game = self.owned(session_id, facilitator_id)
+        if ai_free_text is not None:
+            game.ai_free_text = ai_free_text
+        self._session.commit()
+        return game
+
     def set_timer(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, minutes: int
     ) -> GameSession:
@@ -142,7 +167,9 @@ class SessionService:
         game = self.owned(session_id, facilitator_id)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
-        game.timer_ends_at = datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None
+        # During a pause the countdown stands still, so it starts from the moment of the pause.
+        start = game.paused_at or datetime.now(UTC)
+        game.timer_ends_at = start + timedelta(minutes=minutes) if minutes else None
         self._session.commit()
         return game
 

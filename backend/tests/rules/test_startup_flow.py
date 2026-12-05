@@ -20,16 +20,21 @@ def spend(
     points: int = 3,
     points_left: int = 6,
     same_stage: bool = True,
+    help: bool | None = None,
     squares_left: int = 5,
     blocked: bool = False,
+    source_name: str = "Testing",
     target_name: str = "Development",
 ) -> int:
+    """By default points of another stage are given as help, as the player must ask for it."""
     return check_spend(
         points=points,
         points_left=points_left,
         same_stage=same_stage,
+        help=not same_stage if help is None else help,
         squares_left=squares_left,
         blocked=blocked,
+        source_name=source_name,
         target_name=target_name,
     )
 
@@ -76,6 +81,12 @@ def test_help_from_another_stage_counts_half():
     [
         ({"blocked": True}, "Card blocked"),
         ({"points": 4, "points_left": 3}, "Only 3 points left"),
+        ({"points": 2, "points_left": 1}, "Only 1 point left"),
+        (
+            {"same_stage": False, "help": False},
+            "Points of Testing can only go to Testing cards",
+        ),
+        ({"same_stage": True, "help": True}, "Help goes to a card of another stage"),
         ({"points": 1, "same_stage": False}, "at least 2 points"),
         ({"squares_left": 0}, "No work left in Development"),
         ({"points": 4, "squares_left": 3}, "only 3 squares left"),
@@ -105,9 +116,16 @@ def test_card_cannot_skip_a_stage():
         move(BACKLOG, DEVELOPMENT, next_stage_name="Analysis")
 
 
-def test_card_cannot_leave_a_stage_with_work_left():
-    with pytest.raises(RuleViolationError, match="Finish the work in Analysis first"):
-        move(ANALYSIS, DEVELOPMENT, work_left_in_current=1)
+@pytest.mark.parametrize(
+    ("left", "message"),
+    [
+        (1, "Stage Analysis is not complete: 1 square left"),
+        (2, "Stage Analysis is not complete: 2 squares left"),
+    ],
+)
+def test_card_cannot_leave_a_stage_with_work_left(left: int, message: str):
+    with pytest.raises(RuleViolationError, match=f"^{message}$"):
+        move(ANALYSIS, DEVELOPMENT, work_left_in_current=left)
 
 
 def test_wip_limit_blocks_a_full_column_only_when_enabled():

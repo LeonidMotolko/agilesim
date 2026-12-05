@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 
+import { SAFETY_POLL_MS } from "../constants";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
 import type { GameRound, RoundTeam } from "../types/api";
@@ -30,9 +31,16 @@ function roundTitle(round: GameRound): string {
  * cards stuck in Development or Testing at its end, the money and the dice points of the round.
  * Rounds are shown side by side, so the effect of the WIP limits of Round 2 can be discussed.
  */
-export function RoundsPanel({ sessionId }: { sessionId: string }) {
+export function RoundsPanel({
+  sessionId,
+  version,
+}: {
+  sessionId: string;
+  /** The version of the session: the rounds are fetched again when it changes. */
+  version?: string | null;
+}) {
   const load = useCallback((signal: AbortSignal) => api.rounds(sessionId, signal), [sessionId]);
-  const rounds = useAsync(load, { pollMs: 5000 });
+  const rounds = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
   const data = rounds.data ?? [];
   const teams = data[0]?.teams ?? [];
 

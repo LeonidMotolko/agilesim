@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Layout } from "./components/Layout";
 import { RequireAuth } from "./components/RequireAuth";
 import { ToastProvider } from "./components/Toasts";
+import { AdminPage } from "./pages/AdminPage";
 import { HomePage } from "./pages/HomePage";
 import { JoinPage } from "./pages/JoinPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -26,6 +27,7 @@ export function AppRoutes() {
         <Route element={<RequireAuth role="facilitator" />}>
           <Route path="sessions" element={<SessionsPage />} />
           <Route path="sessions/:sessionId" element={<SessionPage />} />
+          <Route path="admin" element={<AdminPage />} />
         </Route>
         <Route element={<RequireAuth role="participant" />}>
           <Route path="play" element={<PlayPage />} />

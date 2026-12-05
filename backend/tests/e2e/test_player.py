@@ -106,3 +106,26 @@ def test_the_facilitator_puts_a_waiting_player_into_a_team(
 
     expect(player.get_by_role("heading", name="Your board")).to_be_visible(timeout=SLOW)
     expect(player.get_by_text("Playing as Ben")).to_be_visible()
+
+
+def test_a_player_answers_the_confidence_question(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    # US-25: the question before the game; the facilitator sees the answer under the name.
+    create_session(page, unique("Group"))
+    add_team(page, "Rockets")
+    code = join_code(page)
+
+    player = new_player_page()
+    join_game(player, code, "Rockets", "Ann")
+    expect(player.get_by_role("heading", name="How confident are you in Kanban?")).to_be_visible()
+    player.get_by_role("button", name="4 of 5", exact=True).click()
+    expect(player.get_by_text("Thank you for your answer.")).to_be_visible()
+
+    page.reload()
+    survey = page.locator("section.panel").filter(
+        has=page.get_by_role("heading", name="Confidence survey", exact=True)
+    )
+    answers = survey.get_by_role("row").filter(has_text="Ann").get_by_role("cell")
+    expect(answers.first).to_have_text("4", timeout=SLOW)
+    expect(answers.nth(1)).to_have_text("\u2013")

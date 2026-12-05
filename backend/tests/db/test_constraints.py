@@ -432,6 +432,14 @@ INVALID_STATEMENTS = [
     ),
     ("ck_scenario_cards_number_non_negative", "UPDATE scenario_cards SET number = -1"),
     ("ck_scenario_cards_value_non_negative", "UPDATE scenario_cards SET value = -0.01"),
+    (
+        "ck_scenario_cards_start_state_valid",
+        "UPDATE scenario_cards SET start_stage_code = 'testing', start_state = 'x'",
+    ),
+    (
+        "ck_scenario_cards_start_position_complete",
+        "UPDATE scenario_cards SET start_stage_code = 'testing', start_state = NULL",
+    ),
     ("ck_scenario_card_work_squares_positive", "UPDATE scenario_card_work SET squares = 0"),
     ("ck_scenario_events_day_positive", "UPDATE scenario_events SET day = 0"),
     ("ck_scenario_events_effect_valid", "UPDATE scenario_events SET effect = 'x'"),
@@ -448,6 +456,14 @@ INVALID_STATEMENTS = [
     ),
     ("ck_game_sessions_current_day_non_negative", "UPDATE game_sessions SET current_day = -1"),
     ("ck_game_sessions_help_opened_non_negative", "UPDATE game_sessions SET help_opened = -1"),
+    (
+        "ck_game_sessions_emergency_penalty_non_negative",
+        "UPDATE game_sessions SET emergency_penalty = -1",
+    ),
+    (
+        "ck_game_sessions_wip_switched_on_day_positive",
+        "UPDATE game_sessions SET wip_switched_on_day = 0",
+    ),
     (
         "ck_game_sessions_finished_after_started",
         "UPDATE game_sessions SET started_at = NULL, finished_at = now()",
@@ -560,7 +576,7 @@ def test_every_check_constraint_has_a_test(db: Session) -> None:
     ).all()
     source = Path(__file__).read_text(encoding="utf-8")
 
-    assert len(rows) >= 47
+    assert len(rows) >= 51
     untested = [
         row.conname
         for row in rows

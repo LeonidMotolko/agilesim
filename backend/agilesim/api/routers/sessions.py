@@ -19,6 +19,7 @@ from agilesim.schemas.sessions import (
     RejoinRequest,
     SessionCreate,
     SessionOut,
+    SessionSettingsUpdate,
     TeamAssignment,
     TeamCreate,
     TeamOut,
@@ -34,7 +35,13 @@ def create_session(
 ) -> SessionOut:
     """Create a Startup Flow session; the response carries the join code for the players."""
     game = service.create(
-        facilitator.id, body.name, body.lead_time_convention, body.cycle_time_definition
+        facilitator.id,
+        body.name,
+        body.lead_time_convention,
+        body.cycle_time_definition,
+        emergency_penalty=body.emergency_penalty,
+        dev_bonus_capped=body.dev_bonus_capped,
+        ai_free_text=body.ai_free_text,
     )
     return SessionOut.model_validate(game)
 
@@ -118,6 +125,18 @@ def assign_team(
     """The facilitator puts a participant into a team or moves them (US-03)."""
     participant = service.assign_team(session_id, facilitator.id, participant_id, body.team_id)
     return ParticipantOut.model_validate(participant)
+
+
+@router.patch("/sessions/{session_id}/settings")
+def update_settings(
+    session_id: uuid.UUID,
+    body: SessionSettingsUpdate,
+    facilitator: CurrentFacilitator,
+    service: SessionServiceDep,
+) -> SessionOut:
+    """Change a setting during the game: the AI opt-in for typed text (US-23)."""
+    game = service.update_settings(session_id, facilitator.id, ai_free_text=body.ai_free_text)
+    return SessionOut.model_validate(game)
 
 
 @router.post("/sessions/{session_id}/timer")

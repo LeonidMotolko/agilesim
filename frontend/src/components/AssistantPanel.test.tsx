@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
 import { ApiError } from "../services/http";
-import type { AssistantStatus, RetroDraft } from "../types/api";
+import type { AiDraft, AssistantStatus, GameEvent, RetroDraft } from "../types/api";
 import {
   AssistantPanel,
   DAY_SUMMARY_PROMPT,
@@ -19,6 +19,7 @@ vi.mock("../services/api", () => ({
     proposeEvent: vi.fn(),
     retroDraft: vi.fn(),
     reviewDraft: vi.fn(),
+    updateSettings: vi.fn(),
   },
 }));
 
@@ -47,10 +48,57 @@ const DRAFT: RetroDraft = {
   verified: false,
   unverified_numbers: [42],
   model: "claude-sonnet-5-5",
+  source: "ai",
+  fallback_reason: null,
 };
 
-function renderPanel(status: "lobby" | "running" | "finished" = "running") {
-  return render(<AssistantPanel sessionId="s1" status={status} teams={TEAMS} />);
+const SCHEDULED: GameEvent = {
+  id: "e3",
+  day: 3,
+  title: "Integration error",
+  description: "The best card in Development is blocked.",
+  source: "template",
+  status: "proposed",
+  effect: "block_top_card",
+  effect_amount: null,
+  applied_at: null,
+};
+
+function reviewed(status: "approved" | "rejected", kind: AiDraft["kind"] = "retro_feedback") {
+  return {
+    id: "d1",
+    kind,
+    team_id: "t2",
+    content: "{}",
+    model: "claude-sonnet-5-5",
+    status,
+    created_at: "2026-12-03T10:00:00Z",
+    reviewed_at: "2026-12-03T10:01:00Z",
+  } satisfies AiDraft;
+}
+
+function renderPanel(
+  status: "lobby" | "running" | "finished" = "running",
+  {
+    aiFreeText = true,
+    scheduledEvent = SCHEDULED,
+    onSessionChanged = vi.fn(),
+  }: {
+    aiFreeText?: boolean;
+    scheduledEvent?: GameEvent | null;
+    onSessionChanged?: () => void;
+  } = {},
+) {
+  return render(
+    <AssistantPanel
+      sessionId="s1"
+      status={status}
+      teams={TEAMS}
+      aiFreeText={aiFreeText}
+      scheduledEvent={scheduledEvent}
+      onSessionChanged={onSessionChanged}
+    />,
+  );
 }
 
 describe("AssistantPanel", () => {
@@ -60,6 +108,7 @@ describe("AssistantPanel", () => {
     vi.mocked(api.proposeEvent).mockReset();
     vi.mocked(api.retroDraft).mockReset();
     vi.mocked(api.reviewDraft).mockReset();
+    vi.mocked(api.updateSettings).mockReset();
   });
 
   it("says that the assistant is off when the server has no key", async () => {
@@ -154,66 +203,152 @@ describe("AssistantPanel", () => {
     expect(box).toHaveValue("Hello");
   });
 
-  it("proposes an event that waits in the Events panel", async () => {
+  it("words today's scheduled event and approves the edited text (US-24)", async () => {
+    const onSessionChanged = vi.fn();
     vi.mocked(api.proposeEvent).mockResolvedValue({
-      event: {
-        id: "e1",
-        day: 3,
-        title: "Investor call",
-        description: "Finish one card before lunch.",
-        source: "ai",
-        status: "proposed",
-        effect: null,
-        effect_amount: null,
-        applied_at: null,
-      },
-      reason: "Five cards are in Analysis.",
-      draft_id: "d0",
+      event: SCHEDULED,
+      title: "The build breaks",
+      description: "Your best Development card is blocked until 3 points free it.",
+      action: "block_top_card",
+      affected: [
+        { team_id: "t1", team_name: "Rockets", cards: [104] },
+        { team_id: "t2", team_name: "Comets", cards: [] },
+      ],
+      reason: "Development is the busiest column.",
+      draft_id: "d7",
       model: "claude-haiku-5-5",
     });
-    renderPanel();
+    vi.mocked(api.reviewDraft).mockResolvedValue(reviewed("approved", "event"));
+    renderPanel("running", { onSessionChanged });
 
     fireEvent.change(await screen.findByLabelText("Your wish (optional)"), {
       target: { value: "about focus" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Propose an event" }));
+    fireEvent.click(screen.getByRole("button", { name: "Propose event text" }));
 
-    expect(await screen.findByText("Investor call")).toBeInTheDocument();
-    expect(screen.getByText("Why: Five cards are in Analysis.")).toBeInTheDocument();
+    const title = await screen.findByLabelText("Title");
+    expect(title).toHaveValue("The build breaks");
+    expect(screen.getByText("Rockets: ID-104")).toBeInTheDocument();
+    expect(screen.getByText("Comets: no card")).toBeInTheDocument();
+    expect(screen.getByText("Why: Development is the busiest column.")).toBeInTheDocument();
     expect(api.proposeEvent).toHaveBeenCalledWith("s1", "about focus");
+
+    fireEvent.change(title, { target: { value: "Broken build" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve the text" }));
+
+    expect(await screen.findByText(/Apply it in Events/)).toBeInTheDocument();
+    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d7", {
+      approve: true,
+      title: "Broken build",
+      description: "Your best Development card is blocked until 3 points free it.",
+    });
+    expect(onSessionChanged).toHaveBeenCalled();
+  });
+
+  it("offers the event text only while a scheduled event of today waits", async () => {
+    renderPanel("running", { scheduledEvent: null });
+
+    expect(await screen.findByLabelText("Message to the assistant")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose event text" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the chat off until the facilitator opts in to send typed text (US-23)", async () => {
+    const onSessionChanged = vi.fn();
+    vi.mocked(api.updateSettings).mockResolvedValue({} as never);
+    renderPanel("running", { aiFreeText: false, onSessionChanged });
+
+    expect(await screen.findByLabelText("Message to the assistant")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Summary of the day" })).toBeDisabled();
+    expect(screen.getByLabelText("Your wish (optional)")).toBeDisabled();
+    const optIn = screen.getByRole("checkbox", { name: "Send my typed text to the AI" });
+    expect(optIn).not.toBeChecked();
+    fireEvent.click(optIn);
+
+    await waitFor(() => expect(onSessionChanged).toHaveBeenCalled());
+    expect(api.updateSettings).toHaveBeenCalledWith("s1", { ai_free_text: true });
+    expect(api.assistantChat).not.toHaveBeenCalled();
   });
 
   it("drafts retrospective feedback, warns about unchecked numbers and records the review", async () => {
     vi.mocked(api.retroDraft).mockResolvedValue(DRAFT);
-    vi.mocked(api.reviewDraft).mockResolvedValue({
-      id: "d1",
-      kind: "retro_feedback",
-      team_id: "t2",
-      content: "{}",
-      model: "claude-sonnet-5-5",
-      status: "approved",
-      created_at: "2026-12-03T10:00:00Z",
-      reviewed_at: "2026-12-03T10:01:00Z",
-    });
+    vi.mocked(api.reviewDraft).mockResolvedValue(reviewed("approved"));
     renderPanel("finished");
 
     fireEvent.change(await screen.findByLabelText("Team"), { target: { value: "t2" } });
     fireEvent.click(screen.getByRole("button", { name: "Draft feedback" }));
 
-    expect(await screen.findByText("Comets finished 3 cards.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Summary")).toHaveValue("Comets finished 3 cards.");
     expect(screen.getByRole("status")).toHaveTextContent("42");
     expect(api.retroDraft).toHaveBeenCalledWith("s1", "t2");
 
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(screen.getByText("Draft approved")).toBeInTheDocument());
-    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d1", true);
+    await waitFor(() => expect(screen.getByText(/Draft approved/)).toBeInTheDocument());
+    // Not edited: the draft is approved as it is.
+    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d1", { approve: true });
+  });
+
+  it("sends the edited retrospective and shows why edited numbers were refused", async () => {
+    vi.mocked(api.retroDraft).mockResolvedValue({
+      ...DRAFT,
+      verified: true,
+      unverified_numbers: [],
+    });
+    vi.mocked(api.reviewDraft).mockRejectedValue(
+      new ApiError(422, "rule_violation", "These numbers do not match the game data: 5 cards"),
+    );
+    renderPanel("finished");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Draft feedback" }));
+    fireEvent.change(await screen.findByLabelText("Summary"), {
+      target: { value: "Rockets finished 5 cards." },
+    });
+    fireEvent.change(screen.getByLabelText(/What went well/), {
+      target: { value: "Fast flow\n\nGood focus" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("5 cards");
+    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d1", {
+      approve: true,
+      content: {
+        summary: "Rockets finished 5 cards.",
+        went_well: ["Fast flow", "Good focus"],
+        to_improve: ["Too many cards in Analysis."],
+        experiments: ["Keep Analysis at 2 cards."],
+      },
+    });
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("offers the template retrospective even without the AI on the server", async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue({
+      enabled: false,
+      chat_model: null,
+      fast_model: null,
+      tools: [],
+    });
+    vi.mocked(api.retroDraft).mockResolvedValue({
+      ...DRAFT,
+      verified: true,
+      unverified_numbers: [],
+      model: "template",
+      source: "template",
+      fallback_reason: "The AI assistant is not configured",
+    });
+    renderPanel("finished");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Draft feedback" }));
+
+    expect(await screen.findByText("Template text")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("The AI assistant is not configured");
+    expect(screen.queryByText(/No mismatch found/)).not.toBeInTheDocument();
   });
 
   it("does not offer events or retrospectives before the game starts", async () => {
     renderPanel("lobby");
 
     expect(await screen.findByLabelText("Message to the assistant")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Propose an event" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Propose event text" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Draft feedback" })).not.toBeInTheDocument();
   });
 });

@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     # cards yet. For hosts where nobody can run a SQL script by hand; see ``agilesim.db.migrate``.
     load_demo_data: bool = False
     demo_data_file: Path = Path("db/demo/demo_data.sql")
+    # Load the scenario's catalogue (18 backlog cards, the emergency card, the start board) once,
+    # when the database has no cards yet. On by default: a game cannot start without it.
+    load_backlog: bool = True
+    backlog_file: Path = Path("db/demo/backlog.sql")
+    # E-mails of the facilitators who may use the administration pages (US-28), comma-separated
+    # in AGILESIM_ADMIN_EMAILS. Nobody is an administrator by default.
+    admin_emails: str = ""
 
     # AI assistant (docs/ai-assistant.md). Without a key the assistant is switched off and the
     # game works as before. The key lives only in the environment (Render), never in the code.
@@ -41,6 +48,9 @@ class Settings(BaseSettings):
     assistant_chat_model: str = "claude-sonnet-5-5"
     assistant_fast_model: str = "claude-haiku-5-5"
     assistant_timeout_seconds: float = 45.0
+    # US-23: when the AI has not answered the retrospective draft within this time, a template
+    # text filled from the metrics is offered instead.
+    assistant_retro_timeout_seconds: float = 10.0
     assistant_max_tool_rounds: int = 6
     # Requests per facilitator in a sliding window: protects the budget and the provider limits.
     assistant_rate_limit: int = 30
@@ -54,6 +64,10 @@ class Settings(BaseSettings):
         return self.anthropic_api_key is not None and bool(
             self.anthropic_api_key.get_secret_value().strip()
         )
+
+    def is_admin(self, email: str) -> bool:
+        allowed = {item.strip().lower() for item in self.admin_emails.split(",") if item.strip()}
+        return email.strip().lower() in allowed
 
     @property
     def access_token_ttl(self) -> timedelta:

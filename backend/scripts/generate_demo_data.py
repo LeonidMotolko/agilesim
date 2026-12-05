@@ -1,13 +1,18 @@
-"""Generate ``demo_data.sql``: a played Startup Flow session for demonstrations.
+"""Generate ``demo_data.sql`` (a played Startup Flow session) and ``backlog.sql`` (the catalogue).
 
 The script plays the eight days of the scenario for two teams with a seeded random number
 generator and writes plain SQL, so the result is the same on every run and can be reviewed in
 Git. It needs only the Python standard library:
 
     python backend/scripts/generate_demo_data.py > db/demo/demo_data.sql
+    python backend/scripts/generate_demo_data.py --backlog > db/demo/backlog.sql
+
+``backlog.sql`` holds only the scenario's cards (with the start board) and is loaded in every
+environment; ``demo_data.sql`` adds the demo sessions for local runs and CI.
 
 Rules it follows (scenario "Startup Flow"):
 
+* the start board (Q20): ID-101 starts in Testing and ID-102 in Development on day 1;
 * day 1 pulls the five most valuable cards, day 2 (marketing push) ID-107, ID-108 and ID-106 if
   it is still in the backlog;
 * three dice per day (Analysis, Development, Testing); points go to the cards of the stage,
@@ -15,17 +20,18 @@ Rules it follows (scenario "Startup Flow"):
 * days 1-4 have no WIP limits, days 5-8 use Analysis 2, Development 3, Testing 2;
 * day 3 blocks the most valuable Development card, 3 full Development points remove the block;
 * day 6: team Beta spends its Development roll on refactoring and gets +1 on later rolls;
-* day 7: the emergency card enters the board outside the limits and takes all dice first.
+* day 7: the emergency card enters Analysis (ready) outside the limits and takes all dice.
 
-The backlog cards are illustrative: only the values of cards 102, 104, 105, 106, 115 and 116
-come from the analysis document; the other values, all titles and all work squares are
-placeholders until the course backlog is loaded.
+Card values: 101, 102, 104, 105, 106, 115, 116 and 118 come from the supervisor's logging table
+(BA 1.1.2, A.2, Q13). The other values, all titles and all work squares are illustrative: the
+table does not record them (the physical cards do).
 """
 
 from __future__ import annotations
 
 import hashlib
 import random
+import sys
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -47,7 +53,7 @@ DEMO_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$ZGVtb3NhbHRkZW1v$ZGVtb2RlbW
 
 # number: (title, value)
 BACKLOG: dict[int, tuple[str, int]] = {
-    101: ("Landing page copy", 30),
+    101: ("Landing page copy", 20),
     102: ("Founder profile page", 40),
     103: ("E-mail confirmation", 50),
     104: ("Pitch deck upload", 100),
@@ -64,8 +70,10 @@ BACKLOG: dict[int, tuple[str, int]] = {
     115: ("Payment of the participation fee", 110),
     116: ("Mentor booking", 85),
     117: ("Progress report", 75),
-    118: ("Footer links", 10),
+    118: ("Footer links", 20),
 }
+# The supervisor's start board (Q20): these cards begin the game in a column, not the backlog.
+START_BOARD: dict[int, str] = {101: "testing", 102: "development"}
 EMERGENCY = ("Emergency: the registration form is down", 0)
 
 
@@ -162,6 +170,7 @@ class Team:
         *,
         by_facilitator: bool = False,
         comment: str | None = None,
+        by_system: bool = False,
     ) -> None:
         entering = not card.on_board and card.is_emergency
         if entering:
@@ -175,7 +184,7 @@ class Team:
                 None if entering else card.state,
                 stage,
                 state,
-                None if by_facilitator else self.member(),
+                None if by_facilitator or by_system else self.member(),
                 uid("facilitator") if by_facilitator else None,
                 uid("move", self.name, len(self.spends), sum(map(len, self.movements))),
                 comment is not None,
@@ -249,6 +258,9 @@ class Team:
 
     def play_day(self, day: int) -> None:
         self.day, self.tick = day, 0
+        if day == 1:
+            for number, stage in START_BOARD.items():
+                self.move(self.cards[number], stage, "in_progress", by_system=True)
         # Cards that waited in "ready" move on first (pull from the right side of the board).
         for stage in ("development", "analysis"):
             for card in self.in_stage(stage, "ready"):
@@ -271,7 +283,7 @@ class Team:
             )
             pool[stage] = value
         if self.refactored:
-            pool["development"] = min(6, pool["development"] + 1)
+            pool["development"] += 1  # a 6 counts as 7 (US-14, BA default without the cap)
 
         if day == 6 and self.name == "Beta":
             # Technical debt: the whole Development roll goes to refactoring.
@@ -279,9 +291,9 @@ class Team:
             self.refactored = True
 
         if day == 7:
-            self.move(
-                self.cards[EMERGENCY_NUMBER], "development", "in_progress", by_facilitator=True
-            )
+            # The event puts the card into Analysis; it has no Analysis work, so it is ready.
+            self.move(self.cards[EMERGENCY_NUMBER], "analysis", "ready", by_system=True)
+            self.advance(self.cards[EMERGENCY_NUMBER])
         emergency = self.cards[EMERGENCY_NUMBER]
         for stage in ("analysis", "development", "testing"):
             # All dice go to the emergency card while it is open.
@@ -328,7 +340,8 @@ class Team:
                 self.corrected = True
 
 
-def build() -> str:
+def make_work() -> dict[int, dict[str, int]]:
+    """Work squares per card and stage (illustrative, seeded); none before a start column."""
     rng = random.Random(SEED)
     work = {
         number: {
@@ -338,8 +351,81 @@ def build() -> str:
         }
         for number in BACKLOG
     }
+    for number, start in START_BOARD.items():
+        position = WORK_STAGES.index(start)
+        work[number] = {stage: work[number][stage] for stage in WORK_STAGES[position:]}
     work[EMERGENCY_NUMBER] = {"development": 3, "testing": 2}
+    return work
 
+
+def catalogue(work: dict[int, dict[str, int]]) -> list[str]:
+    """The SQL of the scenario's cards, start positions and work squares (idempotent)."""
+    out: list[str] = []
+    emit = out.append
+    emit("CREATE TEMPORARY TABLE demo_scenario ON COMMIT DROP AS")
+    emit("SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1;")
+    emit("CREATE TEMPORARY TABLE demo_stage ON COMMIT DROP AS")
+    emit("SELECT st.code, st.id")
+    emit("  FROM scenario_stages st JOIN demo_scenario s ON s.id = st.scenario_id;")
+    emit("")
+    emit("-- Backlog cards (values from the logging table where it has them, see the generator),")
+    emit("-- the start board (ID-101 in Testing, ID-102 in Development) and the emergency card.")
+    emit("INSERT INTO scenario_cards (scenario_id, number, title, value, is_emergency,")
+    emit("                            start_stage_code, start_state)")
+    emit("SELECT s.id, v.number, v.title, v.value, v.is_emergency, v.start_stage, v.start_state")
+    emit("  FROM demo_scenario s,")
+    emit("       (VALUES")
+    card_rows = [
+        row(
+            number,
+            title,
+            value,
+            False,
+            START_BOARD.get(number),
+            "in_progress" if number in START_BOARD else None,
+        )
+        for number, (title, value) in BACKLOG.items()
+    ]
+    card_rows.append(row(EMERGENCY_NUMBER, EMERGENCY[0], EMERGENCY[1], True, None, None))
+    emit(",\n".join("          " + line for line in card_rows))
+    emit("       ) AS v(number, title, value, is_emergency, start_stage, start_state)")
+    emit("ON CONFLICT ON CONSTRAINT uq_scenario_cards_number DO NOTHING;")
+    emit("")
+    emit("INSERT INTO scenario_card_work (scenario_card_id, stage_id, scenario_id, squares)")
+    emit("SELECT sc.id, st.id, sc.scenario_id, v.squares")
+    emit("  FROM (VALUES")
+    emit(
+        ",\n".join(
+            "          " + row(number, stage, squares)
+            for number, stages in work.items()
+            for stage, squares in stages.items()
+        )
+    )
+    emit("       ) AS v(number, stage, squares)")
+    emit("  JOIN demo_scenario s ON true")
+    emit("  JOIN scenario_cards sc ON sc.scenario_id = s.id AND sc.number = v.number")
+    emit("  JOIN demo_stage st ON st.code = v.stage")
+    emit("ON CONFLICT DO NOTHING;")
+    emit("")
+    return out
+
+
+def build_backlog() -> str:
+    """``backlog.sql``: only the catalogue, for every environment."""
+    out = [
+        "-- The Startup Flow catalogue: 18 backlog cards, the start board and the emergency card.",
+        "-- GENERATED by backend/scripts/generate_demo_data.py --backlog - do not edit by hand.",
+        "-- Run as the schema owner after the migrations; running it again changes nothing.",
+        "BEGIN;",
+        "",
+        *catalogue(make_work()),
+        "COMMIT;",
+    ]
+    return "\n".join(out) + "\n"
+
+
+def build() -> str:
+    work = make_work()
     teams = [
         Team("Alpha", ["Anna", "Boris", "Clara"], work),
         Team("Beta", ["Dmitri", "Eva", "Felix"], work),
@@ -364,40 +450,7 @@ def build() -> str:
     emit("DELETE FROM game_sessions WHERE join_code IN ('DEMO01', 'DEMO02');")
     emit(f"DELETE FROM facilitators WHERE email = {quote(FACILITATOR_EMAIL)};")
     emit("")
-    emit("CREATE TEMPORARY TABLE demo_scenario ON COMMIT DROP AS")
-    emit("SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1;")
-    emit("CREATE TEMPORARY TABLE demo_stage ON COMMIT DROP AS")
-    emit("SELECT st.code, st.id")
-    emit("  FROM scenario_stages st JOIN demo_scenario s ON s.id = st.scenario_id;")
-    emit("")
-
-    emit("-- Backlog cards (illustrative values, see the generator) and the emergency card.")
-    emit("INSERT INTO scenario_cards (scenario_id, number, title, value, is_emergency)")
-    emit("SELECT s.id, v.number, v.title, v.value, v.is_emergency")
-    emit("  FROM demo_scenario s,")
-    emit("       (VALUES")
-    card_rows = [row(number, title, value, False) for number, (title, value) in BACKLOG.items()]
-    card_rows.append(row(EMERGENCY_NUMBER, EMERGENCY[0], EMERGENCY[1], True))
-    emit(",\n".join("          " + line for line in card_rows))
-    emit("       ) AS v(number, title, value, is_emergency)")
-    emit("ON CONFLICT ON CONSTRAINT uq_scenario_cards_number DO NOTHING;")
-    emit("")
-    emit("INSERT INTO scenario_card_work (scenario_card_id, stage_id, scenario_id, squares)")
-    emit("SELECT sc.id, st.id, sc.scenario_id, v.squares")
-    emit("  FROM (VALUES")
-    emit(
-        ",\n".join(
-            "          " + row(number, stage, squares)
-            for number, stages in work.items()
-            for stage, squares in stages.items()
-        )
-    )
-    emit("       ) AS v(number, stage, squares)")
-    emit("  JOIN demo_scenario s ON true")
-    emit("  JOIN scenario_cards sc ON sc.scenario_id = s.id AND sc.number = v.number")
-    emit("  JOIN demo_stage st ON st.code = v.stage")
-    emit("ON CONFLICT DO NOTHING;")
-    emit("")
+    out.extend(catalogue(work))
 
     emit("-- Accounts and sessions.")
     emit("INSERT INTO facilitators (id, email, display_name, password_hash) VALUES")
@@ -673,4 +726,4 @@ def build() -> str:
 
 
 if __name__ == "__main__":
-    print(build(), end="")
+    print(build_backlog() if "--backlog" in sys.argv[1:] else build(), end="")

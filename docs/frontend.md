@@ -14,7 +14,7 @@ Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 | Choice | Why |
 | --- | --- |
 | **React 19** with function components and hooks | Component model fits the board (columns, cards, dice, panels). Hooks give reusable behaviour (`useAsync`, `useAction`) without a class hierarchy. The author knows it best, which lowers risk in a one-person project. |
-| **TypeScript** (strict) | The API has about 20 endpoints and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
+| **TypeScript** (strict) | The API has 57 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
 | **Vite 7** | Fast dev server with a built-in proxy for `/api` (no CORS in development), production build in seconds. |
 | **React Router 7** | Declarative routes, nested layouts and route guards (`RequireAuth`) with the standard library of the React ecosystem. |
 | **Context + hooks, no Redux** | The only global state is "who is signed in". Everything else is data of one page and is loaded where it is shown. Redux would add code without removing any. See [State](#state-management). |
@@ -36,11 +36,13 @@ flowchart TD
     subgraph Components["components/ — reusable, mostly presentational"]
       Layout --- RequireAuth --- ErrorBoundary --- Toasts
       BoardView --- Dice --- DayStrip --- SortableTable
-      TeamsPanel --- EventsPanel --- ResultsPanel --- TeamBoardViewer --- AssistantPanel
-      FormField --- ErrorBanner --- LoadingState
+      TeamsPanel --- ParticipantsPanel --- EventsPanel --- ResultsPanel --- RoundsPanel
+      TeamBoardViewer --- AssistantPanel --- StepBar --- CloseDayCheck --- DayTimer
+      FormField --- ErrorBanner --- LoadingState --- ApiStatus
     end
     subgraph Hooks["hooks/ and state/ — behaviour"]
-      useAsync["useAsync (load + poll)"] --- useAction["useAction (busy + error)"]
+      useAsync["useAsync (load + reload on change)"] --- useAction["useAction (busy + error)"]
+      useVersion["useVersion (asks for the version every 1 s)"]
       AuthContext["AuthContext (who is signed in)"]
     end
     subgraph Services["services/ and utils/ — no React"]
@@ -75,7 +77,8 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/register` | `RegisterPage` | public | Create a facilitator account |
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
 | `/sessions` | `SessionsPage` | facilitator | List and create game sessions |
-| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on or off from day 4. The step bar (`StepBar`) says what to do now, disables "Close day" while the event of the day waits, and opens the rule of the step. |
+| `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions (US-28) |
+| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on from day 4; from day 5 they stay on (US-15). The step bar (`StepBar`) says what to do now, disables "Close day" while the event of the day waits, and opens the rule of the step. |
 | `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day |
 | `*` | `NotFoundPage` | public | Unknown address |
 
@@ -88,7 +91,7 @@ role it shows "You do not have access to this page." (the client side of HTTP 40
 | Kind | Where | Example |
 | --- | --- | --- |
 | **Global** | `AuthContext` (+ `localStorage` through `authStorage.ts`) | Token, role, player, rejoin token. Survives a page reload. |
-| **Server data** | `useAsync` in the page that shows it | Session, teams, board, events, results. Reloaded after an action and by polling every 3–5 s (the board every 3 s). |
+| **Server data** | `useAsync` in the page that shows it | Session, teams, board, events, results. Reloaded after an action and when the server's version of the data changes (see Live updates). |
 | **Local** | `useState` in the component | Form fields, which table column is sorted, the search text |
 
 **Why no Redux or Zustand:** the data of one screen is not needed by another. Two screens never
@@ -96,9 +99,18 @@ edit the same object at once, and polling keeps each screen fresh. A store would
 server data into a second place and then need synchronising. The one thing every screen needs,
 the signed-in user, is a few lines of Context.
 
-**Live updates:** the board is shared by a team's players and watched by the facilitator, so
-pages poll (`useAsync(load, { pollMs })`). Polling is silent: it does not flash a loading
-state. Requests are cancelled with `AbortController` when the page closes.
+**Live updates (US-04, US-21):** the board is shared by a team's players and watched by the
+facilitator. `useVersion` asks `GET /teams/{id}/version` (player page) or
+`GET /sessions/{id}/version` (facilitator page) every second (`VERSION_POLL_MS`). The answer is a
+short string that database triggers change whenever something visible changes (migration 0013).
+The page passes it to `useAsync` as `refreshKey`, so the data is fetched again only after a
+change, plus a slow safety reload every 15 s (`SAFETY_POLL_MS`). A change therefore appears
+within about one second plus one request, which meets the BA target of 2 s in principle; there
+is no load test in CI; `backend/scripts/load_test.py` measures it with 36 users against a
+deployment. This is a stated deviation from the BA
+architecture, which planned a WebSocket channel: polling a version needs no extra server
+process and works through the free host's proxy. Polling is silent: it does not flash a
+loading state. Requests are cancelled with `AbortController` when the page closes.
 
 ## API client
 
@@ -113,8 +125,9 @@ state. Requests are cancelled with `AbortController` when the page closes.
 
 | Function | Endpoint |
 | --- | --- |
-| `register`, `login` | `POST /auth/register`, `POST /auth/login` |
-| `listSessions`, `createSession`, `getSession` | `GET/POST /sessions`, `GET /sessions/{id}` |
+| `register`, `login`, `authMe` | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (`is_admin`) |
+| `listSessions`, `createSession`, `getSession`, `updateSettings` | `GET/POST /sessions`, `GET /sessions/{id}`, `PATCH /sessions/{id}/settings` (the AI opt-in) |
+| `sessionVersion`, `teamVersion`, `dashboard` | `GET /sessions/{id}/version`, `GET /teams/{id}/version` (live updates), `GET /sessions/{id}/dashboard` (all teams, US-21) |
 | `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams`, `GET /join/{code}/teams` |
 | `join`, `rejoin` | `POST /join`, `POST /rejoin` |
 | `listParticipants`, `assignTeam`, `me` | `GET /sessions/{id}/participants`, `PUT …/participants/{pid}/team` (US-03), `GET /participants/me` (a waiting player learns the team) |
@@ -124,16 +137,20 @@ state. Requests are cancelled with `AbortController` when the page closes.
 | `step`, `openHelp` | `GET /sessions/{id}/step` (the step bar, US-32), `POST …/help` (counts a help opening) |
 | `rounds` | `GET /sessions/{id}/rounds`: Retrospective 1 and both rounds side by side (US-22) |
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
-| `startGame`, `nextDay`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/next-day` (`skip_events`), `…/wip-limits`, `GET …/results` |
+| `startGame`, `nextDay`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/next-day` (`dismiss_event_ids`: only the events the facilitator saw are dismissed), `…/wip-limits`, `GET …/results` |
+| `mySurvey`, `answerSurvey`, `surveyResults`, `exportSurvey` | `GET/POST /participants/me/survey`, `GET /sessions/{id}/survey`, `…/survey.csv` (US-25) |
 | `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events`, `…/events/{id}/apply`, `…/dismiss` |
-| `board`, `flow` | `GET /teams/{id}/board`, `GET /teams/{id}/flow` |
-| `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend`, `…/cards/{card}/move` |
-| `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal`, `…/retro`, `…/drafts/{draft}/review` ([ai-assistant.md](ai-assistant.md)) |
+| `board`, `flow`, `teamFeedback` | `GET /teams/{id}/board`, `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback) |
+| `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend` (`help: true` for help to another stage), `…/cards/{card}/move` |
+| `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal`, `…/retro`, `…/drafts/{draft}/review` (with the edited text) ([ai-assistant.md](ai-assistant.md)) |
+| `adminFacilitators`, `setFacilitatorActive`, `adminSessions`, `adminParticipants`, `deleteParticipant`, `deleteSession` | `GET /admin/facilitators`, `PUT …/{id}/active`, `GET /admin/sessions`, `GET /admin/sessions/{id}/participants`, `DELETE /admin/participants/{id}`, `DELETE /admin/sessions/{id}` (US-28) |
 
 - Responses are typed in `src/types/api.ts` (mirrors the backend schemas).
 - Moves and spends carry a client-made `request_id` (`newRequestId()`); the server ignores a
   repeated id, so a double click or a retry cannot play a turn twice.
-- The full, always current API description is the backend's OpenAPI page at `/docs`.
+- The full, always current API description is the backend's OpenAPI page: `/api/docs` on the
+  live site and in the all-in-one image, `http://localhost:8000/docs` when the backend runs on
+  its own.
 - No secrets in code: the base path is `/api/v1`, and the token is only in `localStorage`
   after sign-in.
 
@@ -147,12 +164,22 @@ flowchart LR
     B --> C[Sessions list]
     C -->|create| D[Session page: join code]
     D -->|add teams| D
-    D -->|Start game| E[Day 1 running]
-    E -->|apply or dismiss events| E
-    E -->|Next day| E
-    E -->|watch team boards| E
-    E -->|after day 8| F[Game over: results table]
+    D -->|put waiting players into teams| D
+    D -->|Start game| E[Day 1: start board, five cards pulled]
+    E -->|step bar: confirm the event of the day| E
+    E -->|day 4 or 5: switch on the WIP limits| E
+    E -->|pause / resume, timer, correction| E
+    E -->|dashboard of all teams, one team's board| E
+    E -->|Close day| E
+    E -->|after day 4: Retrospective 1 rounds| E
+    E -->|after day 8| F[Game over: results, rounds, export, survey, AI feedback]
 ```
+
+The step bar names the next action: "Day N: confirm the event", "Day N: switch on the WIP
+limits", "Day N: pull cards, then roll the dice", "Close day N", "Game paused". After the start,
+only a player without a team can be put into a team ("Players change teams only in the lobby").
+Facilitators listed in `AGILESIM_ADMIN_EMAILS` also see the administration screen (US-28):
+accounts on or off, delete a participant's data, delete a finished session.
 
 ### Player
 
@@ -161,12 +188,18 @@ flowchart LR
     A[Home] --> B[Join: code]
     B --> C[Pick team, name, consent]
     C --> D[Play page]
+    D -->|confidence survey before the game| D
+    D -->|wait while the event of the day is open| D
     D -->|roll the die for a stage| D
-    D -->|spend points on a card| D
-    D -->|move a finished card| D
-    D -->|day events appear| D
-    D -->|game over banner| E[Read-only board]
+    D -->|spend points on a card, or help another stage| D
+    D -->|move a finished card: drag or button| D
+    D -->|refactor on day 6| D
+    D -->|game over banner| E[Read-only board, survey after the game, approved feedback]
 ```
+
+While the event of the day waits or the game is paused, the player's dice, spend, move and
+refactor controls are disabled with the reason (`event_waiting`, `paused` in the board). On day 7
+a banner says "All dice go to the emergency card" (`emergency_open`).
 
 The server enforces all game rules (WIP limits, one roll per stage per day, help gives half
 points). The UI only disables controls that cannot work and shows the server's reason as a
@@ -220,7 +253,9 @@ unhandled UI errors).
 
 Unit and component tests (Vitest + Testing Library) sit next to the code, `*.test.ts(x)`:
 HTTP client (`http.test.ts`), error texts, validation, table sort and filter, `useAsync`,
-`Toasts`, `Dice`, `BoardView`, `SortableTable`, `LoginPage`, `PlayPage` helpers, `ApiStatus`.
+`Toasts`, `Dice`, `BoardView`, `SortableTable`, `LoginPage`, `PlayPage` helpers, `ApiStatus`,
+`AssistantPanel`, `CloseDayCheck`, `DayTimer`, `ParticipantsPanel`, `RoundsPanel`, `StepBar`,
+`TeamBoardViewer` and `App`. The current list and count are in the latest `frontend` CI run.
 End-to-end tests in a real browser are in `backend/tests/e2e/` and are described in
 [testing.md](testing.md).
 
@@ -231,7 +266,7 @@ frontend/
 ├── src/
 │   ├── pages/        one container per route (+ page tests)
 │   ├── components/   reusable UI (+ component tests)
-│   ├── hooks/        useAsync, useAction
+│   ├── hooks/        useAsync, useAction, useVersion
 │   ├── state/        AuthContext (global state)
 │   ├── services/     http.ts, api.ts, authStorage.ts (no React)
 │   ├── types/        API types

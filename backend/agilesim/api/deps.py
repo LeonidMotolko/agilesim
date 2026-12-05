@@ -16,13 +16,16 @@ from agilesim.config import Settings, get_settings
 from agilesim.core.constants import ROLE_FACILITATOR, ROLE_PARTICIPANT
 from agilesim.core.errors import ForbiddenError, UnauthorizedError
 from agilesim.core.security import decode_access_token
+from agilesim.db.models import Facilitator
 from agilesim.db.session import get_session
+from agilesim.services.admin import AdminService
 from agilesim.services.auth import AuthService
 from agilesim.services.events import EventService
 from agilesim.services.export import ExportService
 from agilesim.services.game import GameService
 from agilesim.services.sessions import SessionService
 from agilesim.services.steps import StepService
+from agilesim.services.survey import SurveyService
 
 bearer_scheme = HTTPBearer(
     auto_error=False, description="Access token from /v1/auth/login or /v1/join"
@@ -50,9 +53,16 @@ def get_principal(
     return Principal(id=subject, role=role)
 
 
-def require_facilitator(principal: Annotated[Principal, Depends(get_principal)]) -> Principal:
+def require_facilitator(
+    principal: Annotated[Principal, Depends(get_principal)], session: DbSession
+) -> Principal:
     if principal.role != ROLE_FACILITATOR:
         raise ForbiddenError("Only a facilitator can do this")
+    # US-28: an account the administrator switched off stops working at once, not only at its
+    # next sign-in.
+    facilitator = session.get(Facilitator, principal.id)
+    if facilitator is not None and not facilitator.is_active:
+        raise UnauthorizedError("This account is disabled")
     return principal
 
 
@@ -84,6 +94,14 @@ def get_export_service(session: DbSession) -> ExportService:
 
 def get_event_service(session: DbSession) -> EventService:
     return EventService(session)
+
+
+def get_admin_service(session: DbSession, settings: AppSettings) -> AdminService:
+    return AdminService(session, settings)
+
+
+def get_survey_service(session: DbSession) -> SurveyService:
+    return SurveyService(session)
 
 
 def get_llm_client(settings: AppSettings) -> LlmClient | None:
@@ -130,3 +148,5 @@ EventServiceDep = Annotated[EventService, Depends(get_event_service)]
 ExportServiceDep = Annotated[ExportService, Depends(get_export_service)]
 StepServiceDep = Annotated[StepService, Depends(get_step_service)]
 AssistantServiceDep = Annotated[AssistantService, Depends(get_assistant_service)]
+AdminServiceDep = Annotated[AdminService, Depends(get_admin_service)]
+SurveyServiceDep = Annotated[SurveyService, Depends(get_survey_service)]

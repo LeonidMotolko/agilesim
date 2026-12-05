@@ -52,6 +52,8 @@ def test_registering_the_same_email_twice_is_a_conflict(client: TestClient) -> N
         {"email": "not-an-email", "display_name": "A", "password": PASSWORD},
         {"email": "a@example.com", "display_name": "A", "password": "short"},
         {"email": "a@example.com", "display_name": "   ", "password": PASSWORD},
+        {"email": "a@example.com", "display_name": "An\x00na", "password": PASSWORD},
+        {"email": "a@example.com", "display_name": "Anna\nSmith", "password": PASSWORD},
         {"email": "a@example.com", "password": PASSWORD},
     ],
 )

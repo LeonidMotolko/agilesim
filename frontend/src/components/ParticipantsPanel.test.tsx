@@ -41,6 +41,24 @@ describe("ParticipantsPanel", () => {
     await waitFor(() => expect(api.assignTeam).toHaveBeenCalledWith("s1", "p2", "t2"));
   });
 
+  it("while the game runs, assigns only players without a team (M1)", async () => {
+    vi.mocked(api.listParticipants).mockResolvedValue([
+      person("p1", "Anna", "t1"),
+      person("p2", "Boris", null),
+    ]);
+    vi.mocked(api.assignTeam).mockResolvedValue(person("p2", "Boris", "t2"));
+    render(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign lobby={false} />);
+
+    expect(await screen.findByText("Alpha", { selector: ".participant-team" })).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Team of Anna" })).not.toBeInTheDocument();
+    expect(screen.getByText("Players change teams only in the lobby.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Team of Boris" }), {
+      target: { value: "t2" },
+    });
+
+    await waitFor(() => expect(api.assignTeam).toHaveBeenCalledWith("s1", "p2", "t2"));
+  });
+
   it("takes a participant out of a team and locks the choice after the game", async () => {
     vi.mocked(api.listParticipants).mockResolvedValue([person("p1", "Anna", "t1")]);
     vi.mocked(api.assignTeam).mockResolvedValue(person("p1", "Anna", null));

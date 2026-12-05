@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from agilesim.db.models import GameSession, ScenarioEvent
 from tests.api.conftest import register_facilitator
-from tests.api.test_game import EMERGENCY_NUMBER, Game, new_game
+from tests.api.test_game import EMERGENCY_NUMBER, SQUARES, Game, new_game
 
 pytestmark = pytest.mark.db
 
@@ -265,7 +265,19 @@ def test_critical_bug_adds_the_emergency_card_outside_the_wip_limit(
     assert card["is_emergency"] is True
     assert card["value"] == 0
     assert card["stage"] == "analysis"
-    assert card["state"] == "in_progress"
+    assert card["state"] == "ready"  # no Analysis work: it can move on at once (US-13)
+    assert game.board()["emergency_open"] is True
+
+
+def test_an_emergency_card_with_analysis_work_enters_in_progress(client: TestClient, db: Session):
+    game = new_game(
+        client, db, cards=BIG_BACKLOG, emergency=True, squares={EMERGENCY_NUMBER: SQUARES}
+    )
+    go_to_day(game, 7)
+
+    assert apply(client, game, event_with(client, game, "emergency_card")).status_code == 200
+
+    assert game.card(EMERGENCY_NUMBER)["state"] == "in_progress"
 
 
 def test_critical_bug_without_an_emergency_card_in_the_scenario_is_refused(

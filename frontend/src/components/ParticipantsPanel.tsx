@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 
+import { SAFETY_POLL_MS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -7,23 +8,31 @@ import type { Participant, Team } from "../types/api";
 import { ErrorBanner } from "./ErrorBanner";
 
 /**
- * Who joined and in which team (US-03). The facilitator puts a participant into a team or moves
- * them; the game starts only when nobody is left without a team.
+ * Who joined and in which team (US-03). In the lobby the facilitator puts a participant into a
+ * team or moves them; the game starts only when nobody is left without a team. While the game
+ * runs only a player without a team can be put into one (M1): the server refuses to move a
+ * player between teams with 409 "Players change teams only in the lobby".
  */
 export function ParticipantsPanel({
   sessionId,
   teams,
   canAssign,
+  lobby = true,
+  version,
 }: {
   sessionId: string;
   teams: Team[];
   canAssign: boolean;
+  /** False while the game runs: players who have a team keep it. */
+  lobby?: boolean;
+  /** The version of the session: the list is fetched again when it changes. */
+  version?: string | null;
 }) {
   const load = useCallback(
     (signal: AbortSignal) => api.listParticipants(sessionId, signal),
     [sessionId],
   );
-  const participants = useAsync(load, { pollMs: 4000 });
+  const participants = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
   const action = useAction();
   const list = participants.data ?? [];
   const withoutTeam = list.filter((participant) => participant.team_id === null).length;
@@ -45,28 +54,39 @@ export function ParticipantsPanel({
       {withoutTeam > 0 ? (
         <p className="banner banner-warning" role="status">
           {withoutTeam === 1 ? "1 participant has" : `${withoutTeam} participants have`} no team
-          yet: put them in a team before the start.
+          yet: {lobby ? "put them in a team before the start." : "put them in a team to play."}
         </p>
       ) : null}
+      {!lobby && canAssign && list.length > 0 ? (
+        <p className="hint">Players change teams only in the lobby.</p>
+      ) : null}
       <ul className="plain-list participants">
-        {list.map((participant) => (
-          <li key={participant.id} className="participant">
-            <span>{participant.display_name}</span>
-            <select
-              aria-label={`Team of ${participant.display_name}`}
-              value={participant.team_id ?? ""}
-              disabled={!canAssign || action.busy}
-              onChange={(event) => void assign(participant, event.target.value)}
-            >
-              <option value="">No team</option>
-              {teams.map((team) => (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                </option>
-              ))}
-            </select>
-          </li>
-        ))}
+        {list.map((participant) => {
+          const team = teams.find((item) => item.id === participant.team_id);
+          const fixed = !lobby && participant.team_id !== null;
+          return (
+            <li key={participant.id} className="participant">
+              <span>{participant.display_name}</span>
+              {fixed ? (
+                <span className="participant-team">{team?.name ?? "In a team"}</span>
+              ) : (
+                <select
+                  aria-label={`Team of ${participant.display_name}`}
+                  value={participant.team_id ?? ""}
+                  disabled={!canAssign || action.busy}
+                  onChange={(event) => void assign(participant, event.target.value)}
+                >
+                  <option value="">No team</option>
+                  {teams.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </li>
+          );
+        })}
       </ul>
       <ErrorBanner error={action.error} />
     </section>

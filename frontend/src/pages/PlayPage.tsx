@@ -7,12 +7,29 @@ import { DieTray } from "../components/Dice";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { LoadingState } from "../components/LoadingState";
 import { useToast } from "../components/Toasts";
-import { POLL_MS, WORK_STAGES, stageLabel } from "../constants";
+import {
+  HELP_MIN_POINTS,
+  POLL_MS,
+  SAFETY_POLL_MS,
+  SPEND_MAX,
+  VERSION_POLL_MS,
+  WORK_STAGES,
+  stageLabel,
+} from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
+import { useVersion } from "../hooks/useVersion";
 import { api } from "../services/api";
 import { useAuth } from "../state/AuthContext";
-import type { Board, Card, SpendResult, StageCode, WorkStage } from "../types/api";
+import type {
+  Board,
+  Card,
+  MySurvey,
+  SpendResult,
+  StageCode,
+  TeamFeedback,
+  WorkStage,
+} from "../types/api";
 import { describeError, newRequestId } from "../utils/errors";
 
 export function PlayPage() {
@@ -30,6 +47,7 @@ export function PlayPage() {
   }
   return (
     <TeamPlay
+      key={participant.team_id}
       teamId={participant.team_id}
       sessionId={participant.session_id}
       playerName={participant.display_name}
@@ -56,8 +74,113 @@ export function WaitingForTeam({ playerName }: { playerName: string }) {
       <p>Your facilitator is putting the players into teams. Your board opens here by itself.</p>
       <LoadingState label="Waiting for your team…" />
       <ErrorBanner error={me.error} />
+      <SurveyCard />
     </section>
   );
+}
+
+const CONFIDENCE = [1, 2, 3, 4, 5];
+
+/**
+ * The confidence question of the pilot (US-25): once before the end of the game ("pre") and
+ * once after it ("post"), from 1 (not at all) to 5 (very confident).
+ */
+export function SurveyCard({ refreshKey }: { refreshKey?: string | null }) {
+  const load = useCallback((signal: AbortSignal) => api.mySurvey(signal), []);
+  const survey = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey });
+  const action = useAction();
+  const [answered, setAnswered] = useState<MySurvey | null>(null);
+  const phase = survey.data?.open_phase ?? null;
+
+  const answer = async (confidence: number) => {
+    if (phase === null) {
+      return;
+    }
+    const result = await action.run(() => api.answerSurvey(phase, confidence));
+    if (result !== undefined) {
+      setAnswered(result);
+      await survey.reload();
+    }
+  };
+
+  if (phase === null) {
+    return answered !== null ? (
+      <p className="survey-thanks" role="status">
+        Thank you for your answer.
+      </p>
+    ) : null;
+  }
+  return (
+    <section className="panel survey" aria-labelledby="survey-title">
+      <h2 id="survey-title">How confident are you in Kanban?</h2>
+      <p className="hint">
+        {phase === "pre" ? "Before the game" : "After the game"}: 1 means not at all, 5 means very
+        confident. Your facilitator sees the answers under your name.
+      </p>
+      <div className="survey-scale" role="group" aria-label="Confidence from 1 to 5">
+        {CONFIDENCE.map((value) => (
+          <button
+            key={value}
+            type="button"
+            className="secondary"
+            aria-label={`${value} of 5`}
+            disabled={action.busy}
+            onClick={() => void answer(value)}
+          >
+            {value}
+          </button>
+        ))}
+      </div>
+      <ErrorBanner error={action.error} />
+    </section>
+  );
+}
+
+/** The retrospective feedback the facilitator approved for the team (US-23). */
+export function FeedbackCard({ feedback }: { feedback: TeamFeedback[] }) {
+  if (feedback.length === 0) {
+    return null;
+  }
+  return (
+    <section className="panel feedback" aria-labelledby="feedback-title">
+      <h2 id="feedback-title">Feedback from your facilitator</h2>
+      {feedback.map((item) => {
+        const lists: [string, string[]][] = [
+          ["What went well", item.content.went_well],
+          ["What to improve", item.content.to_improve],
+          ["Experiments for next time", item.content.experiments],
+        ];
+        return (
+          <article key={item.draft_id} className="feedback-item">
+            <p>{item.content.summary}</p>
+            {lists.map(([title, entries]) =>
+              entries.length > 0 ? (
+                <div key={title}>
+                  <h3>{title}</h3>
+                  <ul>
+                    {entries.map((entry) => (
+                      <li key={entry}>{entry}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null,
+            )}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+/** Why the player cannot act right now, or null when she can (m9, Q19). */
+export function lockReason(board: Board): string | null {
+  if (board.paused) {
+    return "Game paused";
+  }
+  if (board.event_waiting) {
+    return "Wait for the facilitator to decide the event of the day";
+  }
+  return null;
 }
 
 /**
@@ -112,21 +235,53 @@ interface TeamPlayProps {
 }
 
 function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps) {
+  const { updateParticipant } = useAuth();
+  const loadVersion = useCallback(
+    (signal: AbortSignal) => api.teamVersion(teamId, signal),
+    [teamId],
+  );
   const loadBoard = useCallback((signal: AbortSignal) => api.board(teamId, signal), [teamId]);
   const loadEvents = useCallback(
     (signal: AbortSignal) => api.listEvents(sessionId, signal),
     [sessionId],
   );
-  const { notify } = useToast();
-  const board = useAsync(loadBoard, { pollMs: POLL_MS });
-  const events = useAsync(loadEvents, { pollMs: 5000 });
   const loadSession = useCallback(
     (signal: AbortSignal) => api.getSession(sessionId, signal),
     [sessionId],
   );
-  const session = useAsync(loadSession, { pollMs: 5000 });
+  const loadFeedback = useCallback(
+    (signal: AbortSignal) => api.teamFeedback(teamId, signal),
+    [teamId],
+  );
+  const { notify } = useToast();
+  // Live updates (US-04): a small version is asked for every second, the data only on change.
+  const live = useVersion(loadVersion, VERSION_POLL_MS);
+  const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: live.version };
+  const board = useAsync(loadBoard, refresh);
+  const events = useAsync(loadEvents, refresh);
+  const session = useAsync(loadSession, refresh);
+  const feedback = useAsync(loadFeedback, refresh);
   const action = useAction((caught) => notify(describeError(caught), "error"));
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // M1: the facilitator may put the player into a team mid-game (or take her out in the lobby).
+  // The board then answers 403; the player's own record says where she belongs now.
+  const forbidden = board.error?.status === 403 || live.error?.status === 403;
+  useEffect(() => {
+    if (!forbidden) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    api
+      .me(controller.signal)
+      .then((me) => {
+        if (me.team_id !== teamId) {
+          updateParticipant(me);
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [forbidden, teamId, updateParticipant]);
 
   // Runs one action and refetches the board before the buttons come back, so nobody can press
   // "Move" again on a card that has already moved. Resolves to false when the action failed.
@@ -158,9 +313,10 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
   const todaysEvents = (events.data ?? []).filter(
     (event) => event.status === "applied" && event.day === data.day,
   );
+  const locked = finished ? null : lockReason(data);
 
   const handleMove = (card: Card, target: string) => {
-    if (finished) {
+    if (finished || locked !== null) {
       return;
     }
     void act(async () => {
@@ -194,13 +350,26 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
           <p className="muted">Playing as {playerName}</p>
         </header>
         <DayStrip day={data.day} note={data.wip_limits_enabled ? "WIP limits on" : undefined} />
-        {finished ? null : <DayTimer secondsLeft={data.timer_seconds_left} />}
-        {data.paused && !finished ? (
-          <p className="banner banner-warning" role="status">
-            <strong>Game paused.</strong> Your facilitator stopped the game for a moment; you can
-            look at the board, and you can roll, spend and move again when the game resumes.
-          </p>
-        ) : null}
+        {finished ? null : <DayTimer secondsLeft={data.timer_seconds_left} paused={data.paused} />}
+        <div aria-live="polite">
+          {data.paused && !finished ? (
+            <p className="banner banner-warning" role="status">
+              <strong>Game paused.</strong> Your facilitator stopped the game for a moment; you can
+              look at the board, and you can roll, spend and move again when the game resumes.
+            </p>
+          ) : null}
+          {!data.paused && data.event_waiting && !finished ? (
+            <p className="banner banner-warning" role="status">
+              <strong>Wait for the facilitator to decide the event of the day.</strong> The dice and
+              the cards are free again as soon as the event is confirmed or dismissed.
+            </p>
+          ) : null}
+          {data.emergency_open && !finished ? (
+            <p className="banner banner-error" role="status">
+              <strong>All dice go to the emergency card</strong> until it is in Done.
+            </p>
+          ) : null}
+        </div>
 
         {finished ? (
           <p className="today-event" role="status">
@@ -222,12 +391,16 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
                 key={stage}
                 stage={stage}
                 die={data.dice.find((item) => item.stage === stage)}
-                disabled={action.busy || data.day === 0 || finished}
+                disabled={action.busy || data.day === 0 || finished || locked !== null}
                 onRoll={handleRoll}
               />
             ))}
           </ul>
-          <RefactoringOffer board={data} busy={action.busy} onRefactor={handleRefactor} />
+          <RefactoringOffer
+            board={data}
+            busy={action.busy || locked !== null}
+            onRefactor={handleRefactor}
+          />
         </section>
 
         <SpendPanel
@@ -235,18 +408,23 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
           selectedId={selectedId}
           busy={action.busy}
           finished={finished}
-          onSpend={(card, source, points) =>
+          locked={locked}
+          onSpend={(card, source, points, help) =>
             void act(async () => {
               const result = await api.spend(teamId, {
                 card_id: card.id,
                 source_stage: source,
                 points,
                 request_id: newRequestId(),
+                help,
               });
               return describeSpend(card, result);
             })
           }
         />
+
+        <SurveyCard refreshKey={live.version} />
+        <FeedbackCard feedback={feedback.data ?? []} />
 
         {rejoinToken !== null ? (
           <details className="rejoin">
@@ -264,7 +442,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
           onMove={finished ? undefined : handleMove}
           onSelect={finished ? undefined : (card) => setSelectedId(card.id)}
           selectedCardId={selectedId}
-          busy={action.busy}
+          busy={action.busy || locked !== null}
         />
       </section>
     </div>
@@ -284,56 +462,102 @@ export function describeSpend(card: Card, result: SpendResult): string {
   if (card.is_blocked) {
     return `Points went to unblocking ID-${card.number}; ${left}`;
   }
+  // US-09 AC2: help counts half, rounded down; the player sees what the rounding cost.
+  const lost =
+    result.points_lost_to_rounding > 0
+      ? `; ${pluralize(result.points_lost_to_rounding, "point")} lost to rounding`
+      : "";
   if (result.squares_crossed > 0) {
-    return `Crossed out ${pluralize(result.squares_crossed, "square")}; ${left}`;
+    return `Crossed out ${pluralize(result.squares_crossed, "square")}${lost}; ${left}`;
   }
-  return `Points used; ${left}`;
+  return `Points used${lost}; ${left}`;
 }
 
+function isWorkStage(code: string): code is WorkStage {
+  return WORK_STAGES.some((stage) => stage === code);
+}
+
+/**
+ * Spending the dice points (US-08, US-09). Points go to cards of the die's own stage with
+ * "Spend". Giving them to a card of another stage is a separate action, "Give as help": it
+ * counts half (rounded down) and needs at least 2 points.
+ */
 export function SpendPanel({
   board,
   selectedId,
   busy,
   finished = false,
+  locked = null,
   onSpend,
 }: {
   board: Board;
   selectedId: string | null;
   busy: boolean;
   finished?: boolean;
-  onSpend: (card: Card, source: WorkStage, points: number) => void;
+  /** Why nobody can spend now (paused, event of the day waiting), or null. */
+  locked?: string | null;
+  onSpend: (card: Card, source: WorkStage, points: number, help: boolean) => void;
 }) {
-  const [source, setSource] = useState<WorkStage | "">("");
+  // The die the player picked, for the card she picked it for; a new card starts with its own
+  // stage's die.
+  const [picked, setPicked] = useState<{ cardId: string | null; stage: WorkStage } | null>(null);
   const [points, setPoints] = useState(1);
   const card = board.cards.find((item) => item.id === selectedId);
   const withPoints = board.dice.filter((die) => die.points_left > 0);
-  const chosen = withPoints.find((die) => die.stage === source) ?? withPoints[0];
-  const available = chosen?.points_left ?? 1;
+  const pickedStage = picked !== null && picked.cardId === selectedId ? picked.stage : null;
+  const own = card === undefined ? undefined : withPoints.find((die) => die.stage === card.stage);
+  const chosen = withPoints.find((die) => die.stage === pickedStage) ?? own ?? withPoints[0];
+  const available = Math.min(chosen?.points_left ?? 1, SPEND_MAX);
   const amount = Math.min(Math.max(points, 1), available);
-  const workable =
-    !finished &&
-    card !== undefined &&
-    WORK_STAGES.some((stage) => stage === card.stage) &&
-    chosen !== undefined;
+  const inWorkStage = card !== undefined && isWorkStage(card.stage);
+  const help = card !== undefined && chosen !== undefined && chosen.stage !== card.stage;
+  const emergencyFirst = board.emergency_open && card !== undefined && !card.is_emergency;
+  const ready =
+    !finished && locked === null && inWorkStage && chosen !== undefined && !emergencyFirst;
+  const canSpend = ready && !help;
+  const canHelp = ready && help && amount >= HELP_MIN_POINTS && card?.is_blocked === false;
+
+  const send = (asHelp: boolean) => {
+    if (card !== undefined && chosen !== undefined && isWorkStage(chosen.stage)) {
+      onSpend(card, chosen.stage, amount, asHelp);
+    }
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (card !== undefined && chosen !== undefined && workable) {
-      onSpend(card, chosen.stage as WorkStage, amount);
+    if (canSpend) {
+      send(false);
     }
   };
 
   let hint = "";
   if (finished) {
     hint = "The game is over, so points can no longer be spent.";
+  } else if (locked !== null) {
+    hint = `${locked}.`;
   } else if (card === undefined) {
     hint = "Press “Work on it” on a card in Analysis, Development or Testing.";
-  } else if (!WORK_STAGES.some((stage) => stage === card.stage)) {
+  } else if (!inWorkStage) {
     hint = "This card is not in a work stage. Pick another one.";
   } else if (withPoints.length === 0) {
     hint = "Roll a die first, or all of today’s points are used.";
-  } else if (chosen !== undefined && card.stage !== chosen.stage) {
-    hint = "Help from another stage counts half, rounded down.";
+  } else if (emergencyFirst) {
+    hint = "All dice go to the emergency card. Work on it first.";
+  } else if (help && chosen !== undefined) {
+    if (card.is_blocked) {
+      hint = "Card blocked: only Development points can unblock it.";
+    } else if (amount < HELP_MIN_POINTS) {
+      hint = `Help from ${stageLabel(chosen.stage)} counts half, so it needs at least 2 points.`;
+    } else {
+      const squares = Math.floor(amount / 2);
+      const lost = amount % 2;
+      hint =
+        `Help from ${stageLabel(chosen.stage)} counts half: ${pluralize(amount, "point")} ` +
+        `cross out ${pluralize(squares, "square")}` +
+        (lost > 0 ? `, ${pluralize(lost, "point")} lost to rounding.` : ".");
+    }
+  } else if (chosen !== undefined) {
+    hint = `${stageLabel(chosen.stage)} points go to ${stageLabel(chosen.stage)} cards.`;
   }
 
   return (
@@ -362,7 +586,7 @@ export function SpendPanel({
                 aria-label={`${stageLabel(stage)}, ${left} points left`}
                 disabled={left === 0}
                 className={`source stage-${stage}${active ? " active" : ""}`}
-                onClick={() => setSource(stage)}
+                onClick={() => setPicked({ cardId: selectedId, stage })}
               >
                 <span>{stageLabel(stage)}</span>
                 <strong>{left}</strong>
@@ -392,12 +616,24 @@ export function SpendPanel({
           >
             +
           </button>
-          <button type="submit" className="spend-go" disabled={busy || !workable}>
+          <button type="submit" className="spend-go" disabled={busy || !canSpend}>
             Spend
           </button>
+          {help ? (
+            <button
+              type="button"
+              className="spend-go spend-help"
+              disabled={busy || !canHelp}
+              onClick={() => send(true)}
+            >
+              Give as help
+            </button>
+          ) : null}
         </div>
       </form>
-      <p className="hint">{hint}</p>
+      <p className="hint" aria-live="polite">
+        {hint}
+      </p>
     </section>
   );
 }

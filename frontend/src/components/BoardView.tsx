@@ -228,8 +228,15 @@ export function BoardView({
   const boardRef = useLandingAnimation(board);
   // The card being dragged and the column under the pointer. A card moves one column forward,
   // so only that column accepts the drop; the server still checks the rules (WIP, work left).
-  const [dragged, setDragged] = useState<Card | null>(null);
+  const [dragState, setDragged] = useState<Card | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  // S2: a poll can move or remove the dragged card mid-drag; its <li> is then remounted and
+  // dragend never fires. The drag counts only while the card is still where it started.
+  const dragged =
+    dragState !== null &&
+    board.cards.some((card) => card.id === dragState.id && card.stage === dragState.stage)
+      ? dragState
+      : null;
   const dropTarget = dragged === null ? null : nextStage(dragged.stage);
 
   function startDrag(card: Card, event: DragEvent<HTMLLIElement>) {

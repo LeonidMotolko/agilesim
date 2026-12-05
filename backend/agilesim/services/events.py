@@ -20,7 +20,7 @@ from agilesim.db.enums import (
     EventStatus,
     SessionStatus,
 )
-from agilesim.db.models import GameEvent, GameSession, ScenarioEvent
+from agilesim.db.models import GameEvent, GameSession, ScenarioEvent, Team
 from agilesim.repositories.events import EventRepository
 from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import (
@@ -125,6 +125,39 @@ class EventService:
         self._session.commit()
         return self._out(event, template)
 
+    # ------------------------------------------------------------------ preview (US-24)
+
+    def affected_cards(
+        self, game: GameSession, template: ScenarioEvent
+    ) -> list[tuple[Team, list[int]]]:
+        """The card numbers the event would affect on every team's board, without applying it:
+        the allowed list for the AI's wording of the event (US-24)."""
+        layout = build_layout(self._repo, game)
+        backlog = layout.by_code[STAGE_BACKLOG]
+        development = layout.by_code[STAGE_DEVELOPMENT]
+        emergency = self._repo.emergency_scenario_card(game.scenario_id)
+        result: list[tuple[Team, list[int]]] = []
+        for team in self._teams.list_for_session(game.id):
+            numbers: list[int] = []
+            match template.effect:
+                case EventEffect.PULL_CARDS:
+                    waiting = self._repo.backlog_cards(team.id, backlog.id)
+                    if template.effect_card_numbers:
+                        present = {scenario_card.number for _, scenario_card in waiting}
+                        numbers = [n for n in template.effect_card_numbers if n in present]
+                    else:
+                        numbers = [sc.number for _, sc in waiting[: template.effect_amount or 0]]
+                case EventEffect.BLOCK_TOP_CARD:
+                    card = self._repo.top_card_in_stage(team.id, development.id)
+                    found = self._repo.get_card(team.id, card.id) if card is not None else None
+                    numbers = [found[1].number] if found is not None else []
+                case EventEffect.EMERGENCY_CARD:
+                    numbers = [emergency.number] if emergency is not None else []
+                case _:
+                    numbers = []
+            result.append((team, numbers))
+        return result
+
     # ------------------------------------------------------------------ effects
 
     def _run_effect(self, game: GameSession, template: ScenarioEvent) -> None:
@@ -169,7 +202,10 @@ class EventService:
                 self._repo.refresh(card)  # reads updated_at, the moment the block started
 
     def _add_emergency_card(self, game: GameSession, layout: Layout) -> None:
-        """Every team gets the $0 emergency card in Analysis, outside the WIP limits."""
+        """Every team gets the $0 emergency card in Analysis, outside the WIP limits.
+
+        It has no Analysis work, so it enters as ready and can move on at once; until it is Done
+        every die goes to it (US-13, ``GameService.spend``)."""
         emergency = self._repo.emergency_scenario_card(game.scenario_id)
         if emergency is None:
             raise RuleViolationError("The scenario has no emergency card")
@@ -185,7 +221,11 @@ class EventService:
             card = next(
                 c for c, sc in self._repo.cards_with_scenario(team.id) if sc.id == emergency.id
             )
-            log_move(self._repo, card, game.current_day, analysis, CardColumnState.IN_PROGRESS)
+            squares = self._repo.squares_left(card.id)
+            state = (
+                CardColumnState.IN_PROGRESS if squares.get(analysis.id) else CardColumnState.READY
+            )
+            log_move(self._repo, card, game.current_day, analysis, state)
 
     # ------------------------------------------------------------------ helpers
 
@@ -201,7 +241,11 @@ class EventService:
             raise ForbiddenError("This session belongs to another facilitator")
 
     def _owned_running(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> GameSession:
-        game = self._game(session_id)
+        # Locked like next_day: an event is never applied, dismissed or added while the day is
+        # being closed (m5).
+        game = self._games.get_for_update(session_id)
+        if game is None:
+            raise NotFoundError("Session not found")
         self._require_owner(game, facilitator_id)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")

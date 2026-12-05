@@ -776,5 +776,117 @@ ALTER TABLE teams ADD CONSTRAINT ck_teams_refactored_on_day_positive CHECK (refa
 
 UPDATE alembic_version SET version_num='0012' WHERE alembic_version.version_num = '0011';
 
+-- Running upgrade 0012 -> 0013
+
+ALTER TABLE scenario_cards ADD COLUMN start_stage_code VARCHAR(32);
+
+ALTER TABLE scenario_cards ADD COLUMN start_state VARCHAR(11);
+
+ALTER TABLE scenario_cards ADD CONSTRAINT ck_scenario_cards_start_state_valid CHECK (start_state IN ('in_progress', 'ready'));
+
+ALTER TABLE scenario_cards ADD CONSTRAINT ck_scenario_cards_start_position_complete CHECK ((start_stage_code IS NULL) = (start_state IS NULL));
+
+ALTER TABLE game_sessions ADD COLUMN emergency_penalty NUMERIC(10, 2) DEFAULT 0 NOT NULL;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_emergency_penalty_non_negative CHECK (emergency_penalty >= 0);
+
+ALTER TABLE game_sessions ADD COLUMN dev_bonus_capped BOOLEAN DEFAULT false NOT NULL;
+
+ALTER TABLE game_sessions ADD COLUMN ai_free_text BOOLEAN DEFAULT false NOT NULL;
+
+ALTER TABLE game_sessions ADD COLUMN wip_switched_on_day SMALLINT;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_wip_switched_on_day_positive CHECK (wip_switched_on_day >= 1);
+
+ALTER TABLE game_sessions ADD COLUMN state_version BIGINT DEFAULT 0 NOT NULL;
+
+ALTER TABLE teams ADD COLUMN state_version BIGINT DEFAULT 0 NOT NULL;
+
+CREATE SEQUENCE state_version_seq;
+
+CREATE FUNCTION set_state_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.state_version := nextval('state_version_seq');
+    RETURN NEW;
+END
+$$;
+
+CREATE FUNCTION bump_team_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE teams SET state_version = nextval('state_version_seq') WHERE id = NEW.team_id;
+    RETURN NULL;
+END
+$$;
+
+CREATE FUNCTION bump_session_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE game_sessions SET state_version = nextval('state_version_seq')
+     WHERE id = NEW.session_id;
+    RETURN NULL;
+END
+$$;
+
+CREATE FUNCTION bump_session_version_gone() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE game_sessions SET state_version = nextval('state_version_seq')
+     WHERE id = OLD.session_id;
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER game_sessions_state_version BEFORE UPDATE ON game_sessions FOR EACH ROW EXECUTE FUNCTION set_state_version();
+
+CREATE TRIGGER teams_refactoring_version BEFORE UPDATE OF refactored_on_day ON teams FOR EACH ROW EXECUTE FUNCTION set_state_version();
+
+CREATE TRIGGER cards_team_version AFTER UPDATE ON cards FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER card_movements_team_version AFTER INSERT ON card_movements FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER dice_rolls_team_version AFTER INSERT ON dice_rolls FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER point_spends_team_version AFTER INSERT ON point_spends FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER game_events_session_version AFTER INSERT OR UPDATE ON game_events FOR EACH ROW EXECUTE FUNCTION bump_session_version();
+
+CREATE TRIGGER participants_session_version AFTER INSERT OR UPDATE ON participants FOR EACH ROW EXECUTE FUNCTION bump_session_version();
+
+CREATE TRIGGER participants_gone_session_version AFTER DELETE ON participants FOR EACH ROW EXECUTE FUNCTION bump_session_version_gone();
+
+CREATE TRIGGER teams_session_version AFTER INSERT ON teams FOR EACH ROW EXECUTE FUNCTION bump_session_version();
+
+GRANT USAGE ON SEQUENCE state_version_seq TO app_write;
+
+GRANT ALL PRIVILEGES ON SEQUENCE state_version_seq TO app_admin;
+
+UPDATE scenario_cards sc
+   SET value = v.value
+  FROM scenarios s,
+       (VALUES (101, 20), (102, 40), (104, 100), (105, 80), (106, 90), (115, 110), (116, 85),
+               (118, 20)) AS v(number, value)
+ WHERE s.id = sc.scenario_id AND s.code = 'startup-flow' AND sc.number = v.number;
+
+UPDATE scenario_cards sc
+   SET start_stage_code = v.stage, start_state = 'in_progress'
+  FROM scenarios s,
+       (VALUES (101, 'testing'), (102, 'development')) AS v(number, stage)
+ WHERE s.id = sc.scenario_id AND s.code = 'startup-flow' AND sc.number = v.number;
+
+DELETE FROM scenario_card_work w
+ USING scenario_cards sc, scenario_stages st, scenario_stages start
+ WHERE sc.id = w.scenario_card_id AND st.id = w.stage_id
+   AND sc.start_stage_code IS NOT NULL
+   AND start.scenario_id = sc.scenario_id AND start.code = sc.start_stage_code
+   AND st.position < start.position;
+
+DELETE FROM game_sessions WHERE join_code IN ('DEMO01', 'DEMO02');
+
+DELETE FROM facilitators WHERE email = 'demo.facilitator@example.com' AND NOT EXISTS (SELECT 1 FROM game_sessions g WHERE g.facilitator_id = facilitators.id);
+
+UPDATE alembic_version SET version_num='0013' WHERE alembic_version.version_num = '0012';
+
 COMMIT;
 

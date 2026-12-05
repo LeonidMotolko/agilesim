@@ -5,6 +5,8 @@ import logging
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -22,8 +24,6 @@ from agilesim.assistant.tools import (
     TOOL_DEFINITIONS,
     TOOL_NAMES,
     SessionTools,
-    ToolError,
-    create_ai_event,
 )
 from agilesim.config import Settings
 from agilesim.core.constants import GAME_DAYS
@@ -33,18 +33,30 @@ from agilesim.core.errors import (
     ConflictError,
     ForbiddenError,
     NotFoundError,
+    RuleViolationError,
+    TooManyRequestsError,
 )
-from agilesim.db.enums import AiDraftKind, AiDraftStatus, SessionStatus
-from agilesim.db.models import AiDraft, GameSession
+from agilesim.db.enums import (
+    AiDraftKind,
+    AiDraftStatus,
+    EventSource,
+    EventStatus,
+    SessionStatus,
+)
+from agilesim.db.models import AiDraft, GameEvent, GameSession, Participant
+from agilesim.repositories.events import EventRepository
 from agilesim.repositories.sessions import SessionRepository, TeamRepository
 from agilesim.schemas.assistant import (
     MAX_HISTORY,
+    AffectedCards,
     AssistantStatusOut,
     ChatReply,
     ChatRequest,
     DraftOut,
+    DraftReview,
     EventProposalOut,
     EventProposalRequest,
+    FeedbackOut,
     RetroContent,
     RetroDraftOut,
     ToolUse,
@@ -58,12 +70,52 @@ CHAT_MAX_TOKENS = 1024
 # Room for the structured answer; a cut-off answer is detected and repaired (see _structured).
 EVENT_MAX_TOKENS = 1000
 RETRO_MAX_TOKENS = 3000
+TEMPLATE_MODEL = "template"
+FREE_TEXT_OFF = "Switch on 'Send my typed text to the AI' first"
+# The retrospective draft waits for the AI in a worker thread, so it can stop waiting after
+# assistant_retro_timeout_seconds (US-23) and offer the template text instead.
+_RETRO_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="retro-draft")
 
 
 class _EventAnswer(BaseModel):
     title: str
     description: str
+    action: str
+    cards: list[int] = []
     reason: str
+
+
+def template_retro(metrics: dict[str, Any]) -> RetroContent:
+    """Retrospective feedback filled only from the metrics (US-23): offered when the AI is off,
+    too slow, failed, or wrote numbers that do not match the data. Every number is a metric."""
+    done = metrics.get("cards_done", 0)
+    money = metrics.get("money_earned", 0)
+    lead = metrics.get("avg_lead_time_days")
+    blocked = metrics.get("blocked_cards") or []
+    waiting = metrics.get("ready_to_move") or []
+    in_progress = metrics.get("in_progress") or []
+    summary = f"Team {metrics.get('team')} has {done} cards done and earned {money}."
+    if lead is not None:
+        summary += f" The average Lead Time is {lead} days."
+    went_well = [f"{done} cards reached Done."] if done else []
+    to_improve = []
+    if in_progress:
+        to_improve.append(f"{len(in_progress)} cards are still in progress on the board.")
+    if waiting:
+        cards = ", ".join(str(item["card"]) for item in waiting)
+        to_improve.append(f"Cards waiting in a ready column: {cards}.")
+    if blocked:
+        to_improve.append(f"Blocked cards: {', '.join(str(n) for n in blocked)}.")
+    experiments = [
+        "Finish and move the cards that are closest to Done before pulling new ones.",
+        "Use help from another stage at half value where one column holds the work.",
+    ]
+    return RetroContent(
+        summary=summary[:600],
+        went_well=went_well[:4],
+        to_improve=to_improve[:4],
+        experiments=experiments,
+    )
 
 
 @dataclass
@@ -139,6 +191,9 @@ class AssistantService:
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: ChatRequest
     ) -> ChatReply:
         game = self._owned(session_id, facilitator_id)
+        if not game.ai_free_text:
+            # US-23 AC1: the facilitator's own text goes to the AI only when she switches it on.
+            raise ConflictError(FREE_TEXT_OFF)
         client = self._ready(facilitator_id)
         tools = SessionTools(self._session, game, facilitator_id)
         usage = _Usage("chat", game.id)
@@ -205,46 +260,96 @@ class AssistantService:
 
     # ------------------------------------------------------------------ event proposal
 
+    def _scheduled_event_today(self, game: GameSession) -> tuple[GameEvent, Any]:
+        for event, template in EventRepository(self._session).list_for_session(game.id):
+            if (
+                event.day == game.current_day
+                and event.source is EventSource.TEMPLATE
+                and template is not None
+                and event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED)
+            ):
+                return event, template
+        raise ConflictError("No scheduled event waits today")
+
     def propose_event(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: EventProposalRequest
     ) -> EventProposalOut:
+        """Word today's scheduled event for the board state (US-24, Q22).
+
+        The scenario fixes the event days and effects; the AI writes the text and names the
+        action and the cards. An action outside the allowed list (the event's own effect) or a
+        card the rules would not touch discards the draft. Nothing changes in the game until the
+        facilitator approves the draft (``review_draft``) and then applies the event.
+        """
         game = self._owned(session_id, facilitator_id)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("Events can be proposed only while the game is running")
+        event, template = self._scheduled_event_today(game)
         client = self._ready(facilitator_id)
         tools = SessionTools(self._session, game, facilitator_id)
+        affected = EventService(self._session).affected_cards(game, template)
+        allowed_cards = {number for _, numbers in affected for number in numbers}
         facts = {
             "overview": tools.overview(),
             "teams": [tools.team_metrics(team) for team in self._teams.list_for_session(game.id)],
         }
+        allowed = [template.effect.value]
+        hint = body.hint.strip() if game.ai_free_text else ""
         prompt = prompts.EVENT_PROPOSAL_TEMPLATE.format(
             day=game.current_day,
             days=GAME_DAYS,
+            event=json.dumps(
+                {
+                    "title": event.title,
+                    "description": event.description,
+                    "effect": template.effect.value,
+                },
+                ensure_ascii=False,
+            ),
+            allowed=", ".join(allowed),
+            affected=json.dumps(
+                {team.name: numbers for team, numbers in affected}, ensure_ascii=False
+            ),
             facts=json.dumps(facts, ensure_ascii=False),
-            hint=body.hint.strip() or "(none)",
+            hint=hint or "(none)",
         )
+        self._session.commit()  # no transaction stays open while the AI answers (A14)
         usage = _Usage("event_proposal", game.id)
         model = self._settings.assistant_fast_model
+        outside = False
 
         def check(answer: _EventAnswer) -> str | None:
+            nonlocal outside
+            outside = False
             if not answer.title.strip() or len(answer.title) > MAX_EVENT_TITLE:
                 return f"the title must have 1 to {MAX_EVENT_TITLE} characters"
             if not answer.description.strip() or len(answer.description) > MAX_EVENT_DESCRIPTION:
                 return f"the description must have 1 to {MAX_EVENT_DESCRIPTION} characters"
+            if answer.action.strip() not in allowed:
+                outside = True
+                return f"the action must be one of: {', '.join(allowed)}"
+            unknown = sorted(set(answer.cards) - allowed_cards)
+            if unknown:
+                outside = True
+                return f"these cards are not affected by the event: {unknown}"
             return None
 
-        answer, reply = self._structured(
-            client, usage, model, prompt, prompts.SUBMIT_EVENT_TOOL, _EventAnswer, check
-        )
         try:
-            event = create_ai_event(self._session, game, answer.title, answer.description)
-        except ToolError as exc:  # pragma: no cover - the checks above make this unreachable
-            raise AssistantUnavailableError(str(exc)) from exc
+            answer, reply = self._structured(
+                client, usage, model, prompt, prompts.SUBMIT_EVENT_TOOL, _EventAnswer, check
+            )
+        except AssistantUnavailableError as exc:
+            if outside:
+                raise RuleViolationError(
+                    "The AI proposed an action outside the allowed list; the draft was discarded"
+                ) from exc
+            raise
+        content = {**answer.model_dump(), "event_id": str(event.id)}
         draft = AiDraft(
             session_id=game.id,
             kind=AiDraftKind.EVENT,
             prompt=prompt,
-            content=answer.model_dump_json(),
+            content=json.dumps(content, ensure_ascii=False),
             model=reply.model or model,
         )
         self._session.add(draft)
@@ -253,7 +358,14 @@ class AssistantService:
         self._session.commit()
         usage.log("ok", event_id=str(event.id))
         return EventProposalOut(
-            event=EventService.out_of(event),
+            event=EventService.out_of(event, template),
+            title=answer.title.strip(),
+            description=answer.description.strip(),
+            action=answer.action.strip(),
+            affected=[
+                AffectedCards(team_id=team.id, team_name=team.name, cards=numbers)
+                for team, numbers in affected
+            ],
             reason=answer.reason,
             draft_id=draft.id,
             model=draft.model,
@@ -261,19 +373,12 @@ class AssistantService:
 
     # ------------------------------------------------------------------ retrospective draft
 
-    def retro_draft(
-        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, team_id: uuid.UUID
-    ) -> RetroDraftOut:
-        game = self._owned(session_id, facilitator_id)
-        if game.status is SessionStatus.LOBBY:
-            raise ConflictError("A retrospective needs a started game")
-        team = self._teams.get(team_id)
-        if team is None or team.session_id != game.id:
-            raise NotFoundError("Team not found in this session")
-        client = self._ready(facilitator_id)
-        tools = SessionTools(self._session, game, facilitator_id)
-        facts = {
-            "metrics": tools.team_metrics(team),
+    def _retro_facts(self, tools: SessionTools, team: Any) -> dict[str, Any]:
+        metrics = tools.team_metrics(team)
+        # The template names this count, so an edited template passes the number check.
+        metrics["in_progress_count"] = len(metrics.get("in_progress") or [])
+        return {
+            "metrics": metrics,
             "card_flow": tools.card_flow(team)["cards"],
             "overview": {
                 key: value
@@ -281,57 +386,105 @@ class AssistantService:
                 if key in ("day", "days", "wip_limits_enabled", "wip_limits", "events")
             },
         }
+
+    def retro_draft(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, team_id: uuid.UUID
+    ) -> RetroDraftOut:
+        """A retrospective draft for one team (US-23), never published before approval.
+
+        The AI gets only metrics, card numbers, states and rule names. When it does not answer
+        within ``assistant_retro_timeout_seconds``, fails, is not configured, or still writes a
+        number that does not match the data after one repair, the draft is a template text
+        filled from the metrics instead, and the reason is reported.
+        """
+        game = self._owned(session_id, facilitator_id)
+        if game.status is SessionStatus.LOBBY:
+            raise ConflictError("A retrospective needs a started game")
+        team = self._teams.get(team_id)
+        if team is None or team.session_id != game.id:
+            raise NotFoundError("Team not found in this session")
+        tools = SessionTools(self._session, game, facilitator_id)
+        facts = self._retro_facts(tools, team)
         prompt = prompts.RETRO_FEEDBACK_TEMPLATE.format(
             team=team.name,
             day=game.current_day,
             days=GAME_DAYS,
             facts=json.dumps(facts, ensure_ascii=False),
         )
-        usage = _Usage("retro_draft", game.id)
-        model = self._settings.assistant_chat_model
-        missing: list[float] = []
+        content: RetroContent | None = None
+        model = TEMPLATE_MODEL
+        reason: str | None = None
+        try:
+            client = self._ready(facilitator_id)
+        except AssistantDisabledError:
+            client, reason = None, "The AI assistant is not configured; the template text is shown"
+        except TooManyRequestsError as exc:
+            client, reason = None, str(exc)
+        if client is not None:
+            team_name, session_key = team.name, game.id
+            self._session.commit()  # no transaction stays open while the AI answers (A14)
+            usage = _Usage("retro_draft", session_key)
+            mismatches: list[str] = []
 
-        def check(content: RetroContent) -> str | None:
-            nonlocal missing
-            problems = check_claims(_retro_texts(content), facts)
-            missing = [problem.value for problem in problems]
-            if problems:
-                return "these numbers do not match the data: " + "; ".join(
-                    problem.reason for problem in problems
+            def check(answer: RetroContent) -> str | None:
+                problems = check_claims(_retro_texts(answer), facts)
+                mismatches[:] = [problem.reason for problem in problems]
+                if problems:
+                    return "these numbers do not match the data: " + "; ".join(mismatches)
+                return None
+
+            future = _RETRO_WORKERS.submit(
+                self._structured,
+                client,
+                usage,
+                self._settings.assistant_chat_model,
+                prompt,
+                prompts.SUBMIT_RETRO_TOOL,
+                RetroContent,
+                check,
+            )
+            try:
+                content, reply = future.result(
+                    timeout=self._settings.assistant_retro_timeout_seconds
                 )
-            return None
-
-        content, reply = self._structured(
-            client,
-            usage,
-            model,
-            prompt,
-            prompts.SUBMIT_RETRO_TOOL,
-            RetroContent,
-            check,
-            accept_after_repair=True,
-        )
+                model = reply.model or self._settings.assistant_chat_model
+            except FutureTimeoutError:
+                seconds = self._settings.assistant_retro_timeout_seconds
+                reason = f"The AI did not answer within {seconds:g} s"
+                usage.log("timeout")
+            except AssistantUnavailableError as exc:
+                if mismatches:
+                    # US-23 AC2/AC4: a draft whose numbers do not match is blocked.
+                    reason = "The AI draft was blocked: " + "; ".join(mismatches)
+                else:
+                    reason = str(exc)
+            team = self._teams.get(team_id) or team
+            logger.info("retro draft for %s: %s", team_name, reason or "ai")
+        if content is None:
+            content = template_retro(facts["metrics"])
+            model = TEMPLATE_MODEL
         draft = AiDraft(
             session_id=game.id,
             team_id=team.id,
             kind=AiDraftKind.RETRO_FEEDBACK,
             prompt=prompt,
             content=content.model_dump_json(),
-            model=reply.model or model,
+            model=model,
         )
         self._session.add(draft)
         self._session.flush()
         self._session.refresh(draft)  # reads created_at, set by the database
         self._session.commit()
-        usage.log("ok" if not missing else "unverified_numbers", unverified=len(missing))
         return RetroDraftOut(
             draft_id=draft.id,
             team_id=team.id,
             team_name=team.name,
             content=content,
-            verified=not missing,
-            unverified_numbers=missing,
+            verified=True,
+            unverified_numbers=[],
             model=draft.model,
+            source="template" if model == TEMPLATE_MODEL else "ai",
+            fallback_reason=reason,
         )
 
     # ------------------------------------------------------------------ drafts
@@ -346,15 +499,50 @@ class AssistantService:
         return [_draft_out(d) for d in drafts]
 
     def review_draft(
-        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, draft_id: uuid.UUID, approve: bool
+        self,
+        session_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        draft_id: uuid.UUID,
+        review: DraftReview | bool,
     ) -> DraftOut:
+        """Approve (possibly edited) or reject a draft (US-23, US-24).
+
+        An edited retrospective is checked against the game data again. An approved event draft
+        gives today's scheduled event its (edited) wording; the facilitator then applies it.
+        """
+        body = review if isinstance(review, DraftReview) else DraftReview(approve=review)
         game = self._owned(session_id, facilitator_id)
         draft = self._session.get(AiDraft, draft_id)
         if draft is None or draft.session_id != game.id:
             raise NotFoundError("Draft not found")
         if draft.status is not AiDraftStatus.DRAFT:
             raise ConflictError(f"The draft is already {draft.status.value}")
-        draft.status = AiDraftStatus.APPROVED if approve else AiDraftStatus.REJECTED
+        if body.approve and draft.kind is AiDraftKind.RETRO_FEEDBACK and body.content:
+            team = self._teams.get(draft.team_id) if draft.team_id else None
+            if team is not None:
+                tools = SessionTools(self._session, game, facilitator_id)
+                problems = check_claims(_retro_texts(body.content), self._retro_facts(tools, team))
+                if problems:
+                    raise RuleViolationError(
+                        "These numbers do not match the game data: "
+                        + "; ".join(problem.reason for problem in problems)
+                    )
+            draft.content = body.content.model_dump_json()
+        if body.approve and draft.kind is AiDraftKind.EVENT:
+            # Locked like apply and dismiss: the wording never changes while the day closes.
+            SessionRepository(self._session).get_for_update(game.id)
+            data = json.loads(draft.content)
+            found = EventRepository(self._session).get(game.id, uuid.UUID(data["event_id"]))
+            if found is None:
+                raise NotFoundError("The event of this draft no longer exists")
+            event = found[0]
+            if event.status not in (EventStatus.PROPOSED, EventStatus.CONFIRMED):
+                raise ConflictError(f"The event is already {event.status.value}")
+            event.title = (body.title or data["title"]).strip()[:120]
+            event.description = (body.description or data["description"]).strip()[:2000]
+            data.update(title=event.title, description=event.description)
+            draft.content = json.dumps(data, ensure_ascii=False)
+        draft.status = AiDraftStatus.APPROVED if body.approve else AiDraftStatus.REJECTED
         draft.reviewed_by = facilitator_id
         draft.reviewed_at = datetime.now(UTC)
         self._session.commit()
@@ -363,6 +551,29 @@ class AssistantService:
             extra={"draft_kind": draft.kind.value, "outcome": draft.status.value},
         )
         return _draft_out(draft)
+
+    def team_feedback(self, team_id: uuid.UUID, participant_id: uuid.UUID) -> list[FeedbackOut]:
+        """The approved retrospective feedback of the player's own team (US-23)."""
+        participant = self._session.get(Participant, participant_id)
+        if participant is None or participant.team_id != team_id:
+            raise ForbiddenError("You are not a player of this team")
+        drafts = self._session.scalars(
+            sa.select(AiDraft)
+            .where(
+                AiDraft.team_id == team_id,
+                AiDraft.kind == AiDraftKind.RETRO_FEEDBACK,
+                AiDraft.status == AiDraftStatus.APPROVED,
+            )
+            .order_by(AiDraft.reviewed_at.desc())
+        )
+        return [
+            FeedbackOut(
+                draft_id=d.id,
+                content=RetroContent.model_validate_json(d.content),
+                approved_at=d.reviewed_at,
+            )
+            for d in drafts
+        ]
 
     # ------------------------------------------------------------------ helpers
 
@@ -421,7 +632,7 @@ class AssistantService:
                     tool_choice=None,
                 )
             except AssistantUnavailableError:
-                self._session.rollback()
+                # No session work here: for the retrospective this runs in a worker thread.
                 usage.log("llm_error")
                 raise
             usage.add(reply)

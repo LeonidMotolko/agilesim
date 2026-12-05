@@ -34,12 +34,27 @@ def test_a_day_of_the_game(
     roll_analysis = player.get_by_role("button", name="Roll the Analysis die")
     expect(roll_analysis).to_be_disabled()
 
-    # --- the facilitator starts: day 1, five cards are pulled into Analysis ---
+    # --- the facilitator starts: day 1, five cards are pulled into Analysis; the start board
+    # (Q20) already has ID-102 in Development and ID-101 in Testing ---
     page.get_by_role("button", name="Start the game").click()
     expect(page.get_by_role("button", name="Close day 1")).to_be_visible()
     analysis = player.locator('section[aria-label="Analysis"]')
     expect(analysis.locator("li.card")).to_have_count(5, timeout=SLOW)
+    development = player.locator('section[aria-label="Development"]')
+    testing = player.locator('section[aria-label="Testing"]')
+    expect(development.locator("li.card").filter(has_text="ID-102")).to_have_count(1)
+    expect(testing.locator("li.card").filter(has_text="ID-101")).to_have_count(1)
     expect(roll_analysis).to_be_enabled(timeout=SLOW)
+
+    # --- the facilitator's dashboard shows the same board (US-21): Analysis, Development and
+    # Testing hold 5, 1 and 1 cards, without limits in Round 1 ---
+    dashboard = page.locator("section.panel").filter(
+        has=page.get_by_role("heading", name="Dashboard", exact=True)
+    )
+    columns = dashboard.get_by_role("row").filter(has_text=team).get_by_role("cell")
+    expect(columns.nth(1)).to_have_text("5", timeout=SLOW)
+    expect(columns.nth(2)).to_have_text("1")
+    expect(columns.nth(3)).to_have_text("1")
 
     # --- the player rolls the Analysis die: a face from 1 to 6 appears ---
     roll_analysis.click()
@@ -64,8 +79,14 @@ def test_a_day_of_the_game(
     page.get_by_role("button", name="Close day 1").click()
     expect(page.get_by_role("button", name="Close day 2")).to_be_visible()
 
-    # --- day 2: the player's dice are fresh again (the board is polled) ---
-    expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_enabled(timeout=SLOW)
+    # --- day 2: Marketing push waits, so the dice stay locked until it is decided (Q19) ---
+    roll_again = player.get_by_role("button", name="Roll the Analysis die")
+    expect(roll_again).to_be_disabled(timeout=SLOW)
+    events = page.locator("section.panel").filter(
+        has=page.get_by_role("heading", name="Events", exact=True)
+    )
+    events.get_by_role("button", name="Dismiss").click()
+    expect(roll_again).to_be_enabled(timeout=SLOW)  # live update (US-04)
 
 
 def test_the_end_of_the_game_is_shown_to_the_player(
@@ -83,11 +104,20 @@ def test_the_end_of_the_game_is_shown_to_the_player(
     events = page.locator("section.panel").filter(
         has=page.get_by_role("heading", name="Events", exact=True)
     )
+    roll_analysis = player.get_by_role("button", name="Roll the Analysis die")
     for day in range(1, 8):
         if day in EVENT_DAYS:  # the step bar asks to decide the event; closing waits for it
-            expect(step).to_contain_text(f"Day {day}: apply or dismiss the event")
+            expect(step).to_contain_text(f"Day {day}: confirm the event")
             expect(page.get_by_role("button", name=f"Close day {day}")).to_be_disabled()
+            if day == 2:  # the players wait for the decision before they roll (Q19)
+                waiting = player.get_by_role("status").filter(
+                    has_text="Wait for the facilitator to decide the event of the day"
+                )
+                expect(waiting).to_be_visible(timeout=SLOW)
+                expect(roll_analysis).to_be_disabled()
             events.get_by_role("button", name="Dismiss").click()
+            if day == 2:  # dismissed: the dice are free again (live update, US-04)
+                expect(roll_analysis).to_be_enabled(timeout=SLOW)
         page.get_by_role("button", name=f"Close day {day}").click()
         if day == FIRST_ROUND_LAST_DAY:  # the end of Round 1: the WIP limits are offered
             check = page.get_by_role("region", name="Before closing the day")

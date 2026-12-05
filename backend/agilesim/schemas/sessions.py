@@ -26,6 +26,22 @@ class SessionCreate(BaseModel):
         description="active: without the days a card waited in a ready state; "
         "elapsed: equal to Lead Time",
     )
+    emergency_penalty: float = Field(
+        default=0,
+        ge=0,
+        le=10000,
+        description="Money lost when the emergency card is still open after the last day",
+    )
+    dev_bonus_capped: bool = Field(
+        default=False, description="After refactoring a Development roll gives at most 6"
+    )
+    ai_free_text: bool = Field(
+        default=False, description="Send the facilitator's own typed text to the AI service"
+    )
+
+
+class SessionSettingsUpdate(BaseModel):
+    ai_free_text: bool | None = None
 
 
 class SessionOut(BaseModel):
@@ -45,6 +61,10 @@ class SessionOut(BaseModel):
         default=None, description="Advisory day timer: seconds left, 0 when up, null when off"
     )
     paused: bool = Field(default=False, description="Moves, rolls and spends wait (US-06)")
+    emergency_penalty: float = 0
+    dev_bonus_capped: bool = False
+    ai_free_text: bool = False
+    wip_switched_on_day: int | None = None
 
 
 class PauseRequest(BaseModel):

@@ -7,7 +7,7 @@ numbers are, and what is deliberately not covered.
 
 | Layer | What it proves | Tool | Where | Needs |
 | --- | --- | --- | --- | --- |
-| **Unit: rules** | The game rules are right: WIP limits, half-value help, the blocked card, the emergency card, lead time | pytest | `backend/tests/rules/` | nothing |
+| **Unit: rules** | The game rules (pure functions in `rules/startup_flow.py`) are right: WIP limits, help as a separate action at half value, the blocked card, the emergency card, the move and spend messages | pytest | `backend/tests/rules/` | nothing |
 | **Unit: core** | Password hashing (Argon2), JWT, error mapping, logging, configuration; AI assistant parts: rules retrieval, number checks, rate limit, HTTP client of the model | pytest | `backend/tests/core/` | nothing |
 | **Database** | Every constraint, trigger, view and role privilege of the schema; migrations apply to a clean database; the data dictionary matches the models | pytest + PostgreSQL 17 | `backend/tests/db/` | PostgreSQL |
 | **API integration** | Every endpoint with the real application, real database, real roles: status codes, error bodies, authorization, idempotency, game flow; the AI assistant with a scripted model instead of the real one | pytest + FastAPI `TestClient` | `backend/tests/api/` | PostgreSQL |
@@ -19,16 +19,18 @@ and covers the journeys a user takes, not every branch.
 
 ## Numbers
 
-Measured in CI (4 December 2026, workflows `backend` and `frontend`):
+The patch of 5 December adds and changes tests, so the exact counts are those of the latest CI
+run of the workflows `backend`, `frontend` and `e2e` (step summaries and JUnit files). The last
+counted state, 4 December 2026 on `main` 6df36e8, is given for reference:
 
-| Measure | Result | Gate |
-| --- | --- | --- |
-| Backend tests | **395 passed** | all must pass |
-| Backend line coverage (`pytest-cov`, the `agilesim` package) | **96 %** (about 3,000 statements, about 100 not covered) | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
-| Frontend tests | **91 passed** in 20 files | all must pass |
-| End-to-end tests | **25 browser tests** in 5 files | all must pass (workflow `e2e`) |
+| Measure | Result (4 Dec) | Now | Gate |
+| --- | --- | --- | --- |
+| Backend tests | 395 passed | see the latest `backend` run | all must pass |
+| Backend line coverage (`pytest-cov`, the `agilesim` package) | 96.8 % (96.76 %; about 3,000 statements, about 100 not covered) | see the latest `backend` run | CI fails below **80 %** (`fail_under` in `backend/pyproject.toml`; the course minimum is 70 %) |
+| Frontend tests | 91 passed in 20 files | see the latest `frontend` run | all must pass |
+| End-to-end tests | 25 browser tests in 5 files | see the latest `e2e` run | all must pass (workflow `e2e`) |
 
-Coverage per layer (backend): routers 95–100 %, services 87–100 %, repositories 94–100 %,
+Coverage per layer (backend, 4 Dec): routers 95–100 %, services 87–100 %, repositories 94–100 %,
 rules 100 %, models and schemas 100 %, AI assistant 94–100 %. The lowest files are `services/sessions.py` (87 %) and
 the Alembic `env.py` (73 %, the offline-mode branch, which CI exercises through the
 `schema.sql` check instead).
@@ -53,7 +55,9 @@ cd frontend
 pnpm test                          # Vitest, once
 pnpm lint && pnpm typecheck        # static checks
 
-# End-to-end: start the stack, load the backlog cards, run the browser tests
+# End-to-end: start the stack (the Compose backend image has no db/demo/: load the demo data
+# by hand as below; the all-in-one image loads db/demo/backlog.sql on its first start),
+# optionally load the demo sessions, run the browser tests
 cp .env.example .env               # set the two passwords
 docker compose up --build --detach --wait
 docker compose exec -T db psql -v ON_ERROR_STOP=1 -q -U agilesim -d agilesim < db/demo/demo_data.sql
@@ -70,7 +74,7 @@ needs a browser.
 
 | Workflow | Steps that test or check quality |
 | --- | --- |
-| `backend` | ruff (lint and format), ty (types), pytest with PostgreSQL service and the coverage gate, `schema.sql` and demo data are up to date, pip-audit of runtime dependencies |
+| `backend` | ruff (lint and format), ty (types), pytest with PostgreSQL service and the coverage gate, `schema.sql`, the demo data and `db/demo/backlog.sql` are up to date, pip-audit of runtime dependencies |
 | `frontend` | ESLint, Prettier, TypeScript, Vitest, production build, `pnpm audit` |
 | `compose` | The Docker images build; the stack becomes healthy; the API role is not a superuser; the API process does not hold the migration credentials; the proxy `/api` works |
 | `e2e` | The stack starts with Docker Compose, demo data is loaded, the browser tests run; reports, screenshots and traces are uploaded |
@@ -119,7 +123,9 @@ behaviour (`test_a_team_name_can_be_used_only_once`). Folders mirror the layers 
 | Frontend line coverage is not measured; component and e2e tests cover the screens | Frontend logic is thin (state is local to pages). Measuring it with Vitest coverage is a planned addition |
 | E2E tests cover the main journeys, not every rule in the browser | Rules are tested at the API level, where each case is cheap and exact |
 | Two browser tests share one stack and database | They use unique names, so they do not collide; the data of earlier runs stays |
-| No load or performance test, no mutation or property-based tests, no contract tests | Out of scope for the minimum; the requirement for 36 simultaneous users (NFR) is planned as a separate load test |
+| No load test in CI, no mutation or property-based tests, no contract tests | Out of scope for the minimum; `backend/scripts/load_test.py` measures the live-update delay with 36 users (6 teams of 6) against a deployment, run by hand |
 | Event days 2–7 are tested through the API; the browser test only plays day 1 | Events are applied by the facilitator and covered by `tests/api/test_events.py` |
-| The LegoScrum scenario has no tests | It is not implemented yet |
+| No browser test covers drag and drop, export, pause and correction, refactoring, the timer, the dashboard, the survey or the administration screen | They are covered by API tests (for example `tests/api/test_export.py`, `test_pause_and_correction.py`, `test_refactoring.py`) and component tests (`BoardView.test.tsx`); a browser test for each is a planned addition |
+| Live updates within 2 s (US-04, US-21) are not measured in CI | The version endpoints and their triggers are tested through the API; `backend/scripts/load_test.py` measures p50/p95 with 36 users and exits with 1 above 2 s (`uv run python scripts/load_test.py --base-url https://agilesim.onrender.com/api/v1`) |
+| The LegoScrum scenario has no tests | It is being added as a simplified phase 2 in the next patch |
 | The AI assistant's answers are not judged by an automatic quality test | Tests check the mechanics with a scripted model; the quality of real answers is checked by hand in live rounds ([ai-assistant.md](ai-assistant.md#dialogue-examples)) and by the facilitator's approval of drafts |

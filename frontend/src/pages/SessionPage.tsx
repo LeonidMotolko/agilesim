@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
-import { CloseDayCheck, waitingEvents } from "../components/CloseDayCheck";
+import { CloseDayCheck, waitingEvents, type CloseChoice } from "../components/CloseDayCheck";
+import { DashboardPanel } from "../components/DashboardPanel";
 import { DayStrip } from "../components/DayStrip";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
@@ -12,11 +13,13 @@ import { RoundsPanel } from "../components/RoundsPanel";
 import { DayTimer } from "../components/DayTimer";
 import { ParticipantsPanel } from "../components/ParticipantsPanel";
 import { StepBar } from "../components/StepBar";
+import { SurveyPanel } from "../components/SurveyPanel";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
-import { FIRST_ROUND_LAST_DAY, GAME_DAYS } from "../constants";
+import { FIRST_ROUND_LAST_DAY, GAME_DAYS, SAFETY_POLL_MS, VERSION_POLL_MS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
+import { useVersion } from "../hooks/useVersion";
 import { api } from "../services/api";
 import type { GameEvent } from "../types/api";
 
@@ -36,10 +39,23 @@ export function SessionPage() {
     [sessionId],
   );
   const loadStep = useCallback((signal: AbortSignal) => api.step(sessionId, signal), [sessionId]);
-  const session = useAsync(loadSession, { pollMs: 5000 });
-  const teams = useAsync(loadTeams, { pollMs: 5000 });
-  // The step changes when a team rolls, so it is asked for more often than the session.
-  const step = useAsync(loadStep, { pollMs: 3000 });
+  const loadEvents = useCallback(
+    (signal: AbortSignal) => api.listEvents(sessionId, signal),
+    [sessionId],
+  );
+  const loadVersion = useCallback(
+    (signal: AbortSignal) => api.sessionVersion(sessionId, signal),
+    [sessionId],
+  );
+  // Live updates (US-21: within 2 s): the version of the session and its boards is asked for
+  // every second; the panels fetch their data again only when it changes.
+  const live = useVersion(loadVersion, VERSION_POLL_MS);
+  const version = live.version;
+  const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
+  const session = useAsync(loadSession, refresh);
+  const teams = useAsync(loadTeams, refresh);
+  const step = useAsync(loadStep, refresh);
+  const events = useAsync(loadEvents, refresh);
   const action = useAction();
   const [check, setCheck] = useState<OpenCheck | null>(null);
   const [timerMinutes, setTimerMinutes] = useState(10);
@@ -61,17 +77,24 @@ export function SessionPage() {
     session.reload();
     teams.reload();
     step.reload();
+    events.reload();
   };
+
+  // US-24: the assistant words only today's scheduled event while it still waits.
+  const scheduledToday =
+    waitingEvents(events.data ?? []).find(
+      (event) => event.source === "template" && event.day === game.current_day,
+    ) ?? null;
 
   const finishing = game.current_day >= GAME_DAYS;
 
   // Closing a day first looks for what is still open; if nothing is, the day closes at once.
   const handleClose = async () => {
-    const events = await action.run(() => api.listEvents(game.id));
-    if (events === undefined) {
+    const latest = await action.run(() => api.listEvents(game.id));
+    if (latest === undefined) {
       return;
     }
-    const waiting = waitingEvents(events);
+    const waiting = waitingEvents(latest);
     const offerWipLimits = game.current_day === FIRST_ROUND_LAST_DAY && !game.wip_limits_enabled;
     if (waiting.length === 0 && !offerWipLimits) {
       await run(() => api.nextDay(game.id));
@@ -80,15 +103,23 @@ export function SessionPage() {
     }
   };
 
-  const confirmClose = async ({ switchOnWipLimits }: { switchOnWipLimits: boolean }) => {
+  // Only the events shown in the dialog are dismissed (m6); one that appeared meanwhile stops
+  // the closing with a message instead of being dismissed unseen.
+  const confirmClose = async ({ switchOnWipLimits, dismissEventIds }: CloseChoice) => {
     setCheck(null);
     await run(async () => {
       if (switchOnWipLimits) {
         await api.setWipLimits(game.id, true);
       }
-      return api.nextDay(game.id, true);
+      return api.nextDay(game.id, dismissEventIds);
     });
   };
+
+  // The limits are switched on from day 4 and stay on in Round 2 (US-15, m7).
+  const canToggleWip =
+    running &&
+    game.current_day >= FIRST_ROUND_LAST_DAY &&
+    !(game.wip_limits_enabled && game.current_day > FIRST_ROUND_LAST_DAY);
 
   return (
     <section>
@@ -135,7 +166,7 @@ export function SessionPage() {
             {game.paused ? "Resume the game" : "Pause the game"}
           </button>
         ) : null}
-        {running && game.current_day >= FIRST_ROUND_LAST_DAY ? (
+        {canToggleWip ? (
           <button
             type="button"
             className="secondary"
@@ -158,7 +189,7 @@ export function SessionPage() {
         ) : null}
         {running ? (
           <div className="timer-controls">
-            <DayTimer secondsLeft={game.timer_seconds_left} />
+            <DayTimer secondsLeft={game.timer_seconds_left} paused={game.paused} />
             <label className="timer-minutes">
               Minutes
               <input
@@ -212,25 +243,45 @@ export function SessionPage() {
           sessionId={game.id}
           running={running}
           currentDay={game.current_day}
-          onChange={step.reload}
+          version={version}
+          onChange={() => {
+            step.reload();
+            events.reload();
+          }}
         />
       </div>
+
+      {game.status !== "lobby" ? <DashboardPanel sessionId={game.id} version={version} /> : null}
 
       <ParticipantsPanel
         sessionId={game.id}
         teams={teamList}
         canAssign={game.status !== "finished"}
+        lobby={game.status === "lobby"}
+        version={version}
       />
 
-      <AssistantPanel sessionId={game.id} status={game.status} teams={teamList} />
+      <AssistantPanel
+        sessionId={game.id}
+        status={game.status}
+        teams={teamList}
+        aiFreeText={game.ai_free_text}
+        scheduledEvent={scheduledToday}
+        onSessionChanged={() => {
+          session.reload();
+          events.reload();
+        }}
+      />
 
       {game.status !== "lobby" ? (
         <>
-          <RoundsPanel sessionId={game.id} />
-          <ResultsPanel sessionId={game.id} />
-          <TeamBoardViewer teams={teamList} canCorrect={running} />
+          <RoundsPanel sessionId={game.id} version={version} />
+          <ResultsPanel sessionId={game.id} version={version} />
+          <TeamBoardViewer teams={teamList} canCorrect={running} version={version} />
         </>
       ) : null}
+
+      <SurveyPanel sessionId={game.id} version={version} />
     </section>
   );
 }

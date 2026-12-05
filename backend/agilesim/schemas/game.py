@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from agilesim.core.constants import SPEND_MAX
 from agilesim.db.enums import CardColumnState, EventEffect, EventSource, EventStatus
 
 WorkStageCode = Literal["analysis", "development", "testing"]
@@ -55,6 +56,14 @@ class BoardOut(BaseModel):
         description="Today the technical-debt event is applied and the team may refactor",
     )
     refactored_on_day: int | None = None
+    event_waiting: bool = Field(
+        default=False,
+        description="A scenario event of today waits for the facilitator: no rolls, spends or "
+        "moves until it is decided (Q19)",
+    )
+    emergency_open: bool = Field(
+        default=False, description="The emergency card is on the board: all dice go to it (US-13)"
+    )
 
 
 class MoveRequest(BaseModel):
@@ -81,6 +90,12 @@ class NextDayRequest(BaseModel):
     skip_events: bool = Field(
         default=False, description="Dismiss the events still waiting instead of refusing"
     )
+    dismiss_event_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=20,
+        description="Dismiss only these waiting events (the ones the facilitator saw); any "
+        "other waiting event stops the closing",
+    )
 
 
 class WipLimitsRequest(BaseModel):
@@ -94,8 +109,15 @@ class DiceRequest(BaseModel):
 class SpendRequest(BaseModel):
     card_id: uuid.UUID
     source_stage: WorkStageCode = Field(description="The stage whose die points are spent")
-    points: int = Field(ge=1, le=6)
+    points: int = Field(
+        ge=1, le=SPEND_MAX, description="Up to 7: a 6 counts as 7 after refactoring"
+    )
     request_id: uuid.UUID
+    help: bool = Field(
+        default=False,
+        description="Give the points to a card of another stage at half value (US-09); "
+        "without it the points go only to cards of their own stage (US-08)",
+    )
 
 
 class SpendOut(BaseModel):
@@ -119,12 +141,41 @@ class TeamResultOut(BaseModel):
     roi: float | None = Field(
         default=None, description="Money earned per dice point spent; null before any spend"
     )
+    emergency_unresolved: bool = Field(
+        default=False, description="The emergency card was still open after the last day (US-13)"
+    )
+    penalty: float = Field(default=0, description="Money taken off for the unresolved emergency")
+
+
+class VersionOut(BaseModel):
+    version: str = Field(description="Changes whenever the page would show something new")
+
+
+class DashboardColumn(BaseModel):
+    stage: str
+    count: int
+    limit: int | None = Field(description="The WIP limit when the limits are on")
+
+
+class DashboardTeamOut(BaseModel):
+    """One team on the facilitator's dashboard (US-21)."""
+
+    team_id: uuid.UUID
+    team_name: str
+    backlog_cards: int
+    columns: list[DashboardColumn]
+    blocked_cards: int
+    done_cards: int
+    money_earned: float
+    avg_lead_time_days: float | None
 
 
 class StepOut(BaseModel):
     """What the facilitator should do now (US-32)."""
 
-    code: str = Field(description="lobby, decide_event, switch_on_wip, play, close or finished")
+    code: str = Field(
+        description="lobby, paused, decide_event, switch_on_wip, play, close or finished"
+    )
     day: int
     title: str
     detail: str

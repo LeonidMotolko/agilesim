@@ -2,12 +2,20 @@
 
 import io
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from xml.etree import ElementTree
 
+import pytest
+
 from agilesim.core.xlsx import Sheet, column_letter, sheet_names, workbook
-from agilesim.services.export import entered_days, movements_csv, state_label, team_sheet
+from agilesim.services.export import (
+    csv_safe,
+    entered_days,
+    movements_csv,
+    state_label,
+    team_sheet,
+)
 
 MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -37,6 +45,14 @@ def test_sheet_names_are_cleaned_shortened_and_unique():
     assert names[3] == "Sheet"
     assert names[4:] == ["alpha", "Alpha (2)"]  # Excel compares sheet names without case
     assert all(len(name) <= 31 for name in names)
+
+
+def test_control_characters_leave_a_sheet_name_valid():
+    names = sheet_names(["Al\x07pha", "\x01"])
+
+    assert names == ["Alpha", "Sheet"]
+    xml = parts(workbook([Sheet("Be\x1bta", ["Card"], [])]))  # m12: workbook.xml stays valid
+    assert [s.get("name") for s in xml["xl/workbook.xml"].iter(f"{MAIN}sheet")] == ["Beta"]
 
 
 def test_the_workbook_is_valid_xml_with_text_numbers_and_empty_cells():
@@ -75,11 +91,19 @@ def test_a_workbook_without_teams_still_has_one_sheet():
     assert [s.get("name") for s in names] == ["Sheet"]
 
 
-def move(number: int, day: int, from_stage: str | None, to_stage: str, to_state: str | None):
+def move(
+    number: int,
+    day: int,
+    from_stage: str | None,
+    to_stage: str,
+    to_state: str | None,
+    from_state: str | None = None,
+):
     return {
         "card_number": number,
         "day": day,
         "from_stage": from_stage,
+        "from_state": from_state,
         "to_stage": to_stage,
         "to_state": to_state,
     }
@@ -103,6 +127,36 @@ def test_entered_days_start_again_after_a_card_returns_to_the_backlog():
         ("development", "in_progress"): 4,
     }
     assert days[104] == {("analysis", "in_progress"): 1}
+
+
+def test_a_correction_backwards_forgets_the_later_states():
+    moves = [
+        move(104, 1, "backlog", "analysis", "in_progress"),
+        move(104, 1, "analysis", "analysis", "ready", "in_progress"),
+        move(104, 2, "analysis", "development", "in_progress", "ready"),
+        move(104, 2, "development", "development", "ready", "in_progress"),
+        move(104, 3, "development", "testing", "in_progress", "ready"),
+        move(104, 3, "testing", "development", "in_progress", "in_progress"),  # correction
+    ]
+
+    days = entered_days(moves)
+
+    # m2: the row never shows Testing (or a Development ready) before Development.
+    assert days[104] == {
+        ("analysis", "in_progress"): 1,
+        ("analysis", "ready"): 1,
+        ("development", "in_progress"): 3,
+    }
+
+
+def test_a_correction_from_ready_back_to_in_progress_restarts_the_column():
+    moves = [
+        move(105, 1, "backlog", "analysis", "in_progress"),
+        move(105, 2, "analysis", "analysis", "ready", "in_progress"),
+        move(105, 3, "analysis", "analysis", "in_progress", "ready"),  # correction
+    ]
+
+    assert entered_days(moves)[105] == {("analysis", "in_progress"): 3}
 
 
 def test_the_team_sheet_has_every_card_and_a_total_of_the_done_cards():
@@ -158,3 +212,49 @@ def test_the_csv_names_who_moved_the_card():
     assert ",system," in lines[3]
     assert state_label(None, None) == ""
     assert state_label("Done", None) == "Done"
+
+
+def test_the_csv_names_the_facilitator_and_writes_the_time_in_utc():
+    vilnius = timezone(timedelta(hours=2))
+    row = {
+        "team_name": "Alpha",
+        "day": 3,
+        "occurred_at": datetime(2026, 12, 4, 12, 30, tzinfo=vilnius),
+        "card_number": 104,
+        "from_stage_name": "Testing",
+        "from_state": "in_progress",
+        "to_stage_name": "Development",
+        "to_state": "in_progress",
+        "request_id": "r-1",
+        "is_manual": True,
+        "comment": "=1+1",
+        "participant_name": None,
+        "actor_facilitator_id": "f1",
+        "facilitator_name": "Katsiaryna",
+    }
+
+    [_, line] = movements_csv([row]).splitlines()
+
+    assert line == (
+        "Alpha,3,2026-12-04T10:30:00+00:00,ID-104,Testing in progress,Development in progress,"
+        "Katsiaryna,r-1,yes,'=1+1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("=SUM(A1)", "'=SUM(A1)"),
+        ("+1", "'+1"),
+        ("-1", "'-1"),
+        ("@cmd", "'@cmd"),
+        ("\tx", "'\tx"),
+        ("\rx", "'\rx"),
+        ("Alpha", "Alpha"),
+        ("", ""),
+        (3, 3),
+        (None, None),
+    ],
+)
+def test_csv_cells_that_start_like_a_formula_get_an_apostrophe(value, expected):
+    assert csv_safe(value) == expected

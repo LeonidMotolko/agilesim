@@ -6,7 +6,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from agilesim.db.enums import EventEffect, EventStatus
+from agilesim.core.constants import ROLLS_PER_DAY
+from agilesim.db.enums import EventEffect, EventSource, EventStatus, StageKind
 from agilesim.db.models import (
     Card,
     CardMovement,
@@ -82,12 +83,6 @@ class GameRepository:
                     CardWork(card_id=card.id, stage_id=item.stage_id, squares_left=item.squares)
                 )
         self._session.flush()
-
-    def team_has_cards(self, team_id: uuid.UUID) -> bool:
-        return (
-            self._session.scalars(sa.select(Card.id).where(Card.team_id == team_id)).first()
-            is not None
-        )
 
     def cards_with_scenario(self, team_id: uuid.UUID) -> list[tuple[Card, ScenarioCard]]:
         rows = self._session.execute(
@@ -223,18 +218,6 @@ class GameRepository:
         )
         return dict(rows.tuples().all())
 
-    def set_stage_limit(self, session_id: uuid.UUID, stage_id: uuid.UUID, limit: int) -> None:
-        existing = self._session.get(SessionStageLimit, (session_id, stage_id))
-        if existing is None:
-            self._session.add(
-                SessionStageLimit(session_id=session_id, stage_id=stage_id, wip_limit=limit)
-            )
-        else:
-            existing.wip_limit = limit
-        self._session.flush()
-
-    # ------------------------------------------------------------------ metrics (views)
-
     def team_results(self, session_id: uuid.UUID) -> list[dict[str, Any]]:
         rows = self._session.execute(
             sa.text(
@@ -280,13 +263,75 @@ class GameRepository:
         return int(self._session.scalar(query) or 0)
 
     def teams_rolled(self, session_id: uuid.UUID, day: int) -> int:
-        """Teams that rolled at least one die on the day."""
-        query = (
-            sa.select(sa.func.count(sa.distinct(DiceRoll.team_id)))
+        """Teams that rolled all three dice on the day (m10)."""
+        per_team = (
+            sa.select(DiceRoll.team_id)
             .join(Team, Team.id == DiceRoll.team_id)
             .where(Team.session_id == session_id, DiceRoll.day == day)
+            .group_by(DiceRoll.team_id)
+            .having(sa.func.count() >= ROLLS_PER_DAY)
+            .subquery()
         )
-        return int(self._session.scalar(query) or 0)
+        return int(self._session.scalar(sa.select(sa.func.count()).select_from(per_team)) or 0)
+
+    def scenario_event_waiting(self, session_id: uuid.UUID, day: int) -> bool:
+        """A scenario event of the day still waits for the facilitator (UC-01 step 3, Q19)."""
+        query = (
+            sa.select(sa.func.count())
+            .select_from(GameEvent)
+            .where(
+                GameEvent.session_id == session_id,
+                GameEvent.day == day,
+                GameEvent.source == EventSource.TEMPLATE,
+                GameEvent.status.in_([EventStatus.PROPOSED, EventStatus.CONFIRMED]),
+            )
+        )
+        return bool(self._session.scalar(query))
+
+    def _open_emergency(self) -> sa.Select[Any]:
+        """Emergency cards on the board that are not Done yet (US-13)."""
+        return (
+            sa.select(Card.team_id)
+            .join(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
+            .join(ScenarioStage, ScenarioStage.id == Card.stage_id)
+            .where(ScenarioCard.is_emergency.is_(True), ScenarioStage.kind == StageKind.WORK)
+        )
+
+    def open_emergency_card(self, team_id: uuid.UUID) -> bool:
+        query = self._open_emergency().where(Card.team_id == team_id).limit(1)
+        return self._session.scalars(query).first() is not None
+
+    def teams_with_open_emergency(self, session_id: uuid.UUID) -> set[uuid.UUID]:
+        query = (
+            self._open_emergency()
+            .join(Team, Team.id == Card.team_id)
+            .where(Team.session_id == session_id)
+        )
+        return set(self._session.scalars(query))
+
+    # ------------------------------------------------------------------ live updates
+
+    def session_version(self, session_id: uuid.UUID) -> str:
+        """The session's own version and the newest version of its teams (0013 triggers)."""
+        row = self._session.execute(
+            sa.text(
+                "SELECT g.state_version, COALESCE(max(t.state_version), 0) "
+                "FROM game_sessions g LEFT JOIN teams t ON t.session_id = g.id "
+                "WHERE g.id = :session_id GROUP BY g.state_version"
+            ),
+            {"session_id": session_id},
+        ).one()
+        return f"{row[0]}.{row[1]}"
+
+    def team_version(self, team_id: uuid.UUID) -> str:
+        row = self._session.execute(
+            sa.text(
+                "SELECT g.state_version, t.state_version FROM teams t "
+                "JOIN game_sessions g ON g.id = t.session_id WHERE t.id = :team_id"
+            ),
+            {"team_id": team_id},
+        ).one()
+        return f"{row[0]}.{row[1]}"
 
     def count_help_opening(self, session_id: uuid.UUID) -> int:
         """Add 1 to the help counter in one statement (no lost update) and return it."""
@@ -352,7 +397,8 @@ class GameRepository:
                 "SELECT m.id, m.team_id, t.name AS team_name, m.day, m.occurred_at, "
                 "sc.number AS card_number, fs.code AS from_stage, fs.name AS from_stage_name, "
                 "m.from_state, ts.code AS to_stage, ts.name AS to_stage_name, m.to_state, "
-                "p.display_name AS participant_name, m.actor_facilitator_id, m.request_id, "
+                "p.display_name AS participant_name, m.actor_facilitator_id, "
+                "f.display_name AS facilitator_name, m.request_id, "
                 "m.is_manual, m.comment "
                 "FROM card_movements m "
                 "JOIN teams t ON t.id = m.team_id "
@@ -361,6 +407,7 @@ class GameRepository:
                 "LEFT JOIN scenario_stages fs ON fs.id = m.from_stage_id "
                 "JOIN scenario_stages ts ON ts.id = m.to_stage_id "
                 "LEFT JOIN participants p ON p.id = m.actor_participant_id "
+                "LEFT JOIN facilitators f ON f.id = m.actor_facilitator_id "
                 "WHERE t.session_id = :session_id ORDER BY m.id"
             ),
             {"session_id": session_id},

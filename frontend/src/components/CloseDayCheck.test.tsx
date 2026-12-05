@@ -31,7 +31,7 @@ describe("CloseDayCheck", () => {
     expect(waitingEvents(events).map((item) => item.id)).toEqual(["e1", "e2"]);
   });
 
-  it("names the waiting event and skips it on confirm", () => {
+  it("names the waiting event and dismisses only that one on confirm", () => {
     const onConfirm = vi.fn();
     render(
       <CloseDayCheck
@@ -49,7 +49,7 @@ describe("CloseDayCheck", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Confirm: close day 2" }));
 
-    expect(onConfirm).toHaveBeenCalledWith({ switchOnWipLimits: false });
+    expect(onConfirm).toHaveBeenCalledWith({ switchOnWipLimits: false, dismissEventIds: ["e1"] });
   });
 
   it("offers the Round 2 WIP limits at the end of day 4, switched on by default", () => {
@@ -72,9 +72,10 @@ describe("CloseDayCheck", () => {
     fireEvent.click(option);
     fireEvent.click(screen.getByRole("button", { name: "Confirm: close day 4" }));
 
+    // No event was shown, so nothing is dismissed (m6: never a blanket skip).
     expect(onConfirm.mock.calls).toEqual([
-      [{ switchOnWipLimits: true }],
-      [{ switchOnWipLimits: false }],
+      [{ switchOnWipLimits: true, dismissEventIds: null }],
+      [{ switchOnWipLimits: false, dismissEventIds: null }],
     ]);
   });
 
