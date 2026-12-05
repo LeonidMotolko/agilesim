@@ -419,13 +419,13 @@ class GameService:
         results = []
         for row in rows:
             spent = points.get(row["team_id"], 0)
-            results.append(
-                TeamResultOut(
-                    **{**row, "money_earned": float(row["money_earned"])},
-                    points_spent=spent,
-                    roi=roi(row["money_earned"], spent),
-                )
-            )
+            data: dict[str, Any] = {
+                **row,
+                "money_earned": float(row["money_earned"]),
+                "points_spent": spent,
+                "roi": roi(row["money_earned"], spent),
+            }
+            results.append(TeamResultOut.model_validate(data))
         return results
 
     def dashboard(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[DashboardTeamOut]:
