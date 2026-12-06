@@ -683,6 +683,19 @@ def test_a_number_that_stays_wrong_after_the_repair_blocks_the_draft(game, use_l
     assert "42" not in draft["content"]
 
 
+def test_no_repair_when_too_little_time_is_left(game, use_llm, monkeypatch):
+    """A repair needs a second answer: when it could not arrive within the 10 s, the template is
+    offered at once (US-23)."""
+    monkeypatch.setattr("agilesim.assistant.service.REPAIR_SECONDS", 60.0)
+    wrong = retro_answer("Alpha finished 42 cards.")
+    llm = use_llm(tool_reply("submit_retro", wrong), tool_reply("submit_retro", wrong, "tu_2"))
+    body = retro(game).json()
+
+    assert len(llm.requests) == 1  # the first answer only
+    assert body["source"] == "template"
+    assert body["fallback_reason"].startswith("The AI draft was blocked: ")
+
+
 def test_an_invented_number_fixed_after_the_repair_comes_from_the_ai(game, use_llm):
     use_llm(
         tool_reply("submit_retro", retro_answer("Alpha finished 42 cards.")),

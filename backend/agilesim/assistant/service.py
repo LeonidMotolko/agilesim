@@ -69,7 +69,9 @@ BUDGET_KEY = "all facilitators"
 CHAT_MAX_TOKENS = 1024
 # Room for the structured answer; a cut-off answer is detected and repaired (see _structured).
 EVENT_MAX_TOKENS = 1000
-RETRO_MAX_TOKENS = 3000
+RETRO_MAX_TOKENS = 1500
+# A repair needs a second answer: tried only while this much of the 10 s is left (US-23).
+REPAIR_SECONDS = 4.0
 TEMPLATE_MODEL = "template"
 FREE_TEXT_OFF = "Switch on 'Send my typed text to the AI' first"
 # The retrospective draft waits for the AI in a worker thread, so it can stop waiting after
@@ -444,6 +446,9 @@ class AssistantService:
                 prompts.SUBMIT_RETRO_TOOL,
                 RetroContent,
                 check,
+                repair_until=time.monotonic()
+                + self._settings.assistant_retro_timeout_seconds
+                - REPAIR_SECONDS,
             )
             try:
                 content, reply = future.result(
@@ -610,11 +615,14 @@ class AssistantService:
         check: Callable[[T], str | None],
         *,
         accept_after_repair: bool = False,
+        repair_until: float | None = None,
     ) -> tuple[T, LlmReply]:
         """Make the model answer through ``tool``, validate, and repair once if needed.
 
         With ``accept_after_repair`` an answer that is well-formed but still fails ``check``
-        after the repair is returned anyway (the caller reports the problem to the user).
+        after the repair is returned anyway (the caller reports the problem to the user). With
+        ``repair_until`` (a ``time.monotonic()`` value) the repair is skipped when it is too late
+        for a second answer.
         """
         messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
         problem = "no answer"
@@ -656,6 +664,8 @@ class AssistantService:
                     if issue is None or (accept_after_repair and attempt == 1):
                         return answer, reply
                     problem = issue
+            if repair_until is not None and time.monotonic() > repair_until:
+                break  # no time left for a second answer
             if attempt == 0:
                 messages.append({"role": "assistant", "content": reply.content})
                 if call is not None:
