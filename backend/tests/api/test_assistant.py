@@ -660,7 +660,7 @@ def test_a_retro_draft_with_correct_numbers_comes_from_the_ai(client: TestClient
     request = llm.requests[0]
     assert request["tool_choice"] is None
     assert [tool["name"] for tool in request["tools"]] == ["submit_retro"]
-    assert request["model"] == get_settings().assistant_chat_model
+    assert request["model"] == get_settings().assistant_fast_model  # answers within 10 s
     assert '"card_flow"' in request["messages"][0]["content"]
     assert "Anna" not in request["messages"][0]["content"]  # no player names go to the model
 
