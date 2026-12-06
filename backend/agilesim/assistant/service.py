@@ -653,7 +653,7 @@ class AssistantService:
                 problem = f"you did not call {tool['name']}"
             else:
                 try:
-                    answer = schema.model_validate(call.arguments)
+                    answer = schema.model_validate(_unquote_lists(call.arguments))
                 except ValidationError as exc:
                     problem = "; ".join(
                         f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
@@ -694,7 +694,22 @@ class AssistantService:
                         }
                     )
         usage.log("invalid_answer", problem=problem[:200])
-        raise AssistantUnavailableError("The AI answer could not be used; please try again")
+        raise AssistantUnavailableError(f"The AI answer could not be used: {problem[:200]}")
+
+
+def _unquote_lists(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Smaller models sometimes send a list argument as a JSON string ("[...]"): read it as the
+    list it means, so the answer is not lost to a formality."""
+    fixed = dict(arguments)
+    for key, value in arguments.items():
+        if isinstance(value, str) and value.strip().startswith("["):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                continue
+            if isinstance(parsed, list):
+                fixed[key] = parsed
+    return fixed
 
 
 def _retro_texts(content: RetroContent) -> list[str]:

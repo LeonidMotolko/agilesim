@@ -683,6 +683,25 @@ def test_a_number_that_stays_wrong_after_the_repair_blocks_the_draft(game, use_l
     assert "42" not in draft["content"]
 
 
+def test_a_list_sent_as_a_json_string_is_read_as_a_list(game, use_llm):
+    """Smaller models sometimes quote a list argument; the answer still counts."""
+    answer = retro_answer(GOOD)
+    answer["went_well"] = json.dumps(answer["went_well"])
+    use_llm(tool_reply("submit_retro", answer))
+    body = retro(game).json()
+    assert body["source"] == "ai"
+    assert body["content"]["went_well"] == ["All five pulled cards started on day 1."]
+
+
+def test_the_template_names_why_the_ai_answer_was_not_used(game, use_llm):
+    broken = retro_answer(GOOD)
+    broken["went_well"] = "not a list"
+    use_llm(tool_reply("submit_retro", broken), tool_reply("submit_retro", broken, "tu_2"))
+    body = retro(game).json()
+    assert body["source"] == "template"
+    assert body["fallback_reason"].startswith("The AI answer could not be used: went_well")
+
+
 def test_no_repair_when_too_little_time_is_left(game, use_llm, monkeypatch):
     """A repair needs a second answer: when it could not arrive within the 10 s, the template is
     offered at once (US-23)."""
