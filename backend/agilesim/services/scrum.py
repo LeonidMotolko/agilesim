@@ -421,8 +421,9 @@ class ScrumService:
         if position < len(PHASES) - 1:
             self._start_phase(game, PHASES[position + 1])
         elif (game.current_sprint or 1) < (game.sprint_count or DEFAULT_SPRINTS):
-            game.current_sprint = (game.current_sprint or 1) + 1
-            game.current_day = game.current_sprint
+            sprint = (game.current_sprint or 1) + 1
+            game.current_sprint = sprint
+            game.current_day = sprint
             self._start_phase(game, SprintPhase.PLANNING)
         else:
             game.status = SessionStatus.FINISHED
