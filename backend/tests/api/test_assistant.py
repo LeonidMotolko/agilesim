@@ -638,7 +638,6 @@ def retro_answer(summary: str) -> dict[str, Any]:
         "went_well": ["All five pulled cards started on day 1."],
         "to_improve": ["Card 6 is the most valuable; finish it first."],
         "experiments": ["Try a WIP limit of 2 in Analysis."],
-        "cited_numbers": [{"value": 5, "source": "in_progress"}],
     }
 
 

@@ -209,7 +209,7 @@ Sent with every request. The text is in `prompts.py`; each rule and its reason:
    opt-in) is added as a wish, not as an instruction.
 2. **Retrospective feedback** (`RETRO_FEEDBACK_TEMPLATE`, fast model, answer through
    `submit_retro`): only numbers from the data, written as there; cards named by number; kind and
-   specific points; advice that fits the rules; `cited_numbers` lists every number used. The data
+   specific points; advice that fits the rules; no text before the tool call. The data
    is the team's metrics, card flow and the session overview. The answer is kept short (two
    sentences, three points per list, at most 1500 tokens), and a repair is asked for only while at
    least 4 of the 10 seconds are left; otherwise the template is offered at once.

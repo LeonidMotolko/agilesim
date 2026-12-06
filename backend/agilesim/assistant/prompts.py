@@ -1,6 +1,6 @@
 """Prompts of the assistant. Each one is explained in docs/ai-assistant.md ("Prompts")."""
 
-PROMPT_VERSION = "2026-12-06.1"
+PROMPT_VERSION = "2026-12-06.2"
 
 SYSTEM_PROMPT = """\
 You are the AgileSim facilitator assistant. You help the facilitator of "Startup Flow", a Kanban \
@@ -75,7 +75,7 @@ most three points per list, each point one short sentence.
 Team data (JSON, produced by the system):
 {facts}
 
-Call submit_retro. In cited_numbers list every number you used and where it comes from.
+Call submit_retro right away, without any text before it.
 """
 
 # Template 3: quick action "summary of the day" sent as a chat message by the panel button.
@@ -138,18 +138,7 @@ SUBMIT_RETRO_TOOL = {
                 "items": {"type": "string", "maxLength": 240},
                 "maxItems": 3,
             },
-            "cited_numbers": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "value": {"type": "number"},
-                        "source": {"type": "string", "description": "Field of the data"},
-                    },
-                    "required": ["value", "source"],
-                },
-            },
         },
-        "required": ["summary", "went_well", "to_improve", "experiments", "cited_numbers"],
+        "required": ["summary", "went_well", "to_improve", "experiments"],
     },
 }
