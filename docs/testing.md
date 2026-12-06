@@ -12,7 +12,7 @@ numbers are, and what is deliberately not covered.
 | **Database** | Every constraint, trigger, view and role privilege of the schema; migrations apply to a clean database; the data dictionary matches the models | pytest + PostgreSQL 17 | `backend/tests/db/` | PostgreSQL |
 | **API integration** | Every endpoint with the real application, real database, real roles: status codes, error bodies, authorization, idempotency, game flow; the AI assistant with a scripted model instead of the real one | pytest + FastAPI `TestClient` | `backend/tests/api/` | PostgreSQL |
 | **Frontend unit and component** | Pure functions (validation, error texts, table sort and filter), the HTTP client, hooks, components as a user sees them | Vitest + Testing Library | `frontend/src/**/*.test.ts(x)` | nothing |
-| **End-to-end** | The whole product in a real browser: register, create a session, join as a player, play a day, finish the game | pytest + Playwright (Chromium) | `backend/tests/e2e/` | the running stack |
+| **End-to-end** | The whole product in a real browser: register, create a session, join as a player, play a day, finish the game; a LegoScrum sprint from planning to the velocity | pytest + Playwright (Chromium) | `backend/tests/e2e/` | the running stack |
 
 The base of the pyramid is large and fast (seconds); the top is small and slow (about a minute)
 and covers the journeys a user takes, not every branch.
@@ -83,6 +83,17 @@ Tests run on every push to `main` and `dev` and on every pull request that chang
 workflow watches (each workflow has a `paths` filter). Nothing is merged with a red check: this is
 a team rule followed by hand, because branch protection is not switched on in GitHub.
 
+## LegoScrum tests (phase 2)
+
+| Layer | File | What it checks |
+| --- | --- | --- |
+| API | `backend/tests/api/test_scrum.py` | Template and sprint count (US-26), start preconditions, backlog order and the 1 to 12 estimate, "Capacity 4 reached" (US-29), planning only in planning, velocity 5 of 2 + 3 + 8 with the first two accepted (US-30), unreviewed items count as not accepted (UC-03 4a), the end after the last retrospective, players read but cannot plan, https-only whiteboard link, phase lengths |
+| Frontend | `src/scrum.test.ts` | Phase names, the label of the next-phase button, when a sprint's velocity is shown |
+| Frontend | `src/components/PhaseTimer.test.tsx` | Countdown, "Time is up" with `aria-live="assertive"`, one tone when the time runs out (a fake `AudioContext`), no tone on a page opened after zero, pause, a refused `AudioContext`; `ScrumPhaseBar` in a sprint, in the lobby and after the game |
+| Frontend | `BacklogEditor`, `ScrumTeamsPanel`, `SprintPlanningPanel`, `SprintReviewPanel`, `VelocityPanel`, `BoardLinkPanel` (`*.test.tsx` next to each) | Add an item, title check, change an estimate, move up (priorities swapped), the server's refusal to delete; capacity set and checked, team added in the lobby only; planning an item, the server's "Capacity 2 reached", removing an item, read-only while sprinting; accept and reject with a note, server message, read-only notes; velocity rows per reviewed sprint, velocity 0; https-only link, new tab with `noopener` |
+| Frontend | `src/pages/ScrumSessionView.test.tsx`, `ScrumPlay.test.tsx`, cases in `SessionsPage.test.tsx` and `PlayPage.test.tsx` | Start checklist and no Kanban panels, start, next phase with a server refusal, review and velocity panels; the player's sprint page (phase, timer, sprint backlog, product backlog, whiteboard link, survey); creating a LegoScrum session with 1 to 5 sprints and without the Kanban settings; the play page switches to the sprint page for a LegoScrum session |
+| End-to-end | `backend/tests/e2e/test_legoscrum.py` | Create a LegoScrum session, write three items, add a team with capacity 2, start, plan two items and see the third refused, sprint, review (accept one, reject one with a note), velocity 3 of 8 points, retrospective, sprint 2 planning |
+
 ## Principles
 
 **FIRST.** Tests are *fast* (the backend suite takes about 20 s), *isolated* (every database
@@ -127,5 +138,6 @@ behaviour (`test_a_team_name_can_be_used_only_once`). Folders mirror the layers 
 | Event days 2–7 are tested through the API; the browser test only plays day 1 | Events are applied by the facilitator and covered by `tests/api/test_events.py` |
 | No browser test covers drag and drop, export, pause and correction, refactoring, the timer, the dashboard, the survey or the administration screen | They are covered by API tests (for example `tests/api/test_export.py`, `test_pause_and_correction.py`, `test_refactoring.py`) and component tests (`BoardView.test.tsx`); a browser test for each is a planned addition |
 | Live updates within 2 s (US-04, US-21) are not measured in CI | The version endpoints and their triggers are tested through the API; `backend/scripts/load_test.py` measures p50/p95 with 36 users and exits with 1 above 2 s (`uv run python scripts/load_test.py --base-url https://agilesim.onrender.com/api/v1`) |
-| The LegoScrum scenario has no tests | It is being added as a simplified phase 2 in the next patch |
+| LegoScrum (simplified phase 2) has one browser test, from the facilitator's side only; no browser test of the player's sprint page or of a whole three-sprint game | The rules (capacity, phases, review, velocity, access) are tested through the API in `tests/api/test_scrum.py`; the player's page and every panel have component tests; the end of the game is covered by `test_the_game_ends_after_the_last_retrospective` |
+| The tone at the end of a LegoScrum phase (US-31) is not heard by any test | Browsers allow sound only after a user gesture, so the tone is optional; the tests check the visual "Time is up" and the `aria-live` message, and that a refused `AudioContext` does not break the page |
 | The AI assistant's answers are not judged by an automatic quality test | Tests check the mechanics with a scripted model; the quality of real answers is checked by hand in live rounds ([ai-assistant.md](ai-assistant.md#dialogue-examples)) and by the facilitator's approval of drafts |

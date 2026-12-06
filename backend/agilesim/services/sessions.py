@@ -28,6 +28,7 @@ from agilesim.repositories.sessions import (
 from agilesim.schemas.sessions import JoinRequest, JoinResponse, ParticipantOut
 
 SCENARIO_CODE = "startup-flow"
+SCRUM_SCENARIO_CODE = "legoscrum"
 JOIN_CODE_ALPHABET = string.ascii_uppercase + string.digits
 JOIN_CODE_ATTEMPTS = 10
 
@@ -52,10 +53,12 @@ class SessionService:
     ) -> GameSession:
         """A new session in the lobby; the metric conventions are fixed for the whole game.
 
-        ``settings``: ``emergency_penalty``, ``dev_bonus_capped`` and ``ai_free_text``."""
-        scenario = self._games.latest_scenario(SCENARIO_CODE)
+        ``settings``: ``emergency_penalty``, ``dev_bonus_capped``, ``ai_free_text`` and, for a
+        LegoScrum session, ``sprint_count`` (US-26)."""
+        code = SCRUM_SCENARIO_CODE if settings.get("sprint_count") else SCENARIO_CODE
+        scenario = self._games.latest_scenario(code)
         if scenario is None:
-            msg = f"Scenario {SCENARIO_CODE!r} is not loaded"
+            msg = f"Scenario {code!r} is not loaded"
             raise NotFoundError(msg)
         for _ in range(JOIN_CODE_ATTEMPTS):
             join_code = self.new_join_code()

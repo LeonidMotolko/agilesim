@@ -35,6 +35,8 @@ from agilesim.db.enums import (
     ParticipantRole,
     ScenarioKind,
     SessionStatus,
+    SprintItemStatus,
+    SprintPhase,
     StageKind,
     SurveyPhase,
 )
@@ -216,6 +218,9 @@ class GameSession(Base):
         sa.CheckConstraint("help_opened >= 0", name="help_opened_non_negative"),
         sa.CheckConstraint("emergency_penalty >= 0", name="emergency_penalty_non_negative"),
         sa.CheckConstraint("wip_switched_on_day >= 1", name="wip_switched_on_day_positive"),
+        sa.CheckConstraint("sprint_count BETWEEN 1 AND 5", name="sprint_count_range"),
+        sa.CheckConstraint("current_sprint >= 1", name="current_sprint_positive"),
+        enum_check("sprint_phase", SprintPhase),
         sa.CheckConstraint(
             "finished_at IS NULL OR started_at IS NOT NULL", name="finished_after_started"
         ),
@@ -258,10 +263,20 @@ class GameSession(Base):
     wip_switched_on_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
     # Taken from state_version_seq by a trigger on every change (0013): clients poll it.
     state_version: Mapped[int] = mapped_column(sa.BigInteger(), server_default="0")
+    # LegoScrum (0014): number of sprints, the sprint and phase now, link to the whiteboards.
+    sprint_count: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    current_sprint: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    sprint_phase: Mapped[SprintPhase | None] = mapped_column(enum_type(SprintPhase))
+    board_url: Mapped[str | None] = mapped_column(sa.String(500))
 
     @property
     def paused(self) -> bool:
         return self.paused_at is not None
+
+    @property
+    def kind(self) -> str:
+        """``scrum`` for a LegoScrum session (it has sprints), else ``kanban``."""
+        return "scrum" if self.sprint_count is not None else "kanban"
 
     @property
     def timer_seconds_left(self) -> int | None:
@@ -314,6 +329,8 @@ class Team(Base):
     refactored_on_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
     # Taken from state_version_seq by triggers when the team's board changes (0013).
     state_version: Mapped[int] = mapped_column(sa.BigInteger(), server_default="0")
+    # LegoScrum: items the team commits to per sprint (US-29; 0014).
+    capacity: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 class Participant(Base):
@@ -622,3 +639,48 @@ class PointSpend(Base):
     )
     request_id: Mapped[uuid.UUID] = mapped_column()
     occurred_at: Mapped[datetime] = created_at()
+
+
+class BacklogItem(Base):
+    """An item of a LegoScrum product backlog, written by the Product Owner (US-29)."""
+
+    __tablename__ = "backlog_items"
+    __table_args__ = (
+        sa.CheckConstraint("story_points BETWEEN 1 AND 12", name="story_points_range"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("game_sessions.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(sa.String(200))
+    story_points: Mapped[int] = mapped_column(sa.SmallInteger())
+    priority: Mapped[int] = mapped_column()
+    created_at: Mapped[datetime] = created_at()
+
+
+class SprintItem(Base):
+    """A backlog item a team planned for a sprint, with the review result (US-29, US-30)."""
+
+    __tablename__ = "sprint_items"
+    __table_args__ = (
+        sa.UniqueConstraint("item_id", "sprint", name="uq_sprint_items_item_sprint"),
+        sa.CheckConstraint("sprint >= 1", name="sprint_positive"),
+        enum_check("status", SprintItemStatus),
+        sa.CheckConstraint("(status = 'planned') = (reviewed_at IS NULL)", name="review_complete"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    team_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("teams.id", ondelete="CASCADE"), index=True
+    )
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        sa.ForeignKey("backlog_items.id", ondelete="CASCADE")
+    )
+    sprint: Mapped[int] = mapped_column(sa.SmallInteger())
+    status: Mapped[SprintItemStatus] = mapped_column(
+        enum_type(SprintItemStatus), server_default=SprintItemStatus.PLANNED.value
+    )
+    note: Mapped[str | None] = mapped_column(sa.Text())
+    reviewed_at: Mapped[datetime | None] = mapped_column()
+    created_at: Mapped[datetime] = created_at()

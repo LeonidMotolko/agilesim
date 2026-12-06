@@ -19,8 +19,11 @@ function mean(value: number | null): string {
 export function SurveyPanel({
   sessionId,
   version,
+  topic = "Kanban",
 }: {
   sessionId: string;
+  /** What the question asks about: Kanban (Startup Flow) or Scrum (LegoScrum). */
+  topic?: string;
   /** The version of the session: the answers are fetched again when it changes. */
   version?: string | null;
 }) {
@@ -39,7 +42,7 @@ export function SurveyPanel({
     <section className="panel" aria-labelledby="survey-results-title">
       <h2 id="survey-results-title">Confidence survey</h2>
       <p className="hint">
-        “How confident are you in Kanban?” from 1 to 5: players answer before the end of the game
+        “How confident are you in {topic}?” from 1 to 5: players answer before the end of the game
         and again after it.
       </p>
       {survey.loading && data === null ? <LoadingState label="Loading the answers…" /> : null}

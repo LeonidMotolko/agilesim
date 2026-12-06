@@ -246,6 +246,8 @@ class EventService:
         game = self._games.get_for_update(session_id)
         if game is None:
             raise NotFoundError("Session not found")
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
         self._require_owner(game, facilitator_id)
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")

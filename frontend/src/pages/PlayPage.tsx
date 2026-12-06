@@ -31,6 +31,7 @@ import type {
   WorkStage,
 } from "../types/api";
 import { describeError, newRequestId } from "../utils/errors";
+import { ScrumPlay } from "./ScrumPlay";
 
 export function PlayPage() {
   const { auth } = useAuth();
@@ -46,7 +47,7 @@ export function PlayPage() {
     return <WaitingForTeam playerName={participant.display_name} />;
   }
   return (
-    <TeamPlay
+    <GamePlay
       key={participant.team_id}
       teamId={participant.team_id}
       sessionId={participant.session_id}
@@ -54,6 +55,27 @@ export function PlayPage() {
       rejoinToken={auth?.rejoinToken ?? null}
     />
   );
+}
+
+/**
+ * Which game the player is in: a LegoScrum session (US-26) has a sprint page, a Startup Flow
+ * session the Kanban board. When the session cannot be read the board page decides (M1: a 403
+ * there reads the player again).
+ */
+function GamePlay(props: TeamPlayProps) {
+  const { sessionId } = props;
+  const loadSession = useCallback(
+    (signal: AbortSignal) => api.getSession(sessionId, signal),
+    [sessionId],
+  );
+  const session = useAsync(loadSession);
+  if (session.data === null && session.error === null) {
+    return <LoadingState label="Loading your game…" />;
+  }
+  if (session.data?.kind === "scrum") {
+    return <ScrumPlay {...props} survey={(key) => <SurveyCard refreshKey={key} topic="Scrum" />} />;
+  }
+  return <TeamPlay {...props} />;
 }
 
 /** A player who joined without a team waits here until the facilitator assigns one (US-03). */
@@ -85,7 +107,14 @@ const CONFIDENCE = [1, 2, 3, 4, 5];
  * The confidence question of the pilot (US-25): once before the end of the game ("pre") and
  * once after it ("post"), from 1 (not at all) to 5 (very confident).
  */
-export function SurveyCard({ refreshKey }: { refreshKey?: string | null }) {
+export function SurveyCard({
+  refreshKey,
+  topic = "Kanban",
+}: {
+  refreshKey?: string | null;
+  /** What the confidence question asks about: Kanban (Startup Flow) or Scrum (LegoScrum). */
+  topic?: string;
+}) {
   const load = useCallback((signal: AbortSignal) => api.mySurvey(signal), []);
   const survey = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey });
   const action = useAction();
@@ -112,7 +141,7 @@ export function SurveyCard({ refreshKey }: { refreshKey?: string | null }) {
   }
   return (
     <section className="panel survey" aria-labelledby="survey-title">
-      <h2 id="survey-title">How confident are you in Kanban?</h2>
+      <h2 id="survey-title">How confident are you in {topic}?</h2>
       <p className="hint">
         {phase === "pre" ? "Before the game" : "After the game"}: 1 means not at all, 5 means very
         confident. Your facilitator sees the answers under your name.

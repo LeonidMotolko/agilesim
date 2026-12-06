@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +18,13 @@ from agilesim.schemas.auth import DisplayName
 
 class SessionCreate(BaseModel):
     name: DisplayName
+    template: Literal["startup_flow", "legoscrum"] = Field(
+        default="startup_flow",
+        description="startup_flow: the Kanban game; legoscrum: the simplified Scrum game (US-26)",
+    )
+    sprint_count: int = Field(
+        default=3, ge=1, le=5, description="LegoScrum only: sprints of the game (2 or 3 usual)"
+    )
     lead_time_convention: LeadTimeConvention = Field(
         default=LeadTimeConvention.DIFFERENCE,
         description="difference: Done day minus pull day; inclusive: the pull day counts too (+1)",
@@ -65,6 +73,10 @@ class SessionOut(BaseModel):
     dev_bonus_capped: bool = False
     ai_free_text: bool = False
     wip_switched_on_day: int | None = None
+    kind: Literal["kanban", "scrum"] = "kanban"
+    sprint_count: int | None = None
+    current_sprint: int | None = None
+    sprint_phase: str | None = None
 
 
 class PauseRequest(BaseModel):

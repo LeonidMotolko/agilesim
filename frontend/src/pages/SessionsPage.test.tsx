@@ -61,4 +61,28 @@ describe("SessionsPage", () => {
     expect(await screen.findByText("Enter 0 or more")).toBeInTheDocument();
     expect(api.createSession).not.toHaveBeenCalled();
   });
+
+  it("creates a LegoScrum session with its sprints and without the Kanban settings", async () => {
+    renderPage();
+    fireEvent.change(screen.getByLabelText("Game"), { target: { value: "legoscrum" } });
+
+    expect(screen.queryByLabelText("Emergency penalty ($)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Game settings")).not.toBeInTheDocument();
+    const sprints = screen.getByLabelText("Sprints");
+    expect(sprints).toHaveValue(3);
+    fireEvent.change(sprints, { target: { value: "6" } });
+    fireEvent.change(screen.getByLabelText("New session name"), { target: { value: "Group 9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create session" }));
+    expect(await screen.findByText("Enter 1 to 5 sprints")).toBeInTheDocument();
+    expect(api.createSession).not.toHaveBeenCalled();
+
+    fireEvent.change(sprints, { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create session" }));
+    await waitFor(() =>
+      expect(api.createSession).toHaveBeenCalledWith("Group 9", {
+        template: "legoscrum",
+        sprint_count: 2,
+      }),
+    );
+  });
 });

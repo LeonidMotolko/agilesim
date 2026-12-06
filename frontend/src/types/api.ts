@@ -52,7 +52,19 @@ export interface GameSession {
   /** The facilitator's own typed text may go to the AI service (US-23, opt-in). */
   ai_free_text: boolean;
   wip_switched_on_day: number | null;
+  /** "scrum" for a LegoScrum session (US-26), "kanban" for Startup Flow. */
+  kind: SessionKind;
+  /** LegoScrum: sprints of the game (1 to 5, 3 in the scenario); null for Startup Flow. */
+  sprint_count: number | null;
+  /** LegoScrum: the sprint that runs, null in the lobby. */
+  current_sprint: number | null;
+  /** LegoScrum: the phase of the current sprint, null in the lobby and after the game. */
+  sprint_phase: SprintPhase | null;
 }
+
+export type SessionKind = "kanban" | "scrum";
+/** The game a new session plays: Startup Flow (Kanban, default) or LegoScrum (Scrum). */
+export type SessionTemplate = "startup_flow" | "legoscrum";
 
 /** Settings of a new session; every field has a default on the server. */
 export interface SessionSettings {
@@ -61,6 +73,12 @@ export interface SessionSettings {
   emergency_penalty: number;
   dev_bonus_capped: boolean;
   ai_free_text: boolean;
+}
+
+/** What a new LegoScrum session needs: the template and the number of sprints (US-26). */
+export interface ScrumSettings {
+  template: "legoscrum";
+  sprint_count: number;
 }
 
 /** Changes whenever the page would show something new (live updates, US-04, US-21). */
@@ -387,4 +405,70 @@ export interface ParticipantAdmin {
   display_name: string;
   team_name: string | null;
   survey_answers: number;
+}
+
+// ---------------------------------------------------------------- LegoScrum (US-26, US-29-31)
+
+export type SprintPhase = "planning" | "sprinting" | "review" | "retrospective";
+
+/** An item of the shared product backlog, in priority order (lower is more important). */
+export interface BacklogItem {
+  id: string;
+  title: string;
+  /** Estimate, 1 to 12 story points. */
+  story_points: number;
+  priority: number;
+  /** open: in the product backlog; planned: in a team's current sprint; accepted: done. */
+  status: "open" | "planned" | "accepted";
+  team_id: string | null;
+  sprint: number | null;
+}
+
+export type SprintItemStatus = "planned" | "accepted" | "rejected";
+
+/** An item a team took into a sprint, with the review result. */
+export interface SprintItem {
+  id: string;
+  item_id: string;
+  title: string;
+  story_points: number;
+  sprint: number;
+  status: SprintItemStatus;
+  note: string | null;
+}
+
+/** One sprint of one team (US-30): velocity = story points of the accepted items. */
+export interface Velocity {
+  sprint: number;
+  planned_points: number;
+  accepted_points: number;
+  accepted_items: number;
+  /** Review notes, for the retrospective (UC-03 4a). */
+  notes: string[];
+}
+
+export interface ScrumTeam {
+  team_id: string;
+  team_name: string;
+  /** Items the team commits to in a sprint (US-29); null until the facilitator sets it. */
+  capacity: number | null;
+  /** The team's items of the current sprint. */
+  items: SprintItem[];
+  velocities: Velocity[];
+}
+
+/** Everything a LegoScrum page shows (GET /sessions/{id}/scrum). */
+export interface ScrumState {
+  sprint_count: number;
+  current_sprint: number | null;
+  phase: SprintPhase | null;
+  /** Length of the current phase in the scenario. */
+  phase_minutes: number | null;
+  timer_seconds_left: number | null;
+  paused: boolean;
+  status: string;
+  /** Link to the team whiteboards where the teams build (Q9). */
+  board_url: string | null;
+  backlog: BacklogItem[];
+  teams: ScrumTeam[];
 }

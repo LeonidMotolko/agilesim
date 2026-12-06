@@ -133,6 +133,8 @@ class GameService:
         """Deal the cards to every team, pull the first five (day 1) and open the game."""
         # Locked: a second start waits here and then sees that the game is running.
         game = self._owned_game(session_id, facilitator_id, lock=True)
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
         if game.status is not SessionStatus.LOBBY:
             raise ConflictError("The game has already started")
         teams = self._teams.list_for_session(game.id)
@@ -191,6 +193,8 @@ class GameService:
         # Locked: concurrent calls see each other's day instead of proposing the same events
         # twice (unique key violation) or overwriting the day.
         game = self._owned_game(session_id, facilitator_id, lock=True)
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
         waiting = [
@@ -299,6 +303,8 @@ class GameService:
         holds fewer cards than the limit. The day of the switch is kept for the record.
         """
         game = self._owned_game(session_id, facilitator_id, lock=True)
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
         if game.current_day < FIRST_ROUND_LAST_DAY:
@@ -697,6 +703,8 @@ class GameService:
             raise ForbiddenError("You are not a player of this team")
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
         if game.paused:  # US-06: the facilitator stopped the game for a moment
             raise ConflictError("Game paused")
         if self._repo.scenario_event_waiting(game.id, game.current_day):
