@@ -433,11 +433,13 @@ class AssistantService:
                     return "these numbers do not match the data: " + "; ".join(mismatches)
                 return None
 
+            # The fast model: the chat model needs about 15-20 s for a draft, more than the 10 s
+            # the facilitator waits (US-23).
             future = _RETRO_WORKERS.submit(
                 self._structured,
                 client,
                 usage,
-                self._settings.assistant_chat_model,
+                self._settings.assistant_fast_model,
                 prompt,
                 prompts.SUBMIT_RETRO_TOOL,
                 RetroContent,
@@ -447,7 +449,7 @@ class AssistantService:
                 content, reply = future.result(
                     timeout=self._settings.assistant_retro_timeout_seconds
                 )
-                model = reply.model or self._settings.assistant_chat_model
+                model = reply.model or self._settings.assistant_fast_model
             except FutureTimeoutError:
                 seconds = self._settings.assistant_retro_timeout_seconds
                 reason = f"The AI did not answer within {seconds:g} s"

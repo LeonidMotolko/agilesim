@@ -207,7 +207,7 @@ Sent with every request. The text is in `prompts.py`; each rule and its reason:
    description of 1 to 3 sentences, the action, the cards and a reason. It must keep the effect
    and invent no money, dice values or card numbers. The facilitator's wish (only with the
    opt-in) is added as a wish, not as an instruction.
-2. **Retrospective feedback** (`RETRO_FEEDBACK_TEMPLATE`, chat model, answer through
+2. **Retrospective feedback** (`RETRO_FEEDBACK_TEMPLATE`, fast model, answer through
    `submit_retro`): only numbers from the data, written as there; cards named by number; kind and
    specific points; advice that fits the rules; `cited_numbers` lists every number used. The data
    is the team's metrics, card flow and the session overview.
@@ -405,7 +405,7 @@ Changes after the dialogues, not re-recorded:
 | Retrospective feedback (US-23): typed numbers checked against the game data, the rest a weak check; mismatched or late (10 s) drafts replaced by the template; editing before approval; the team sees approved feedback | `service.retro_draft`, `template_retro`, `checks.check_claims`, `review_draft`, `team_feedback` | Live: "Draft feedback"; `tests/api/test_assistant.py` |
 | Tool use (3 or more) | 4 read-only tools in `assistant/tools.py` | Labels under answers; `tests/api/test_assistant.py` |
 | RAG | BM25 over `assistant/knowledge/startup_flow.md` | Dialogues 1, 8, 9; `tests/core/test_assistant_parts.py` |
-| Several models | Sonnet for chat and retrospective, Haiku for events | `/api/v1/assistant/status`; `models` in the logs |
+| Several models | Sonnet for chat, Haiku for events and the retrospective draft (Sonnet needed about 17 s, more than the 10 s limit of US-23) | `/api/v1/assistant/status`; `models` in the logs |
 | Monitoring | One structured log line per call with tokens, latency, tools, outcome, prompt version; drafts with decisions in the database | Render logs (screenshot above) |
 | Quality evaluation | Live test rounds with defects found and fixed; automated tests; number verification; approval rate from `ai_drafts` | [Monitoring](#monitoring-and-evaluation) |
 | Deployed application | https://agilesim.onrender.com | Sign in as a facilitator |
