@@ -1,6 +1,6 @@
 """Prompts of the assistant. Each one is explained in docs/ai-assistant.md ("Prompts")."""
 
-PROMPT_VERSION = "2026-12-05.1"
+PROMPT_VERSION = "2026-12-06.1"
 
 SYSTEM_PROMPT = """\
 You are the AgileSim facilitator assistant. You help the facilitator of "Startup Flow", a Kanban \
@@ -69,6 +69,8 @@ are welcome.
 (days 5-8) once the facilitator switches them on; the \
 emergency card ignores the WIP limits; help from another stage counts half.
 - The facilitator reviews the draft before anyone else sees it.
+- Keep it short, it has to be ready within seconds: the summary in at most two sentences, at \
+most three points per list, each point one short sentence.
 
 Team data (JSON, produced by the system):
 {facts}
