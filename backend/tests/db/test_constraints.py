@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from agilesim.db.enums import CardColumnState, EventSource, EventStatus
 from agilesim.db.models import (
     AiDraft,
+    BacklogItem,
     CardWork,
     DiceRoll,
     Facilitator,
@@ -24,6 +25,7 @@ from agilesim.db.models import (
     ScenarioEvent,
     ScenarioStage,
     SessionStageLimit,
+    SprintItem,
     SurveyResponse,
     Team,
 )
@@ -520,6 +522,18 @@ INVALID_STATEMENTS = [
     ),
     ("ck_point_spends_day_positive", _SPEND.format(day=0, points=2)),
     ("ck_point_spends_points_positive", _SPEND.format(day=1, points=0)),
+    # LegoScrum (0014)
+    ("ck_game_sessions_sprint_count_range", "UPDATE game_sessions SET sprint_count = 6"),
+    ("ck_game_sessions_current_sprint_positive", "UPDATE game_sessions SET current_sprint = 0"),
+    ("ck_game_sessions_sprint_phase_valid", "UPDATE game_sessions SET sprint_phase = 'x'"),
+    ("ck_teams_capacity_positive", "UPDATE teams SET capacity = 0"),
+    ("ck_backlog_items_story_points_range", "UPDATE backlog_items SET story_points = 13"),
+    ("ck_sprint_items_sprint_positive", "UPDATE sprint_items SET sprint = 0"),
+    (
+        "ck_sprint_items_status_valid",
+        "UPDATE sprint_items SET status = 'x', reviewed_at = now()",
+    ),
+    ("ck_sprint_items_review_complete", "UPDATE sprint_items SET status = 'accepted'"),
 ]
 
 
@@ -551,6 +565,11 @@ def one_row_of_each(db: Session) -> None:
             AiDraft(session_id=team.session_id, kind="event", prompt="p", content="c", model="m"),
         ]
     )
+    db.flush()
+    item = BacklogItem(session_id=team.session_id, title="Tower", story_points=3, priority=1)
+    db.add(item)
+    db.flush()
+    db.add(SprintItem(team_id=team.id, item_id=item.id, sprint=1))
     db.flush()
 
 

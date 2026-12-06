@@ -21,7 +21,8 @@ import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { useVersion } from "../hooks/useVersion";
 import { api } from "../services/api";
-import type { GameEvent } from "../types/api";
+import type { GameEvent, GameSession } from "../types/api";
+import { ScrumSessionView } from "./ScrumSessionView";
 
 interface OpenCheck {
   waiting: GameEvent[];
@@ -34,15 +35,6 @@ export function SessionPage() {
     (signal: AbortSignal) => api.getSession(sessionId, signal),
     [sessionId],
   );
-  const loadTeams = useCallback(
-    (signal: AbortSignal) => api.listTeams(sessionId, signal),
-    [sessionId],
-  );
-  const loadStep = useCallback((signal: AbortSignal) => api.step(sessionId, signal), [sessionId]);
-  const loadEvents = useCallback(
-    (signal: AbortSignal) => api.listEvents(sessionId, signal),
-    [sessionId],
-  );
   const loadVersion = useCallback(
     (signal: AbortSignal) => api.sessionVersion(sessionId, signal),
     [sessionId],
@@ -51,14 +43,7 @@ export function SessionPage() {
   // every second; the panels fetch their data again only when it changes.
   const live = useVersion(loadVersion, VERSION_POLL_MS);
   const version = live.version;
-  const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
-  const session = useAsync(loadSession, refresh);
-  const teams = useAsync(loadTeams, refresh);
-  const step = useAsync(loadStep, refresh);
-  const events = useAsync(loadEvents, refresh);
-  const action = useAction();
-  const [check, setCheck] = useState<OpenCheck | null>(null);
-  const [timerMinutes, setTimerMinutes] = useState(10);
+  const session = useAsync(loadSession, { pollMs: SAFETY_POLL_MS, refreshKey: version });
 
   const game = session.data;
   if (game === null) {
@@ -68,13 +53,50 @@ export function SessionPage() {
       <LoadingState label="Loading session…" />
     );
   }
+  const reloadSession = () => {
+    void session.reload();
+  };
+  // A LegoScrum session (US-26) has its own page: sprints and phases instead of days and boards.
+  if (game.kind === "scrum") {
+    return <ScrumSessionView game={game} version={version} onSessionChanged={reloadSession} />;
+  }
+  return <KanbanSession game={game} version={version} reloadSession={reloadSession} />;
+}
+
+/** The facilitator's page of a Startup Flow (Kanban) session. */
+function KanbanSession({
+  game,
+  version,
+  reloadSession,
+}: {
+  game: GameSession;
+  version: string | null;
+  reloadSession: () => void;
+}) {
+  const sessionId = game.id;
+  const loadTeams = useCallback(
+    (signal: AbortSignal) => api.listTeams(sessionId, signal),
+    [sessionId],
+  );
+  const loadStep = useCallback((signal: AbortSignal) => api.step(sessionId, signal), [sessionId]);
+  const loadEvents = useCallback(
+    (signal: AbortSignal) => api.listEvents(sessionId, signal),
+    [sessionId],
+  );
+  const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
+  const teams = useAsync(loadTeams, refresh);
+  const step = useAsync(loadStep, refresh);
+  const events = useAsync(loadEvents, refresh);
+  const action = useAction();
+  const [check, setCheck] = useState<OpenCheck | null>(null);
+  const [timerMinutes, setTimerMinutes] = useState(10);
 
   const teamList = teams.data ?? [];
   const running = game.status === "running";
 
   const run = async (work: () => Promise<unknown>) => {
     await action.run(work);
-    session.reload();
+    reloadSession();
     teams.reload();
     step.reload();
     events.reload();
@@ -268,7 +290,7 @@ export function SessionPage() {
         aiFreeText={game.ai_free_text}
         scheduledEvent={scheduledToday}
         onSessionChanged={() => {
-          session.reload();
+          reloadSession();
           events.reload();
         }}
       />

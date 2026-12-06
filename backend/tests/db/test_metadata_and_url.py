@@ -28,6 +28,8 @@ EXPECTED_TABLES = {
     "card_movements",
     "dice_rolls",
     "point_spends",
+    "backlog_items",
+    "sprint_items",
 }
 
 

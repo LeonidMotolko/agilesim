@@ -2,11 +2,14 @@
 
 The frontend is a single-page application (SPA) in `frontend/`. It has two kinds of users:
 the **facilitator**, who creates a game session and runs it day by day, and the **player**,
-who joins a team with a six-character join code and plays the Startup Flow Kanban game.
+who joins a team with a six-character join code and plays the Startup Flow Kanban game. A session
+can also be a simplified **LegoScrum** game (phase 2): sprints with timed phases, a product
+backlog, sprint planning up to a capacity, a review and the velocity (see
+[LegoScrum](#legoscrum-phase-2)).
 
 Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 [Routes](#routes) · [State](#state-management) · [API client](#api-client) ·
-[User flows](#user-flows) · [Errors and loading](#errors-and-loading-states) ·
+[User flows](#user-flows) · [LegoScrum](#legoscrum-phase-2) · [Errors and loading](#errors-and-loading-states) ·
 [Quality tools](#quality-tools) · [Tests](#tests) · [Folder structure](#folder-structure)
 
 ## Stack and why
@@ -14,7 +17,7 @@ Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 | Choice | Why |
 | --- | --- |
 | **React 19** with function components and hooks | Component model fits the board (columns, cards, dice, panels). Hooks give reusable behaviour (`useAsync`, `useAction`) without a class hierarchy. The author knows it best, which lowers risk in a one-person project. |
-| **TypeScript** (strict) | The API has 57 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
+| **TypeScript** (strict) | The API has 68 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
 | **Vite 7** | Fast dev server with a built-in proxy for `/api` (no CORS in development), production build in seconds. |
 | **React Router 7** | Declarative routes, nested layouts and route guards (`RequireAuth`) with the standard library of the React ecosystem. |
 | **Context + hooks, no Redux** | The only global state is "who is signed in". Everything else is data of one page and is loaded where it is shown. Redux would add code without removing any. See [State](#state-management). |
@@ -32,6 +35,7 @@ flowchart TD
     subgraph Pages["pages/ — containers: one per route"]
       HomePage --- LoginPage --- RegisterPage --- JoinPage
       SessionsPage --- SessionPage --- PlayPage --- NotFoundPage
+      ScrumSessionView --- ScrumPlay
     end
     subgraph Components["components/ — reusable, mostly presentational"]
       Layout --- RequireAuth --- ErrorBoundary --- Toasts
@@ -39,6 +43,8 @@ flowchart TD
       TeamsPanel --- ParticipantsPanel --- EventsPanel --- ResultsPanel --- RoundsPanel
       TeamBoardViewer --- AssistantPanel --- StepBar --- CloseDayCheck --- DayTimer
       FormField --- ErrorBanner --- LoadingState --- ApiStatus
+      ScrumPhaseBar --- PhaseTimer --- BacklogEditor --- ScrumTeamsPanel
+      SprintPlanningPanel --- SprintReviewPanel --- VelocityPanel --- BoardLinkPanel
     end
     subgraph Hooks["hooks/ and state/ — behaviour"]
       useAsync["useAsync (load + reload on change)"] --- useAction["useAction (busy + error)"]
@@ -76,10 +82,10 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/login` | `LoginPage` | public | Facilitator sign-in |
 | `/register` | `RegisterPage` | public | Create a facilitator account |
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
-| `/sessions` | `SessionsPage` | facilitator | List and create game sessions |
+| `/sessions` | `SessionsPage` | facilitator | List and create game sessions: "Game" chooses Startup Flow (Kanban, with its settings) or LegoScrum (Scrum, with the number of sprints, 1 to 5, default 3) |
 | `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions (US-28) |
-| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on from day 4; from day 5 they stay on (US-15). The step bar (`StepBar`) says what to do now, disables "Close day" while the event of the day waits, and opens the rule of the step. |
-| `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day |
+| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on from day 4; from day 5 they stay on (US-15). The step bar (`StepBar`) says what to do now, disables "Close day" while the event of the day waits, and opens the rule of the step. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
+| `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day. It first reads the session (`GET /sessions/{id}`); in a LegoScrum session it shows `ScrumPlay` (sprint page) instead |
 | `*` | `NotFoundPage` | public | Unknown address |
 
 `RequireAuth` guards the facilitator and player routes. Without a session it redirects to
@@ -143,6 +149,11 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | `board`, `flow`, `teamFeedback` | `GET /teams/{id}/board`, `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback) |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend` (`help: true` for help to another stage), `…/cards/{card}/move` |
 | `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal`, `…/retro`, `…/drafts/{draft}/review` (with the edited text) ([ai-assistant.md](ai-assistant.md)) |
+| `scrumState` | `GET /sessions/{id}/scrum`: sprint, phase, timer, product backlog, sprint backlogs, velocities (facilitator and players of the session) |
+| `addBacklogItem`, `updateBacklogItem`, `deleteBacklogItem` | `POST /sessions/{id}/scrum/backlog`, `PATCH …/backlog/{item}` (title, story points, priority), `DELETE …/backlog/{item}` (never in a sprint) |
+| `setBoardUrl`, `setCapacity` | `PUT /sessions/{id}/scrum/board-url` (https only, Q9), `PUT /teams/{tid}/capacity` (US-29) |
+| `startScrum`, `nextPhase` | `POST /sessions/{id}/scrum/start` (sprint 1, planning), `POST …/scrum/next-phase` (next phase, next sprint or the end; starts the phase timer, US-31) |
+| `planItem`, `unplanItem`, `reviewItem` | `POST /teams/{tid}/sprint-items` ("Capacity N reached"), `DELETE /teams/{tid}/sprint-items/{item}` (during planning), `POST /sessions/{id}/scrum/review/{sprint_item}` (accept or reject with a note) |
 | `adminFacilitators`, `setFacilitatorActive`, `adminSessions`, `adminParticipants`, `deleteParticipant`, `deleteSession` | `GET /admin/facilitators`, `PUT …/{id}/active`, `GET /admin/sessions`, `GET /admin/sessions/{id}/participants`, `DELETE /admin/participants/{id}`, `DELETE /admin/sessions/{id}` (US-28) |
 
 - Responses are typed in `src/types/api.ts` (mirrors the backend schemas).
@@ -205,6 +216,42 @@ The server enforces all game rules (WIP limits, one roll per stage per day, help
 points). The UI only disables controls that cannot work and shows the server's reason as a
 message when it refuses an action.
 
+## LegoScrum (phase 2)
+
+A simplified LegoScrum (US-26, US-29 to US-31, UC-03). The facilitator is the Product Owner; the
+teams build on an online whiteboard (Q9), so the pages hold the plan, the timer, the review and
+the velocity, not a LEGO canvas. `GameSession.kind` (`kanban` or `scrum`) decides which page is
+shown; `src/scrum.ts` holds the phase names, the label of the next-phase button and the rule
+when a sprint's velocity is shown (from its review on).
+
+| Component | What it does |
+| --- | --- |
+| `ScrumSessionView` (page part) | The facilitator's LegoScrum page: phase bar, "Start sprint 1" with a checklist of what is missing (a team, a capacity for every team, a backlog), "Next phase: …" / "Next sprint: …" / "Finish the game", pause, restart of the phase timer, and the panels below. No events, rounds, results, export, dashboard, team boards or assistant. |
+| `ScrumPhaseBar`, `PhaseTimer` | Sprint N of M, the four phases with the current one, the phase length and its countdown. At zero: "Time is up" in red, an `aria-live="assertive"` message and a short Web Audio tone once (silent where the browser refuses it) (US-31). |
+| `ScrumTeamsPanel` | Add teams (lobby) and set each team's capacity (1 to 50) |
+| `BoardLinkPanel`, `BoardLink` | The https link to the team whiteboard; players get an "Open the team whiteboard" link (new tab, `noopener`) |
+| `BacklogEditor` | Product backlog: add an item (title, 1 to 12 story points), change an estimate, move up or down (swaps priorities), delete an item that was never in a sprint; read-only outside the lobby and planning |
+| `SprintPlanningPanel` | Per team: the items of the sprint ("2 of 4 items, 8 points"), an open item to add, "Remove"; the server's "Capacity N reached" is shown in the team's box. Read-only while sprinting. |
+| `SprintReviewPanel` | Per item: optional note, "Accept", "Reject", status badge, accepted points so far; read-only in the retrospective |
+| `VelocityPanel` | Table per team and sprint (planned points, velocity, accepted items, review notes) and CSS bars (velocity against planned points), no chart library |
+| `ScrumPlay` (player) | Sprint and phase with the countdown and a one-line hint per phase, the team's sprint backlog with review results, the velocities of all teams, the product backlog, the whiteboard link, the survey ("How confident are you in Scrum?") |
+
+Live updates work as for Startup Flow: the facilitator's page polls `GET /sessions/{id}/version`,
+the player's page `GET /teams/{id}/version` (it includes the session's version), and
+`GET /sessions/{id}/scrum` is fetched again on a change.
+
+```mermaid
+flowchart LR
+    A[Sessions list] -->|Game: LegoScrum, sprints| B[Session page: lobby]
+    B -->|backlog items, teams, capacities, whiteboard link| B
+    B -->|Start sprint 1| C[Planning: items into each team's sprint]
+    C -->|Next phase| D[Sprinting: teams build on the whiteboard]
+    D -->|Next phase| E[Review: accept or reject, notes]
+    E -->|Next phase| F[Retrospective: velocity and notes]
+    F -->|Next sprint| C
+    F -->|after the last sprint| G[Game over: velocities of all sprints]
+```
+
 ## Errors and loading states
 
 | Situation | What the user sees | Where |
@@ -255,7 +302,10 @@ Unit and component tests (Vitest + Testing Library) sit next to the code, `*.tes
 HTTP client (`http.test.ts`), error texts, validation, table sort and filter, `useAsync`,
 `Toasts`, `Dice`, `BoardView`, `SortableTable`, `LoginPage`, `PlayPage` helpers, `ApiStatus`,
 `AssistantPanel`, `CloseDayCheck`, `DayTimer`, `ParticipantsPanel`, `RoundsPanel`, `StepBar`,
-`TeamBoardViewer` and `App`. The current list and count are in the latest `frontend` CI run.
+`TeamBoardViewer` and `App`. LegoScrum: `scrum.test.ts`, `PhaseTimer` (with `ScrumPhaseBar`),
+`BacklogEditor`, `ScrumTeamsPanel`, `SprintPlanningPanel`, `SprintReviewPanel`, `VelocityPanel`,
+`BoardLinkPanel`, `ScrumSessionView`, `ScrumPlay`, plus LegoScrum cases in `SessionsPage` and
+`PlayPage`; their shared test data is in `src/testing/scrumFixtures.ts`. The current list and count are in the latest `frontend` CI run.
 End-to-end tests in a real browser are in `backend/tests/e2e/` and are described in
 [testing.md](testing.md).
 
@@ -271,6 +321,8 @@ frontend/
 │   ├── services/     http.ts, api.ts, authStorage.ts (no React)
 │   ├── types/        API types
 │   ├── utils/        validation, errors, table helpers (pure functions)
+│   ├── testing/      shared test data (LegoScrum fixtures)
+│   ├── scrum.ts      LegoScrum phases and display rules
 │   ├── App.tsx       routes and providers
 │   └── styles.css    design tokens, themes, layout
 ├── nginx.conf        production: static files + /api proxy + cache rules

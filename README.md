@@ -1,7 +1,7 @@
 # AgileSim
 
-Web platform for Agile simulations - diploma project. Startup Flow (Kanban) is playable now.
-LegoScrum was planned as a reduced phase 2; a simplified version is being added in the next patch.
+Web platform for Agile simulations - diploma project. Startup Flow (Kanban) is fully playable;
+LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
 
 ## Features (Startup Flow)
 
@@ -39,11 +39,42 @@ LegoScrum was planned as a reduced phase 2; a simplified version is being added 
   fallback. Mismatched drafts are blocked; the facilitator edits before approval; the team sees
   approved feedback.
 
+## LegoScrum, simplified (phase 2)
+
+The facilitator chooses "LegoScrum (Scrum)" when creating a session (US-26) and plays the Product
+Owner (Q21). What the platform does:
+
+- **Sprints and phases.** 1 to 5 sprints (3 by default; the scenario plays 2 or 3). Every sprint
+  has Planning (3 min), Sprinting (8), Review (5) and Retrospective (4); in the last sprint of a
+  game with 3 or more sprints, Sprinting, Review and Retrospective take 10, 7 and 5 minutes. Each phase starts its timer; all
+  pages count down and show "Time is up" at zero, with a screen-reader message and a short tone
+  where the browser allows it (US-31). Pause and the timer restart work as in Startup Flow.
+- **Product backlog.** The facilitator writes the items, estimates them from 1 to 12 story points
+  and orders them by priority, in the lobby and during planning.
+- **Teams and capacity.** Every team gets a capacity (items per sprint). In planning the
+  facilitator moves items into each team's sprint; one more than the capacity is refused with
+  "Capacity N reached" (US-29).
+- **Review and velocity.** At the review she accepts or rejects each item with an optional note;
+  rejected and unreviewed items go back to the product backlog. The velocity of a sprint is the
+  story points of the accepted items; a table and bars per team and sprint show planned points,
+  velocity, accepted items and the notes for the retrospective, to everybody from the review on
+  (US-30, UC-03).
+- **Players** see the sprint and phase with the countdown, their team's sprint backlog with the
+  review results, the velocities of all teams, the product backlog (read-only), the whiteboard
+  link and the confidence survey ("How confident are you in Scrum?").
+
+What it does not have: no LEGO canvas or piece library. Following Q9, the teams build on an
+online whiteboard (for example Miro); the facilitator pastes its https link and the platform keeps
+the plan, the timer, the review and the numbers. No Scrum Master or Product Owner roles in the
+data (each team picks its Scrum Master offline), no burndown chart, no XLSX/CSV export of a
+LegoScrum session, no dashboard, rounds or results screen, and the AI assistant knows Startup
+Flow only. Teams are of any size; the scenario's "4 to 6 players" is not enforced.
+
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `backend/` | FastAPI service; the game rules are pure functions in `agilesim/rules/startup_flow.py` (Python 3.13, [uv](https://docs.astral.sh/uv/)) |
+| `backend/` | FastAPI service; the Startup Flow rules are pure functions in `agilesim/rules/startup_flow.py`, LegoScrum is `agilesim/services/scrum.py` (Python 3.13, [uv](https://docs.astral.sh/uv/)) |
 | `frontend/` | React + TypeScript single-page app (Vite, pnpm) |
 | `docker-compose.yml` | The whole stack: PostgreSQL, backend, frontend |
 | `Dockerfile`, `render.yaml` | The all-in-one image and the Render Blueprint used in production |

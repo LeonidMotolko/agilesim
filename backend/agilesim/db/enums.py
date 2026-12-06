@@ -80,3 +80,18 @@ class AiDraftStatus(StrEnum):
     DRAFT = "draft"
     APPROVED = "approved"
     REJECTED = "rejected"
+
+
+class SprintPhase(StrEnum):
+    """Phases of a LegoScrum sprint (US-26, UC-03)."""
+
+    PLANNING = "planning"
+    SPRINTING = "sprinting"
+    REVIEW = "review"
+    RETROSPECTIVE = "retrospective"
+
+
+class SprintItemStatus(StrEnum):
+    PLANNED = "planned"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"

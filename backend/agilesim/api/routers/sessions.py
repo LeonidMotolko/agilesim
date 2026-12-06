@@ -42,6 +42,7 @@ def create_session(
         emergency_penalty=body.emergency_penalty,
         dev_bonus_capped=body.dev_bonus_capped,
         ai_free_text=body.ai_free_text,
+        **({"sprint_count": body.sprint_count} if body.template == "legoscrum" else {}),
     )
     return SessionOut.model_validate(game)
 

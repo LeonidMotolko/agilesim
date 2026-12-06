@@ -23,6 +23,7 @@ from agilesim.services.auth import AuthService
 from agilesim.services.events import EventService
 from agilesim.services.export import ExportService
 from agilesim.services.game import GameService
+from agilesim.services.scrum import ScrumService
 from agilesim.services.sessions import SessionService
 from agilesim.services.steps import StepService
 from agilesim.services.survey import SurveyService
@@ -104,6 +105,10 @@ def get_survey_service(session: DbSession) -> SurveyService:
     return SurveyService(session)
 
 
+def get_scrum_service(session: DbSession) -> ScrumService:
+    return ScrumService(session)
+
+
 def get_llm_client(settings: AppSettings) -> LlmClient | None:
     """The language model client, or None when no API key is configured."""
     if not settings.assistant_enabled or settings.anthropic_api_key is None:
@@ -150,3 +155,4 @@ StepServiceDep = Annotated[StepService, Depends(get_step_service)]
 AssistantServiceDep = Annotated[AssistantService, Depends(get_assistant_service)]
 AdminServiceDep = Annotated[AdminService, Depends(get_admin_service)]
 SurveyServiceDep = Annotated[SurveyService, Depends(get_survey_service)]
+ScrumServiceDep = Annotated[ScrumService, Depends(get_scrum_service)]

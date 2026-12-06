@@ -22,7 +22,12 @@ The tables fall into four blocks; the diagram shows each block in its own colour
   the catalogue: managing scenario templates is not built.
 * **Accounts and sessions** (green): `facilitators`, `game_sessions`, `session_stage_limits`, `teams`,
   `participants`.
-* **Game state** (yellow): `cards`, `card_work`, `game_events`, `survey_responses`, `ai_drafts`.
+* **Game state** (yellow): `cards`, `card_work`, `game_events`, `survey_responses`, `ai_drafts`,
+  and for LegoScrum (0014) `backlog_items` (the product backlog of a session) and `sprint_items`
+  (an item a team planned in a sprint, with the review result). A LegoScrum session is a
+  `game_sessions` row with `sprint_count` set; it uses no cards, stages or events. The velocity
+  of a sprint (US-30) is not stored: it is the sum of `story_points` of the team's `accepted`
+  sprint items of that sprint.
 * **Append-only logs** (red): `card_movements`, `dice_rolls`, `point_spends`. The metrics (Lead Time,
   money, daily states) are computed from `card_movements` by views.
 
@@ -209,6 +214,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0011` | `game_sessions.paused_at`: pause of a running game (US-06) |
 | `0012` | `teams.refactored_on_day`: the technical-debt refactoring (US-14) |
 | `0013` | Start board (`scenario_cards.start_stage_code`, `start_state`; Q20); session settings `emergency_penalty` (US-13), `dev_bonus_capped` (US-14), `ai_free_text` (US-23), `wip_switched_on_day` (US-15); `state_version` on `game_sessions` and `teams` with the sequence `state_version_seq` and its triggers (live updates within 2 s, US-04/US-21); known card values of the logging table; demo sessions removed from databases that got them with the old catalogue loader |
+| `0014` | LegoScrum, simplified phase 2: the `legoscrum` scenario; `game_sessions.sprint_count`, `current_sprint`, `sprint_phase`, `board_url`; `teams.capacity`; tables `backlog_items` and `sprint_items` with version triggers (US-26, US-29 to US-31) |
 
 ```bash
 cd backend
@@ -370,6 +376,10 @@ One game run by a facilitator for several teams.
 | `ai_free_text` | boolean | NN, default false: the facilitator's own typed text (chat, event wish) is sent to the AI only when she switches this on (US-23; 0013) |
 | `wip_switched_on_day` | smallint | CHECK `>= 1`: the day the WIP limits were switched on (US-15); NULL while they are off (0013) |
 | `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by a trigger on every update of the session and on new events and participants; clients poll it with the teams' versions and reload on change (0013) |
+| `sprint_count` | smallint | CHECK 1 to 5: number of sprints of a LegoScrum session (the scenario plays 2 or 3); NULL for Startup Flow, which is how the two kinds are told apart (0014) |
+| `current_sprint` | smallint | CHECK `>= 1`: the sprint being played (LegoScrum); NULL before the start and for Startup Flow (0014) |
+| `sprint_phase` | varchar(13) | `planning`, `sprinting`, `review` or `retrospective` (LegoScrum, US-31); NULL outside a sprint (0014) |
+| `board_url` | varchar(500) | Link to the team whiteboards where the LegoScrum teams build (Q9); optional (0014) |
 | `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
 | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
 
@@ -391,6 +401,33 @@ WIP limit of one stage in one session (overrides the scenario default).
 | `created_at` | timestamptz | NN, default now |
 | `refactored_on_day` | smallint | CHECK `>= 1`: the day the team spent its whole Development roll on refactoring (technical debt, US-14); later Development rolls give one point more. NULL: no refactoring (0012) |
 | `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by triggers when a card of the team moves, a die is rolled, points are spent, a card is blocked or the team refactors (0013) |
+| `capacity` | smallint | CHECK `>= 1`: how many items a LegoScrum team commits to in a sprint (US-29); NULL for Startup Flow (0014) |
+
+### `backlog_items`
+An item of a LegoScrum product backlog, written by the facilitator as Product Owner (0014).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | PK |
+| `session_id` | uuid | FK `game_sessions`, cascade; indexed |
+| `title` | varchar(200) | NN |
+| `story_points` | smallint | NN, CHECK 1 to 12 (the scenario's estimation scale) |
+| `priority` | integer | NN; lower is more important (the order of the product backlog) |
+| `created_at` | timestamptz | NN, default now |
+
+### `sprint_items`
+A backlog item a team planned for a sprint, with the review result (US-29, US-30; 0014).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | PK |
+| `team_id` | uuid | FK `teams`, cascade; indexed |
+| `item_id` | uuid | FK `backlog_items`, cascade; UK with `sprint` (once per sprint; a rejected item can be planned again in a later sprint) |
+| `sprint` | smallint | NN, CHECK `>= 1` |
+| `status` | varchar(8) | NN, default `planned`; `accepted` or `rejected` after the review. The velocity of a sprint is the story points of its accepted items |
+| `note` | text | The Product Owner's review note, shown for the retrospective |
+| `reviewed_at` | timestamptz | Set exactly when the status is not `planned` (CHECK) |
+| `created_at` | timestamptz | NN, default now |
 
 ### `participants`
 A player without an account.

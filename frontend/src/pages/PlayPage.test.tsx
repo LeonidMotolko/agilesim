@@ -5,7 +5,8 @@ import { api } from "../services/api";
 import { setAuth } from "../services/authStorage";
 import { ApiError } from "../services/http";
 import { AuthProvider } from "../state/AuthContext";
-import type { Board, Card, Participant, SpendResult } from "../types/api";
+import { scrumState } from "../testing/scrumFixtures";
+import type { Board, Card, GameSession, Participant, SpendResult } from "../types/api";
 import {
   FeedbackCard,
   PlayPage,
@@ -26,6 +27,7 @@ vi.mock("../services/api", () => ({
     teamFeedback: vi.fn(),
     mySurvey: vi.fn(),
     answerSurvey: vi.fn(),
+    scrumState: vi.fn(),
   },
 }));
 
@@ -373,5 +375,48 @@ describe("PlayPage after a team change (M1)", () => {
       await screen.findByText(/Your facilitator is putting the players into teams/),
     ).toBeInTheDocument();
     expect(api.me).toHaveBeenCalled();
+  });
+});
+
+describe("PlayPage in a LegoScrum session", () => {
+  const anna: Participant = {
+    id: "p1",
+    session_id: "s1",
+    team_id: "t1",
+    display_name: "Anna",
+    role: "player",
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.getSession)
+      .mockReset()
+      .mockResolvedValue({ id: "s1", kind: "scrum", status: "running" } as GameSession);
+    vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
+    vi.mocked(api.scrumState).mockReset().mockResolvedValue(scrumState());
+    vi.mocked(api.board).mockReset();
+    vi.mocked(api.mySurvey).mockReset().mockResolvedValue({
+      pre: null,
+      post: null,
+      open_phase: "pre",
+    });
+    setAuth({ token: "t", role: "participant", participant: anna, rejoinToken: null });
+  });
+
+  afterEach(() => {
+    setAuth(null);
+  });
+
+  it("shows the sprint page instead of the Kanban board, with the Scrum survey", async () => {
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Your sprint" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "How confident are you in Scrum?" }),
+    ).toBeInTheDocument();
+    expect(api.board).not.toHaveBeenCalled();
   });
 });

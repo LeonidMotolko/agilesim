@@ -22,6 +22,8 @@ import type {
   Participant,
   ParticipantAdmin,
   RetroDraft,
+  ScrumSettings,
+  ScrumState,
   SessionAdmin,
   SessionSettings,
   SpendResult,
@@ -59,7 +61,8 @@ export const api = {
   authMe: (signal?: AbortSignal) => get<Me>("/auth/me", signal),
 
   listSessions: (signal?: AbortSignal) => get<GameSession[]>("/sessions", signal),
-  createSession: (name: string, settings: SessionSettings) =>
+  /** A Startup Flow session with its settings, or a LegoScrum session with its sprints. */
+  createSession: (name: string, settings: SessionSettings | ScrumSettings) =>
     post<GameSession>("/sessions", { name, ...settings }),
   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
   /** A setting the facilitator may change during the game: the AI opt-in (US-23). */
@@ -179,6 +182,39 @@ export const api = {
     post<RetroDraft>(`/sessions/${sessionId}/assistant/retro`, { team_id: teamId }),
   reviewDraft: (sessionId: string, draftId: string, review: DraftReview) =>
     post<AiDraft>(`/sessions/${sessionId}/assistant/drafts/${draftId}/review`, review),
+
+  /** LegoScrum (US-26, US-29-31): sprint, phase, timer, backlogs and velocities. */
+  scrumState: (sessionId: string, signal?: AbortSignal) =>
+    get<ScrumState>(`/sessions/${sessionId}/scrum`, signal),
+  addBacklogItem: (sessionId: string, body: { title: string; story_points: number }) =>
+    post<ScrumState>(`/sessions/${sessionId}/scrum/backlog`, body),
+  /** A new title, estimate or priority (lower is more important). */
+  updateBacklogItem: (
+    sessionId: string,
+    itemId: string,
+    body: { title?: string; story_points?: number; priority?: number },
+  ) => request<ScrumState>("PATCH", `/sessions/${sessionId}/scrum/backlog/${itemId}`, { body }),
+  /** Only an item that was never in a sprint. */
+  deleteBacklogItem: (sessionId: string, itemId: string) =>
+    remove(`/sessions/${sessionId}/scrum/backlog/${itemId}`),
+  /** The link to the team whiteboards (Q9): https only; null removes it. */
+  setBoardUrl: (sessionId: string, boardUrl: string | null) =>
+    request<ScrumState>("PUT", `/sessions/${sessionId}/scrum/board-url`, {
+      body: { board_url: boardUrl },
+    }),
+  /** US-29: how many items the team commits to in a sprint. */
+  setCapacity: (teamId: string, capacity: number) =>
+    request<null>("PUT", `/teams/${teamId}/capacity`, { body: { capacity } }),
+  startScrum: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/scrum/start`),
+  /** Planning: refused with "Capacity N reached" when the team's sprint is full (US-29). */
+  planItem: (teamId: string, itemId: string) =>
+    post<null>(`/teams/${teamId}/sprint-items`, { item_id: itemId }),
+  unplanItem: (teamId: string, itemId: string) => remove(`/teams/${teamId}/sprint-items/${itemId}`),
+  /** The Product Owner accepts or rejects an item at the review (UC-03 step 4). */
+  reviewItem: (sessionId: string, sprintItemId: string, accepted: boolean, note: string | null) =>
+    post<null>(`/sessions/${sessionId}/scrum/review/${sprintItemId}`, { accepted, note }),
+  /** Planning, sprinting, review, retrospective, then the next sprint or the end (US-31). */
+  nextPhase: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/scrum/next-phase`),
 
   /** US-28: administration, for the facilitators named in AGILESIM_ADMIN_EMAILS. */
   adminFacilitators: (signal?: AbortSignal) =>

@@ -1951,3 +1951,229 @@ button.danger {
 .admin-participants {
   margin-top: 1rem;
 }
+
+/* ------------------------------------------------------------------ LegoScrum (US-26, US-29-31) */
+
+.session-template-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.scrum-phase-bar {
+  flex: 1 1 360px;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.scrum-phase-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.scrum-phase-title strong {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.phase-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phase-steps li {
+  padding: 0.25rem 0.4rem;
+  font-size: 0.8rem;
+  text-align: center;
+  color: var(--muted);
+  border-radius: 999px;
+  background: var(--line);
+  transition: background-color 0.4s var(--ease-out);
+}
+
+.phase-steps li.passed {
+  color: var(--on-ink);
+  background: var(--ink);
+}
+
+.phase-steps li.current {
+  color: #ffffff;
+  font-weight: 700;
+  background: var(--analysis);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--analysis) 30%, transparent);
+}
+
+.phase-timer {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* US-31: the signal at zero; it pulses unless the person asked for less motion */
+.phase-timer-up {
+  font-weight: 700;
+  animation: time-up 1s ease-in-out 3;
+}
+
+.time-up:not(:empty) {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--danger);
+}
+
+@keyframes time-up {
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--danger) 35%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phase-timer-up {
+    animation: none;
+  }
+}
+
+.start-checklist {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--muted);
+}
+
+.capacity-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.capacity-form strong {
+  flex: 1 1 8rem;
+}
+
+.capacity-form input {
+  width: 5rem;
+}
+
+.backlog-table td,
+.velocity-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.backlog-accepted th,
+.backlog-accepted td {
+  color: var(--muted);
+}
+
+.row-actions {
+  display: flex;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.row-actions button {
+  padding: 0.2rem 0.6rem;
+}
+
+.team-plans {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
+.team-plan {
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.team-plan h3 {
+  margin-bottom: 0.2rem;
+}
+
+.sprint-items li,
+.review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.points {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.plan-form,
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.plan-form label {
+  flex-basis: 100%;
+  font-weight: 600;
+}
+
+.plan-form select,
+.review-actions input {
+  flex: 1 1 10rem;
+}
+
+.velocity-chart {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+}
+
+.velocity-bar {
+  display: grid;
+  grid-template-columns: minmax(8rem, 12rem) 1fr 4rem;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+}
+
+.velocity-track {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.velocity-planned,
+.velocity-done {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+}
+
+.velocity-planned {
+  background: var(--line);
+}
+
+.velocity-done {
+  background: var(--done);
+}
+
+.velocity-value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.board-link {
+  text-align: center;
+}

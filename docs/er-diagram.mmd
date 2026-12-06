@@ -24,6 +24,9 @@ erDiagram
     teams ||--o{ dice_rolls : "rolls (log)"
     participants |o--o{ card_movements : "actor"
     facilitators |o--o{ card_movements : "manual actor"
+    game_sessions ||--o{ backlog_items : "product backlog"
+    teams ||--o{ sprint_items : "plans (LegoScrum)"
+    backlog_items ||--o{ sprint_items : "planned as"
 
     facilitators {
         uuid id PK
@@ -67,6 +70,8 @@ erDiagram
         text join_code UK
         text status
         smallint current_day
+        smallint sprint_count
+        text sprint_phase
     }
     session_stage_limits {
         uuid session_id PK
@@ -77,6 +82,21 @@ erDiagram
         uuid id PK
         uuid session_id FK
         text name
+        smallint capacity
+    }
+    backlog_items {
+        uuid id PK
+        uuid session_id FK
+        text title
+        smallint story_points
+        integer priority
+    }
+    sprint_items {
+        uuid id PK
+        uuid team_id FK
+        uuid item_id FK
+        smallint sprint
+        text status
     }
     participants {
         uuid id PK
@@ -145,5 +165,5 @@ erDiagram
     classDef logs fill:#fee2e2,stroke:#b91c1c,color:#0f172a
     class scenarios,scenario_stages,scenario_cards,scenario_card_work,scenario_events catalogue
     class facilitators,game_sessions,session_stage_limits,teams,participants accounts
-    class cards,card_work,game_events,survey_responses,ai_drafts state
+    class cards,card_work,game_events,survey_responses,ai_drafts,backlog_items,sprint_items state
     class card_movements,dice_rolls,point_spends logs

@@ -8,7 +8,13 @@ import { SortableTable, type Column } from "../components/SortableTable";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-import type { CycleTimeDefinition, GameSession, LeadTimeConvention } from "../types/api";
+import { DEFAULT_SPRINTS, MAX_SPRINTS } from "../scrum";
+import type {
+  CycleTimeDefinition,
+  GameSession,
+  LeadTimeConvention,
+  SessionTemplate,
+} from "../types/api";
 import { filterRows } from "../utils/table";
 import { validateName } from "../utils/validation";
 
@@ -21,6 +27,12 @@ const COLUMNS: Column<GameSession>[] = [
   },
   { key: "code", header: "Join code", render: (row) => <code>{row.join_code}</code> },
   {
+    key: "game",
+    header: "Game",
+    render: (row) => (row.kind === "scrum" ? "LegoScrum" : "Startup Flow"),
+    sortValue: (row) => row.kind,
+  },
+  {
     key: "status",
     header: "Status",
     render: (row) => row.status,
@@ -28,9 +40,12 @@ const COLUMNS: Column<GameSession>[] = [
   },
   {
     key: "day",
-    header: "Day",
-    render: (row) => row.current_day,
-    sortValue: (row) => row.current_day,
+    header: "Day / sprint",
+    render: (row) =>
+      row.kind === "scrum"
+        ? `Sprint ${row.current_sprint ?? 0} of ${row.sprint_count ?? DEFAULT_SPRINTS}`
+        : row.current_day,
+    sortValue: (row) => (row.kind === "scrum" ? (row.current_sprint ?? 0) : row.current_day),
   },
 ];
 
@@ -39,6 +54,9 @@ export function SessionsPage() {
   const sessions = useAsync(load);
   const action = useAction();
   const [name, setName] = useState("");
+  const [template, setTemplate] = useState<SessionTemplate>("startup_flow");
+  const [sprints, setSprints] = useState(String(DEFAULT_SPRINTS));
+  const [sprintsError, setSprintsError] = useState<string | undefined>();
   const [leadTime, setLeadTime] = useState<LeadTimeConvention>("difference");
   const [cycleTime, setCycleTime] = useState<CycleTimeDefinition>("active");
   const [penalty, setPenalty] = useState("0");
@@ -53,25 +71,38 @@ export function SessionsPage() {
     event.preventDefault();
     const problem = validateName(name, "session name");
     setNameError(problem);
+    const scrum = template === "legoscrum";
     const penaltyValue = Number(penalty);
-    const penaltyProblem =
-      penalty.trim() === "" || !Number.isFinite(penaltyValue) || penaltyValue < 0
+    const penaltyProblem = scrum
+      ? undefined
+      : penalty.trim() === "" || !Number.isFinite(penaltyValue) || penaltyValue < 0
         ? "Enter 0 or more"
         : penaltyValue > 10000
           ? "Enter at most 10000"
           : undefined;
     setPenaltyError(penaltyProblem);
-    if (problem !== undefined || penaltyProblem !== undefined) {
+    const sprintCount = Number(sprints);
+    const sprintsProblem =
+      scrum && (!Number.isInteger(sprintCount) || sprintCount < 1 || sprintCount > MAX_SPRINTS)
+        ? `Enter 1 to ${MAX_SPRINTS} sprints`
+        : undefined;
+    setSprintsError(sprintsProblem);
+    if (problem !== undefined || penaltyProblem !== undefined || sprintsProblem !== undefined) {
       return;
     }
     const created = await action.run(() =>
-      api.createSession(name.trim(), {
-        lead_time_convention: leadTime,
-        cycle_time_definition: cycleTime,
-        emergency_penalty: penaltyValue,
-        dev_bonus_capped: bonusCapped,
-        ai_free_text: aiFreeText,
-      }),
+      api.createSession(
+        name.trim(),
+        scrum
+          ? { template: "legoscrum", sprint_count: sprintCount }
+          : {
+              lead_time_convention: leadTime,
+              cycle_time_definition: cycleTime,
+              emergency_penalty: penaltyValue,
+              dev_bonus_capped: bonusCapped,
+              ai_free_text: aiFreeText,
+            },
+      ),
     );
     if (created !== undefined) {
       setName("");
@@ -95,63 +126,96 @@ export function SessionsPage() {
           error={nameError}
           onChange={(event) => setName(event.target.value)}
         />
+        <div className="field">
+          <label htmlFor="session-template">Game</label>
+          <select
+            id="session-template"
+            value={template}
+            onChange={(event) => setTemplate(event.target.value as SessionTemplate)}
+          >
+            <option value="startup_flow">Startup Flow (Kanban)</option>
+            <option value="legoscrum">LegoScrum (Scrum)</option>
+          </select>
+        </div>
+        {template === "legoscrum" ? (
+          <FormField
+            label="Sprints"
+            id="sprint-count"
+            type="number"
+            min={1}
+            max={MAX_SPRINTS}
+            step={1}
+            value={sprints}
+            error={sprintsError}
+            onChange={(event) => setSprints(event.target.value)}
+          />
+        ) : null}
         <button type="submit" disabled={action.busy}>
           Create session
         </button>
-        <details className="session-settings">
-          <summary>Game settings</summary>
-          <div className="session-settings-fields">
-            <div className="field">
-              <label htmlFor="lead-time-convention">Lead Time</label>
-              <select
-                id="lead-time-convention"
-                value={leadTime}
-                onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
-              >
-                <option value="difference">Done day minus pull day</option>
-                <option value="inclusive">Count the pull day too (+1)</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="cycle-time-definition">Cycle Time</label>
-              <select
-                id="cycle-time-definition"
-                value={cycleTime}
-                onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
-              >
-                <option value="active">Without days waiting in Ready</option>
-                <option value="elapsed">Same as Lead Time</option>
-              </select>
-            </div>
-            <FormField
-              label="Emergency penalty ($)"
-              id="emergency-penalty"
-              type="number"
-              min={0}
-              max={10000}
-              step={1}
-              value={penalty}
-              error={penaltyError}
-              onChange={(event) => setPenalty(event.target.value)}
-            />
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={bonusCapped}
-                onChange={(event) => setBonusCapped(event.target.checked)}
+        {template === "legoscrum" ? (
+          <p className="hint session-template-hint">
+            Simplified LegoScrum: you are the Product Owner. Each sprint has planning (3 min),
+            sprinting (8), review (5) and a retrospective (4); the last sprint (of 3 or more) is
+            longer. The teams build on an online whiteboard.
+          </p>
+        ) : null}
+        {template === "startup_flow" ? (
+          <details className="session-settings">
+            <summary>Game settings</summary>
+            <div className="session-settings-fields">
+              <div className="field">
+                <label htmlFor="lead-time-convention">Lead Time</label>
+                <select
+                  id="lead-time-convention"
+                  value={leadTime}
+                  onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
+                >
+                  <option value="difference">Done day minus pull day</option>
+                  <option value="inclusive">Count the pull day too (+1)</option>
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="cycle-time-definition">Cycle Time</label>
+                <select
+                  id="cycle-time-definition"
+                  value={cycleTime}
+                  onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
+                >
+                  <option value="active">Without days waiting in Ready</option>
+                  <option value="elapsed">Same as Lead Time</option>
+                </select>
+              </div>
+              <FormField
+                label="Emergency penalty ($)"
+                id="emergency-penalty"
+                type="number"
+                min={0}
+                max={10000}
+                step={1}
+                value={penalty}
+                error={penaltyError}
+                onChange={(event) => setPenalty(event.target.value)}
               />
-              Cap the refactoring bonus at 6
-            </label>
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={aiFreeText}
-                onChange={(event) => setAiFreeText(event.target.checked)}
-              />
-              Send my typed text to the AI
-            </label>
-          </div>
-        </details>
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={bonusCapped}
+                  onChange={(event) => setBonusCapped(event.target.checked)}
+                />
+                Cap the refactoring bonus at 6
+              </label>
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={aiFreeText}
+                  onChange={(event) => setAiFreeText(event.target.checked)}
+                />
+                Send my typed text to the AI
+              </label>
+            </div>
+          </details>
+        ) : null}
       </form>
       <ErrorBanner error={action.error} />
 
