@@ -4,6 +4,7 @@ import { useAction } from "../hooks/useAction";
 import { api } from "../services/api";
 import type { ScrumTeam } from "../types/api";
 import { validateName } from "../utils/validation";
+import { BoardLink, boardUrlProblem } from "./BoardLinkPanel";
 import { ErrorBanner } from "./ErrorBanner";
 import { FormField } from "./FormField";
 
@@ -63,6 +64,79 @@ function CapacityForm({
 }
 
 /**
+ * The team's own whiteboard link (https only): Save, Remove and Open. Without it the team sees
+ * the shared link of the session.
+ */
+function TeamBoardLinkForm({
+  team,
+  disabled,
+  onSave,
+}: {
+  team: ScrumTeam;
+  disabled: boolean;
+  onSave: (url: string | null) => void;
+}) {
+  const [value, setValue] = useState(team.board_url ?? "");
+  const [error, setError] = useState<string | undefined>();
+  const inputId = `board-url-${team.team_id}`;
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const problem = boardUrlProblem(value);
+    setError(problem);
+    if (problem === undefined) {
+      onSave(value.trim());
+    }
+  };
+
+  return (
+    <form className="team-link-form" onSubmit={handleSubmit} noValidate>
+      <label htmlFor={inputId}>Whiteboard</label>
+      <input
+        id={inputId}
+        type="url"
+        placeholder="https://"
+        maxLength={500}
+        aria-label={`Whiteboard link of ${team.team_name}`}
+        aria-invalid={error ? true : undefined}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => setValue(event.target.value)}
+      />
+      <button
+        type="submit"
+        className="secondary"
+        aria-label={`Save the whiteboard link of ${team.team_name}`}
+        disabled={disabled}
+      >
+        Save
+      </button>
+      {team.board_url !== null ? (
+        <>
+          <button
+            type="button"
+            className="secondary"
+            aria-label={`Remove the whiteboard link of ${team.team_name}`}
+            disabled={disabled}
+            onClick={() => onSave(null)}
+          >
+            Remove
+          </button>
+          <BoardLink
+            url={team.board_url}
+            label={`Open the whiteboard of ${team.team_name}`}
+            className="team-link-open"
+          />
+        </>
+      ) : (
+        <span className="card-meta">Uses the shared whiteboard</span>
+      )}
+      {error ? <span className="field-error">{error}</span> : null}
+    </form>
+  );
+}
+
+/**
  * The teams of a LegoScrum session: added in the lobby, each with the capacity it commits to in a
  * sprint (US-29). Every team needs a capacity before the start.
  */
@@ -102,12 +176,18 @@ export function ScrumTeamsPanel({
     onChanged();
   };
 
+  const saveLink = async (team: ScrumTeam, url: string | null) => {
+    await action.run(() => api.setTeamBoardUrl(team.team_id, url));
+    onChanged();
+  };
+
   return (
     <section className="panel" aria-labelledby="scrum-teams-title">
       <h2 id="scrum-teams-title">Teams and capacity</h2>
       <p className="hint">
         Capacity: how many backlog items the team commits to in a sprint. Each team picks its Scrum
-        Master.
+        Master. Whiteboard: the team&apos;s own board (https); without it the team sees the shared
+        whiteboard.
       </p>
       {teams.length === 0 ? (
         <p>No teams yet.</p>
@@ -120,6 +200,12 @@ export function ScrumTeamsPanel({
                 team={team}
                 disabled={!canEdit || action.busy}
                 onSave={(capacity) => void save(team, capacity)}
+              />
+              <TeamBoardLinkForm
+                key={`link-${team.team_id}-${team.board_url ?? "none"}`}
+                team={team}
+                disabled={action.busy}
+                onSave={(url) => void saveLink(team, url)}
               />
             </li>
           ))}

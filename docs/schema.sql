@@ -992,5 +992,37 @@ CREATE TRIGGER teams_capacity_version BEFORE UPDATE OF capacity ON teams FOR EAC
 
 UPDATE alembic_version SET version_num='0014' WHERE alembic_version.version_num = '0013';
 
+-- Running upgrade 0014 -> 0015
+
+ALTER TABLE game_events ADD COLUMN effect VARCHAR(14);
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_effect_valid CHECK (effect IN ('none', 'block_top_card', 'skip_roll', 'roll_modifier', 'pull_cards'));
+
+ALTER TABLE game_events ADD COLUMN effect_stage VARCHAR(32);
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_effect_stage_valid CHECK (effect_stage IN ('analysis', 'development', 'testing'));
+
+ALTER TABLE game_events ADD COLUMN effect_amount SMALLINT;
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_effect_amount_range CHECK (effect_amount BETWEEN 1 AND 5);
+
+ALTER TABLE game_events ADD COLUMN effect_points SMALLINT;
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_effect_points_range CHECK (effect_points BETWEEN -6 AND 6);
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_effect_stage_given CHECK (effect IS NULL OR effect NOT IN ('skip_roll', 'roll_modifier') OR effect_stage IS NOT NULL);
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_template_has_no_effect CHECK (source <> 'template' OR effect IS NULL);
+
+ALTER TABLE cards ADD COLUMN unblock_points SMALLINT;
+
+ALTER TABLE cards ADD CONSTRAINT ck_cards_unblock_points_range CHECK (unblock_points BETWEEN 1 AND 6);
+
+ALTER TABLE teams ADD COLUMN board_url VARCHAR(500);
+
+CREATE TRIGGER teams_board_url_version BEFORE UPDATE OF board_url ON teams FOR EACH ROW EXECUTE FUNCTION set_state_version();
+
+UPDATE alembic_version SET version_num='0015' WHERE alembic_version.version_num = '0014';
+
 COMMIT;
 

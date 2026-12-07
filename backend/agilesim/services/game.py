@@ -40,6 +40,7 @@ from agilesim.db.enums import (
 )
 from agilesim.db.models import (
     Card,
+    GameEvent,
     GameSession,
     Participant,
     PointSpend,
@@ -54,6 +55,7 @@ from agilesim.repositories.sessions import (
     SessionRepository,
     TeamRepository,
 )
+from agilesim.rules.events import effect_text, modified_points
 from agilesim.rules.startup_flow import check_move, check_spend
 from agilesim.schemas.game import (
     BoardOut,
@@ -75,7 +77,7 @@ from agilesim.schemas.game import (
     WipCounter,
 )
 from agilesim.services.board import Layout, build_layout, log_move
-from agilesim.services.events import propose_events
+from agilesim.services.events import event_params, propose_events
 
 RollDie = Callable[[], int]
 
@@ -104,6 +106,25 @@ def roll_points(team: Team, stage_code: str, day: int, value: int, *, capped: bo
     if day < team.refactored_on_day:
         return value
     return min(value + 1, DICE_MAX) if capped else value + 1
+
+
+def _rule_texts(rules: list[GameEvent]) -> list[str]:
+    """What the applied events of the day do to the dice, as the players read it."""
+    texts: list[str] = []
+    for rule in rules:
+        params = event_params(rule, None)
+        if params is not None:
+            texts.append(effect_text(params))
+    return texts
+
+
+def _no_roll_stages(rules: list[GameEvent]) -> list[str]:
+    stages: set[str] = set()
+    for rule in rules:
+        stage = rule.effect_stage
+        if rule.effect is EventEffect.SKIP_ROLL and stage is not None:
+            stages.add(stage)
+    return sorted(stages)
 
 
 # Round 1: days 1-4 without WIP limits; Round 2: days 5-8 with them.
@@ -278,9 +299,10 @@ class GameService:
         if card.stage_id == target.id and card.stage_state == state:
             raise RuleViolationError("The card is already there")
         if card.is_blocked:
-            # A corrected card starts clean: a block left on a card outside Development could
-            # never be removed (m1).
+            # A corrected card starts clean: a block left on a card that moved out of its stage
+            # could never be removed (m1).
             card.is_blocked = False
+            card.unblock_points = None
             self._session.flush()
         self._log_move(
             card,
@@ -339,7 +361,8 @@ class GameService:
             )
             for stage in layout.work_stages()
         ]
-        dice = self._dice_today(team, game, layout)
+        rules = self._repo.day_rules(game.id, game.current_day)
+        dice = self._dice_today(team, game, layout, rules)
         return BoardOut(
             team_id=team.id,
             day=game.current_day,
@@ -354,6 +377,8 @@ class GameService:
             event_waiting=game.status is SessionStatus.RUNNING
             and self._repo.scenario_event_waiting(game.id, game.current_day),
             emergency_open=self._repo.open_emergency_card(team.id),
+            rules_today=_rule_texts(rules),
+            no_roll_stages=_no_roll_stages(rules),
         )
 
     def _can_refactor(self, team: Team, game: GameSession) -> bool:
@@ -516,6 +541,19 @@ class GameService:
         day = ctx.game.current_day
         if self._repo.get_roll(ctx.team.id, stage.id, day) is not None:
             raise ConflictError(f"The {stage.name} die was already rolled today")
+        rules = self._repo.day_rules(ctx.game.id, day)
+        skipped = next(
+            (
+                rule
+                for rule in rules
+                if rule.effect is EventEffect.SKIP_ROLL and rule.effect_stage == stage.code
+            ),
+            None,
+        )
+        if skipped is not None:
+            # An applied event of the facilitator's own: no roll of this stage today. A roll
+            # made before the event was applied stays.
+            raise RuleViolationError(f"No {stage.name} roll today: {skipped.title}")
         value = self._roll_die()
         try:
             self._repo.add_roll(
@@ -530,7 +568,7 @@ class GameService:
         except IntegrityError as exc:  # two players rolled at the same moment
             self._session.rollback()
             raise ConflictError(f"The {stage.name} die was already rolled today") from exc
-        points = roll_points(ctx.team, stage.code, day, value, capped=ctx.game.dev_bonus_capped)
+        points = self._points(ctx.team, ctx.game, stage.code, day, value, rules)
         return DiceOut(stage=stage.code, day=day, value=value, points=points, points_left=points)
 
     # ------------------------------------------------------------------ players: points
@@ -558,9 +596,11 @@ class GameService:
         roll = self._repo.get_roll(ctx.team.id, source.id, day)
         if roll is None:
             raise RuleViolationError(f"Roll the {source.name} die first")
-        points_left = roll_points(
-            ctx.team, source.code, day, roll.value, capped=ctx.game.dev_bonus_capped
-        ) - self._repo.points_spent(ctx.team.id, source.id, day)
+        points = self._points(
+            ctx.team, ctx.game, source.code, day, roll.value, self._repo.day_rules(ctx.game.id, day)
+        )
+        # A roll modifier applied after some points were spent never leaves less than nothing.
+        points_left = max(0, points - self._repo.points_spent(ctx.team.id, source.id, day))
         if card.is_blocked:
             return self._spend_on_block(ctx, found, source, target, body, points_left)
         squares = self._repo.squares_left(card.id)
@@ -755,26 +795,47 @@ class GameService:
             squares_left={layout.by_id[stage_id].code: left for stage_id, left in squares.items()},
         )
 
-    def _dice_today(self, team: Team, game: GameSession, layout: Layout) -> list[DiceOut]:
+    def _dice_today(
+        self, team: Team, game: GameSession, layout: Layout, rules: list[GameEvent]
+    ) -> list[DiceOut]:
         dice: list[DiceOut] = []
         for stage in layout.work_stages():
             roll = self._repo.get_roll(team.id, stage.id, game.current_day)
             if roll is None:
                 continue
             spent = self._repo.points_spent(team.id, stage.id, game.current_day)
-            points = roll_points(
-                team, stage.code, roll.day, roll.value, capped=game.dev_bonus_capped
-            )
+            points = self._points(team, game, stage.code, roll.day, roll.value, rules)
             dice.append(
                 DiceOut(
                     stage=stage.code,
                     day=roll.day,
                     value=roll.value,
                     points=points,
-                    points_left=points - spent,
+                    points_left=max(0, points - spent),
                 )
             )
         return dice
+
+    @staticmethod
+    def _points(
+        team: Team,
+        game: GameSession,
+        stage_code: str,
+        day: int,
+        value: int,
+        rules: list[GameEvent],
+    ) -> int:
+        """Points of a roll: the refactoring bonus (US-14), then the roll modifiers of the day's
+        applied events, never below 0. On the refactoring day the whole roll went to it."""
+        points = roll_points(team, stage_code, day, value, capped=game.dev_bonus_capped)
+        if stage_code == STAGE_DEVELOPMENT and team.refactored_on_day == day:
+            return points
+        modifier = sum(
+            rule.effect_points or 0
+            for rule in rules
+            if rule.effect is EventEffect.ROLL_MODIFIER and rule.effect_stage == stage_code
+        )
+        return modified_points(points, modifier)
 
     def _spend_on_block(
         self,
@@ -785,21 +846,23 @@ class GameService:
         body: SpendRequest,
         points_left: int,
     ) -> SpendOut:
-        """Points on a BLOCKED card only remove the block (3 full Development points)."""
+        """Points on a BLOCKED card only remove the block: full points of the card's own stage
+        (3 Development points for the scenario's day-3 event, or what the facilitator's event
+        set in ``unblock_points``)."""
         card, scenario_card = found
-        if source.code != STAGE_DEVELOPMENT or target.code != STAGE_DEVELOPMENT:
-            raise RuleViolationError("Card blocked: only Development points can unblock it")
+        if source.id != target.id:
+            raise RuleViolationError(f"Card blocked: only {target.name} points can unblock it")
         if body.points > points_left:
             noun = "point" if points_left == 1 else "points"
             raise RuleViolationError(f"Only {points_left} {noun} left")
         done = self._repo.unblock_progress(card.id, target.id, card.updated_at)
-        needed = BLOCK_RELEASE_POINTS - done
+        needed = (card.unblock_points or BLOCK_RELEASE_POINTS) - done
         if body.points > needed:
             noun = "point is" if needed == 1 else "points are"
             raise RuleViolationError(f"Only {needed} more {noun} needed to unblock the card")
         try:
-            # The log row says "points spent in Development"; no square is crossed out, the
-            # points went to the block, which is why the response reports zero squares.
+            # The log row says "points spent in <stage>"; no square is crossed out, the points
+            # went to the block, which is why the response reports zero squares.
             self._repo.add_spend(
                 team_id=ctx.team.id,
                 card_id=card.id,
@@ -813,6 +876,7 @@ class GameService:
             )
             if body.points == needed:
                 card.is_blocked = False
+                card.unblock_points = None
                 self._session.flush()
                 self._repo.refresh(card)
             self._session.commit()
@@ -834,10 +898,18 @@ class GameService:
         roll = self._repo.get_roll(ctx.team.id, spend.source_stage_id, spend.day)
         source = ctx.layout.by_id[spend.source_stage_id]
         left = (
-            roll_points(
-                ctx.team, source.code, spend.day, roll.value, capped=ctx.game.dev_bonus_capped
+            max(
+                0,
+                self._points(
+                    ctx.team,
+                    ctx.game,
+                    source.code,
+                    spend.day,
+                    roll.value,
+                    self._repo.day_rules(ctx.game.id, spend.day),
+                )
+                - self._repo.points_spent(ctx.team.id, spend.source_stage_id, spend.day),
             )
-            - self._repo.points_spent(ctx.team.id, spend.source_stage_id, spend.day)
             if roll
             else 0
         )

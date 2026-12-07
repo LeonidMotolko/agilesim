@@ -46,6 +46,7 @@ def test_markdown_is_split_into_one_passage_per_section():
         ("Why is Cycle Time shorter than Lead Time?", "Metrics: Lead Time and Cycle Time"),
         ("Can Testing points help Development?", "Helping another stage"),
         ("What happens on day 7?", "Emergency card"),
+        ("How do I add my own event with an effect?", "Own events with an effect"),
     ],
 )
 def test_the_rules_answer_typical_questions(question: str, expected: str):

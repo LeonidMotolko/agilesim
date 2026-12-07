@@ -46,15 +46,18 @@ interface DieTrayProps {
   stage: WorkStage;
   die: Dice | undefined;
   disabled: boolean;
+  /** Why this die cannot be rolled today (an applied event skips the stage), or undefined. */
+  noRoll?: string;
   /** Resolves to true when the roll went through. */
   onRoll: (stage: WorkStage) => Promise<boolean>;
 }
 
 /** The die of one stage: a dashed die to press until it is rolled, then the rolled face. */
-export function DieTray({ stage, die, disabled, onRoll }: DieTrayProps) {
+export function DieTray({ stage, die, disabled, noRoll, onRoll }: DieTrayProps) {
   const [rolling, setRolling] = useState(false);
   const settleTimer = useRef<number | undefined>(undefined);
   const label = stageLabel(stage);
+  const hintId = `die-hint-${stage}`;
 
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
 
@@ -84,9 +87,10 @@ export function DieTray({ stage, die, disabled, onRoll }: DieTrayProps) {
         <button
           type="button"
           className={`die die-empty${rolling ? " die-rolling" : ""}`}
-          disabled={disabled || rolling}
+          disabled={disabled || rolling || noRoll !== undefined}
           onClick={roll}
           aria-label={`Roll the ${label} die`}
+          aria-describedby={noRoll !== undefined ? hintId : undefined}
         >
           ?
         </button>
@@ -95,7 +99,12 @@ export function DieTray({ stage, die, disabled, onRoll }: DieTrayProps) {
       {die !== undefined ? (
         <PointMeter total={die.points} left={die.points_left} />
       ) : (
-        <span className="die-hint">{rolling ? "Rolling" : "Press to roll"}</span>
+        <span
+          className={noRoll !== undefined ? "die-hint die-no-roll" : "die-hint"}
+          id={noRoll !== undefined ? hintId : undefined}
+        >
+          {noRoll ?? (rolling ? "Rolling" : "Press to roll")}
+        </span>
       )}
     </li>
   );

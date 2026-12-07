@@ -10,9 +10,9 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from agilesim.core.constants import FIRST_ROUND_LAST_DAY, GAME_DAYS
+from agilesim.core.constants import FIRST_ROUND_LAST_DAY, GAME_DAYS, ROLLS_PER_DAY
 from agilesim.core.errors import ForbiddenError, NotFoundError
-from agilesim.db.enums import SessionStatus
+from agilesim.db.enums import EventEffect, SessionStatus
 from agilesim.db.models import GameSession
 from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import SessionRepository
@@ -68,9 +68,17 @@ class Step:
 
 
 def current_step(
-    game: GameSession, waiting: list[str], teams_total: int, teams_rolled: int
+    game: GameSession,
+    waiting: list[str],
+    teams_total: int,
+    teams_rolled: int,
+    *,
+    dice: int = ROLLS_PER_DAY,
 ) -> Step:
-    """The step for the facilitator, from the session, its waiting events and today's rolls."""
+    """The step for the facilitator, from the session, its waiting events and today's rolls.
+
+    ``dice`` is the number of dice a team can roll today: fewer than three when an applied event
+    of the facilitator's own skips the roll of a stage."""
     day = game.current_day
     if game.status is SessionStatus.LOBBY:
         teams = f"{teams_total} team{'s' if teams_total != 1 else ''} so far"
@@ -89,7 +97,8 @@ def current_step(
     if day > FIRST_ROUND_LAST_DAY and not game.wip_limits_enabled:
         detail = "Round 2 is played with the limits Analysis 2, Development 3, Testing 2."
         return Step("switch_on_wip", day, f"Day {day}: switch on the WIP limits", detail, False)
-    rolled = f"{teams_rolled} of {teams_total} teams have rolled all three dice today."
+    which = "all three dice" if dice >= ROLLS_PER_DAY else f"the {dice} dice allowed"
+    rolled = f"{teams_rolled} of {teams_total} teams have rolled {which} today."
     if day == FIRST_ROUND_LAST_DAY:
         rolled += " After this day: Retrospective 1 and the WIP limits of Round 2."
     if teams_total > 0 and teams_rolled >= teams_total:
@@ -115,11 +124,18 @@ class StepService:
     def step(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> tuple[Step, int]:
         """The current step and how often the help was opened in this session."""
         game = self._owned_game(session_id, facilitator_id)
+        skipped = {
+            rule.effect_stage
+            for rule in self._repo.day_rules(game.id, game.current_day)
+            if rule.effect is EventEffect.SKIP_ROLL
+        }
+        dice = max(ROLLS_PER_DAY - len(skipped), 1)
         step = current_step(
             game,
             self._repo.waiting_event_titles(game.id),
             self._repo.team_count(game.id),
-            self._repo.teams_rolled(game.id, game.current_day),
+            self._repo.teams_rolled(game.id, game.current_day, dice),
+            dice=dice,
         )
         return step, game.help_opened
 

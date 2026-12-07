@@ -46,6 +46,7 @@ from agilesim.db.enums import (
 from agilesim.db.models import AiDraft, GameEvent, GameSession, Participant
 from agilesim.repositories.events import EventRepository
 from agilesim.repositories.sessions import SessionRepository, TeamRepository
+from agilesim.rules.events import EffectError, EffectParams, check_effect, effect_text
 from agilesim.schemas.assistant import (
     MAX_HISTORY,
     AffectedCards,
@@ -54,6 +55,8 @@ from agilesim.schemas.assistant import (
     ChatRequest,
     DraftOut,
     DraftReview,
+    EventEffectOut,
+    EventEffectRequest,
     EventProposalOut,
     EventProposalRequest,
     FeedbackOut,
@@ -74,6 +77,7 @@ RETRO_MAX_TOKENS = 1500
 REPAIR_SECONDS = 4.0
 TEMPLATE_MODEL = "template"
 FREE_TEXT_OFF = "Switch on 'Send my typed text to the AI' first"
+EFFECT_OUTSIDE = "The AI could not turn the text into an allowed effect; choose it in the form"
 # The retrospective draft waits for the AI in a worker thread, so it can stop waiting after
 # assistant_retro_timeout_seconds (US-23) and offer the template text instead.
 _RETRO_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="retro-draft")
@@ -84,6 +88,16 @@ class _EventAnswer(BaseModel):
     description: str
     action: str
     cards: list[int] = []
+    reason: str
+
+
+class _EffectAnswer(BaseModel):
+    title: str
+    description: str
+    effect: str
+    stage: str | None = None
+    amount: int | None = None
+    points: int | None = None
     reason: str
 
 
@@ -373,20 +387,100 @@ class AssistantService:
             model=draft.model,
         )
 
+    # ------------------------------------------------------------------ effect of an own event
+
+    def event_effect(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: EventEffectRequest
+    ) -> EventEffectOut:
+        """Turn the facilitator's text of an own event into an enforceable effect (US-24
+        extension after the supervisor's feedback).
+
+        The fast model answers through ``submit_event_effect``; the answer is checked like the
+        event form (``check_effect``) and repaired once. Only a proposal: nothing is created,
+        the facilitator reviews the fields in the form, adds the event and applies it.
+        """
+        game = self._owned(session_id, facilitator_id)
+        if not game.ai_free_text:
+            # US-23 AC1: the text is the facilitator's own, it goes to the AI only with her opt-in.
+            raise ConflictError(FREE_TEXT_OFF)
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
+        if game.status is not SessionStatus.RUNNING:
+            raise ConflictError("Events can be added only while the game is running")
+        client = self._ready(facilitator_id)
+        prompt = prompts.EVENT_EFFECT_TEMPLATE.format(
+            day=game.current_day,
+            days=GAME_DAYS,
+            text=json.dumps(body.text.strip(), ensure_ascii=False),
+        )
+        session_key = game.id
+        self._session.commit()  # no transaction stays open while the AI answers (A14)
+        usage = _Usage("event_effect", session_key)
+        model = self._settings.assistant_fast_model
+        checked: list[EffectParams] = []
+        rejected = False
+
+        def check(answer: _EffectAnswer) -> str | None:
+            nonlocal rejected
+            rejected = True
+            checked.clear()
+            if not answer.title.strip() or len(answer.title) > MAX_EVENT_TITLE:
+                return f"the title must have 1 to {MAX_EVENT_TITLE} characters"
+            if not answer.description.strip() or len(answer.description) > MAX_EVENT_DESCRIPTION:
+                return f"the description must have 1 to {MAX_EVENT_DESCRIPTION} characters"
+            try:
+                params = check_effect(
+                    answer.effect.strip(), answer.stage, answer.amount, answer.points
+                )
+            except EffectError as exc:
+                return str(exc)
+            rejected = False
+            checked.append(params)
+            return None
+
+        try:
+            answer, reply = self._structured(
+                client, usage, model, prompt, prompts.SUBMIT_EVENT_EFFECT_TOOL, _EffectAnswer, check
+            )
+        except AssistantUnavailableError as exc:
+            if rejected:
+                raise RuleViolationError(EFFECT_OUTSIDE) from exc
+            raise
+        params = checked[0]
+        usage.log("ok", effect=params.effect.value)
+        return EventEffectOut(
+            title=answer.title.strip(),
+            description=answer.description.strip(),
+            effect=params.effect.value,
+            stage=params.stage,
+            amount=params.amount,
+            points=params.points,
+            effect_text=effect_text(params),
+            reason=answer.reason.strip(),
+            model=reply.model or model,
+        )
+
     # ------------------------------------------------------------------ retrospective draft
 
     def _retro_facts(self, tools: SessionTools, team: Any) -> dict[str, Any]:
         metrics = tools.team_metrics(team)
         # The template names this count, so an edited template passes the number check.
         metrics["in_progress_count"] = len(metrics.get("in_progress") or [])
+        overview = {
+            key: value
+            for key, value in tools.overview().items()
+            if key in ("day", "days", "wip_limits_enabled", "wip_limits", "events")
+        }
+        # The effect sentences hold rule numbers (cards, points), not team data: left out, so
+        # they do not widen the numbers the retrospective may cite.
+        overview["events"] = [
+            {key: value for key, value in event.items() if key != "effect"}
+            for event in overview.get("events") or []
+        ]
         return {
             "metrics": metrics,
             "card_flow": tools.card_flow(team)["cards"],
-            "overview": {
-                key: value
-                for key, value in tools.overview().items()
-                if key in ("day", "days", "wip_limits_enabled", "wip_limits", "events")
-            },
+            "overview": overview,
         }
 
     def retro_draft(

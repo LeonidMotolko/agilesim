@@ -10,6 +10,8 @@ from agilesim.core.constants import SPEND_MAX
 from agilesim.db.enums import CardColumnState, EventEffect, EventSource, EventStatus
 
 WorkStageCode = Literal["analysis", "development", "testing"]
+# Effects of an event of the facilitator's own (agilesim.rules.events, migration 0015).
+CustomEffect = Literal["none", "block_top_card", "skip_roll", "roll_modifier", "pull_cards"]
 TargetStageCode = Literal["backlog", "analysis", "development", "testing", "done"]
 
 
@@ -63,6 +65,15 @@ class BoardOut(BaseModel):
     )
     emergency_open: bool = Field(
         default=False, description="The emergency card is on the board: all dice go to it (US-13)"
+    )
+    rules_today: list[str] = Field(
+        default_factory=list,
+        description="What today's applied events do to the dice, as plain sentences (a stage "
+        "without a roll, a roll that gives more or fewer points)",
+    )
+    no_roll_stages: list[str] = Field(
+        default_factory=list,
+        description="Stages whose die cannot be rolled today because of an applied event",
     )
 
 
@@ -217,8 +228,28 @@ class CardFlowOut(BaseModel):
 
 
 class EventCreate(BaseModel):
+    """An event of the facilitator's own for today, with an effect the server enforces.
+
+    The parameters are checked per effect (agilesim.rules.events): ``block_top_card`` uses
+    ``stage`` (default development), ``amount`` = cards 1 to 3 (default 1) and ``points`` =
+    points that unblock a card, 1 to 6 (default 3); ``skip_roll`` needs ``stage``;
+    ``roll_modifier`` needs ``stage`` and ``points`` -3 to +3, not 0; ``pull_cards`` needs
+    ``amount`` 1 to 5; ``none`` only informs. Parameters an effect does not use are ignored.
+    """
+
     title: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=1, max_length=2000)
+    effect: CustomEffect = Field(default="none", description="What the event does to the boards")
+    stage: WorkStageCode | None = Field(default=None, description="The stage the effect concerns")
+    amount: int | None = Field(default=None, description="Number of cards (block, pull)")
+    points: int | None = Field(
+        default=None, description="Points that unblock a card, or the change of a roll"
+    )
+    from_ai: bool = Field(
+        default=False,
+        description="The fields come from the AI's proposal, reviewed by the facilitator: the "
+        "event is stored with the source ai",
+    )
 
 
 class EventOut(BaseModel):
@@ -228,6 +259,14 @@ class EventOut(BaseModel):
     description: str
     source: EventSource
     status: EventStatus
-    effect: EventEffect | None = Field(description="Mechanical effect; none for manual events")
-    effect_amount: int | None
+    effect: EventEffect | None = Field(
+        description="Mechanical effect: the scenario's for its events, the chosen one for the "
+        "facilitator's own events; null for own events added before effects existed"
+    )
+    effect_stage: str | None = Field(default=None, description="The stage the effect concerns")
+    effect_amount: int | None = Field(description="Number of cards (block, pull)")
+    effect_points: int | None = Field(
+        default=None, description="Points that unblock a card, or the change of a roll"
+    )
+    effect_text: str = Field(description="What the event does, as one plain sentence")
     applied_at: datetime | None

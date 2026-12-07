@@ -268,6 +268,64 @@ def test_the_board_link_is_kept(client: TestClient):
     assert good.json()["board_url"] == "https://example.com/board"
 
 
+def test_every_team_can_have_its_own_board_link(client: TestClient):
+    headers, session = new_scrum(client)
+    builders = create_team(client, headers, session["id"], "Builders")
+    create_team(client, headers, session["id"], "Makers")
+    player = auth_header(join(client, session["join_code"], "Anna", builders["id"])["access_token"])
+    client.put(
+        f"/v1/sessions/{session['id']}/scrum/board-url",
+        json={"board_url": "https://example.com/shared"},
+        headers=headers,
+    )
+    url = f"/v1/teams/{builders['id']}/board-url"
+
+    saved = client.put(url, json={"board_url": "https://miro.com/builders"}, headers=headers)
+
+    assert saved.status_code == 200, saved.text
+    links = {team["team_name"]: team["board_url"] for team in saved.json()["teams"]}
+    assert links == {"Builders": "https://miro.com/builders", "Makers": None}
+    assert saved.json()["board_url"] == "https://example.com/shared"  # the shared fallback
+    seen = state_of(client, player, session["id"])
+    assert seen["teams"][0]["board_url"] == "https://miro.com/builders"
+
+    removed = client.put(url, json={"board_url": None}, headers=headers)
+
+    assert removed.json()["teams"][0]["board_url"] is None
+
+
+def test_a_team_board_link_is_checked_like_the_session_link(client: TestClient):
+    headers, session = new_scrum(client)
+    team = create_team(client, headers, session["id"], "Builders")
+    player = auth_header(join(client, session["join_code"], "Anna", team["id"])["access_token"])
+    url = f"/v1/teams/{team['id']}/board-url"
+
+    for bad in ("javascript:alert(1)", "http://example.com", "https://a b", "https://" + "x" * 500):
+        assert client.put(url, json={"board_url": bad}, headers=headers).status_code == 422
+    assert client.put(url, json={"board_url": "https://x.io"}, headers=player).status_code == 403
+    other = register_facilitator(client, "other@example.com")
+    assert client.put(url, json={"board_url": "https://x.io"}, headers=other).status_code == 403
+    missing = client.put(
+        "/v1/teams/00000000-0000-0000-0000-000000000000/board-url",
+        json={"board_url": "https://x.io"},
+        headers=headers,
+    )
+    assert missing.status_code == 404
+
+
+def test_a_team_board_link_needs_a_legoscrum_session(client: TestClient):
+    headers = register_facilitator(client, "kanban@example.com")
+    session = client.post("/v1/sessions", json={"name": "Kanban"}, headers=headers).json()
+    team = create_team(client, headers, session["id"], "Alpha")
+
+    refused = client.put(
+        f"/v1/teams/{team['id']}/board-url", json={"board_url": "https://x.io"}, headers=headers
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["message"] == "This is a Startup Flow session"
+
+
 def test_phase_lengths_and_velocity_rules():
     assert phase_minutes(SprintPhase.SPRINTING, 1, 3) == 8
     assert phase_minutes(SprintPhase.SPRINTING, 3, 3) == 10

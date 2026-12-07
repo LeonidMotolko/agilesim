@@ -309,7 +309,7 @@ def test_facilitator_can_add_and_apply_an_event_of_their_own(client: TestClient,
     assert created.status_code == 201, created.text
     event = created.json()
     assert event["source"] == "manual"
-    assert event["effect"] is None
+    assert (event["effect"], event["effect_text"]) == ("none", "No effect on the boards")
     assert event["day"] == 1
     assert apply(client, game, event).json()["status"] == "applied"
 

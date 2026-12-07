@@ -265,6 +265,7 @@ function KanbanSession({
           sessionId={game.id}
           running={running}
           currentDay={game.current_day}
+          aiFreeText={game.ai_free_text}
           version={version}
           onChange={() => {
             step.reload();

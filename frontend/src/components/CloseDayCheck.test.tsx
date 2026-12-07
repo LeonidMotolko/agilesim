@@ -13,7 +13,11 @@ function event(overrides: Partial<GameEvent> = {}): GameEvent {
     source: "template",
     status: "proposed",
     effect: "pull_cards",
+    effect_stage: null,
     effect_amount: 3,
+    effect_points: null,
+    effect_text:
+      "Pulls the cards ID-107, ID-108 and ID-106 into Analysis if they are still in the backlog",
     applied_at: null,
     ...overrides,
   };

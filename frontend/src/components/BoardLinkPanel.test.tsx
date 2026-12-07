@@ -22,6 +22,7 @@ describe("BoardLinkPanel (Q9)", () => {
   it("saves the link and refuses a link without https", async () => {
     const onChanged = vi.fn();
     render(<BoardLinkPanel sessionId="s1" boardUrl={null} onChanged={onChanged} />);
+    expect(screen.getByRole("heading", { name: "Shared whiteboard (fallback)" })).toBeVisible();
     const input = screen.getByLabelText("Whiteboard link");
     fireEvent.change(input, { target: { value: "http://miro.com/board" } });
     fireEvent.click(screen.getByRole("button", { name: "Save link" }));

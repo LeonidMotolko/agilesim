@@ -20,6 +20,7 @@ from agilesim.repositories.events import EventRepository
 from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import TeamRepository
 from agilesim.services.board import build_layout
+from agilesim.services.events import EventService
 from agilesim.services.game import GameService
 
 MAX_EVENT_TITLE = 80
@@ -150,11 +151,14 @@ class SessionTools:
                     "title": event.title,
                     "status": event.status.value,
                     "source": event.source.value,
+                    # What the server does when the event is applied (the same sentence the
+                    # facilitator and the players read).
+                    "effect": EventService.out_of(event, template).effect_text,
                     # An event can be applied only on its own day; later it can only be dismissed.
                     "can_apply": event.day == game.current_day
                     and event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED),
                 }
-                for event, _ in self._events.list_for_session(game.id)
+                for event, template in self._events.list_for_session(game.id)
             ],
         }
 

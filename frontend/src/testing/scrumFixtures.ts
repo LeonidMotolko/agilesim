@@ -32,6 +32,7 @@ export function scrumTeam(overrides: Partial<ScrumTeam> = {}): ScrumTeam {
     team_id: "t1",
     team_name: "Builders",
     capacity: 4,
+    board_url: null,
     items: [],
     velocities: [],
     ...overrides,

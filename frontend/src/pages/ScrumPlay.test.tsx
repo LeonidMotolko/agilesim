@@ -77,6 +77,26 @@ describe("ScrumPlay", () => {
     expect(api.scrumState).toHaveBeenCalledWith("s1", expect.anything());
   });
 
+  it("shows the team's own whiteboard instead of the shared one", async () => {
+    vi.mocked(api.scrumState).mockResolvedValue({
+      ...STATE,
+      teams: [
+        scrumTeam({ board_url: "https://miro.com/builders" }),
+        scrumTeam({ team_id: "t2", team_name: "Masons", board_url: "https://miro.com/masons" }),
+      ],
+    });
+    render(
+      <AuthProvider>
+        <ScrumPlay sessionId="s1" teamId="t1" playerName="Anna" rejoinToken={null} />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Open the team whiteboard" })).toHaveAttribute(
+      "href",
+      "https://miro.com/builders",
+    );
+  });
+
   it("tells the team what to do in each phase", () => {
     expect(phaseHint(scrumState({ phase: "sprinting" }))).toMatch(/whiteboard/);
     expect(phaseHint(scrumState({ status: "finished", phase: null }))).toMatch(/game is over/);

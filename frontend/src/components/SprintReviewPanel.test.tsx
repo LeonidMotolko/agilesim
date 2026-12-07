@@ -53,6 +53,33 @@ describe("SprintReviewPanel (UC-03 step 4)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This is done during review");
   });
 
+  it("shows each team's whiteboard next to its items, else the shared one", () => {
+    const masons = scrumTeam({
+      team_id: "t2",
+      team_name: "Masons",
+      board_url: "https://miro.com/masons",
+    });
+    render(
+      <SprintReviewPanel
+        sessionId="s1"
+        sprint={1}
+        teams={[TEAM, masons]}
+        boardUrl="https://miro.com/shared"
+        editable
+        onChanged={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "Open the whiteboard of Masons" })).toHaveAttribute(
+      "href",
+      "https://miro.com/masons",
+    );
+    expect(screen.getByRole("link", { name: "Open the shared whiteboard" })).toHaveAttribute(
+      "href",
+      "https://miro.com/shared",
+    );
+  });
+
   it("lists the results and notes read-only in the retrospective", () => {
     const reviewed = scrumTeam({
       items: [sprintItem({ status: "rejected", note: "Too small" })],

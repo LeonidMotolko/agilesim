@@ -41,6 +41,13 @@ def test_when_every_team_has_rolled_the_step_is_to_close_the_day():
     assert (done.code, done.title, done.close_allowed) == ("close", "Close day 3", True)
 
 
+def test_a_skipped_die_lowers_the_dice_each_team_must_roll():
+    step = current_step(game(3), [], teams_total=2, teams_rolled=2, dice=2)
+
+    assert (step.code, step.close_allowed) == ("close", True)
+    assert step.detail.startswith("2 of 2 teams have rolled the 2 dice allowed today.")
+
+
 def test_day_four_announces_retrospective_one_and_day_eight_finishes_the_game():
     assert "Retrospective 1" in current_step(game(4), [], 1, 0).detail
     assert current_step(game(8, wip=True), [], 1, 1).title == "Finish the game"

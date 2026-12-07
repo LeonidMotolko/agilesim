@@ -6,15 +6,17 @@ import { setAuth } from "../services/authStorage";
 import { ApiError } from "../services/http";
 import { AuthProvider } from "../state/AuthContext";
 import { scrumState } from "../testing/scrumFixtures";
-import type { Board, Card, GameSession, Participant, SpendResult } from "../types/api";
+import type { Board, Card, GameEvent, GameSession, Participant, SpendResult } from "../types/api";
 import {
   FeedbackCard,
   PlayPage,
   RefactoringOffer,
   SpendPanel,
   SurveyCard,
+  describeRoll,
   describeSpend,
   lockReason,
+  noRollReason,
 } from "./PlayPage";
 
 vi.mock("../services/api", () => ({
@@ -104,6 +106,8 @@ function boardWith(overrides: Partial<Board> = {}): Board {
     refactored_on_day: null,
     event_waiting: false,
     emergency_open: false,
+    rules_today: [],
+    no_roll_stages: [],
     ...overrides,
   };
 }
@@ -184,6 +188,57 @@ describe("SpendPanel", () => {
   });
 });
 
+describe("SpendPanel with a blocked card", () => {
+  it("names the stage whose points unblock the card", () => {
+    const blocked = card({ stage: "testing", is_blocked: true });
+    render(
+      <SpendPanel
+        board={boardWith({ cards: [blocked] })}
+        selectedId="c1"
+        busy={false}
+        onSpend={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Card blocked: only Testing points can unblock it.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Give as help" })).toBeDisabled();
+  });
+});
+
+const SKIP_TESTING: GameEvent = {
+  id: "e9",
+  day: 3,
+  title: "Testers are sick",
+  description: "Nobody tests today.",
+  source: "manual",
+  status: "applied",
+  effect: "skip_roll",
+  effect_stage: "testing",
+  effect_amount: null,
+  effect_points: null,
+  effect_text: "The Testing die is not rolled today",
+  applied_at: "2026-12-07T10:00:00Z",
+};
+
+describe("today's rules (own events with an effect)", () => {
+  it("names the event that skips the die of a stage", () => {
+    const board = boardWith({ no_roll_stages: ["testing"] });
+
+    expect(noRollReason(board, [SKIP_TESTING], "testing")).toBe("No roll today: Testers are sick");
+    expect(noRollReason(board, [], "testing")).toBe("No roll today");
+    expect(noRollReason(board, [SKIP_TESTING], "analysis")).toBeUndefined();
+  });
+
+  it("shows the points of a roll when they differ from the face", () => {
+    expect(describeRoll({ stage: "testing", day: 3, value: 4, points: 3, points_left: 3 })).toBe(
+      "Testing die: 4 → 3 points",
+    );
+    expect(describeRoll({ stage: "analysis", day: 3, value: 5, points: 5, points_left: 5 })).toBe(
+      "Analysis die: 5",
+    );
+  });
+});
+
 describe("lockReason", () => {
   it("names the pause first, then the waiting event", () => {
     expect(lockReason(boardWith())).toBeNull();
@@ -208,6 +263,8 @@ describe("SpendPanel after the game", () => {
     refactored_on_day: null,
     event_waiting: false,
     emergency_open: false,
+    rules_today: [],
+    no_roll_stages: [],
   };
 
   it("explains why points can no longer be spent and disables the button", () => {
@@ -232,6 +289,8 @@ describe("RefactoringOffer", () => {
     refactored_on_day: null,
     event_waiting: false,
     emergency_open: false,
+    rules_today: [],
+    no_roll_stages: [],
   };
 
   it("asks to roll the Development die first", () => {
@@ -375,6 +434,67 @@ describe("PlayPage after a team change (M1)", () => {
       await screen.findByText(/Your facilitator is putting the players into teams/),
     ).toBeInTheDocument();
     expect(api.me).toHaveBeenCalled();
+  });
+});
+
+describe("PlayPage with today's rules", () => {
+  const anna: Participant = {
+    id: "p1",
+    session_id: "s1",
+    team_id: "t1",
+    display_name: "Anna",
+    role: "player",
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.getSession)
+      .mockReset()
+      .mockResolvedValue({ id: "s1", kind: "kanban", status: "running" } as GameSession);
+    vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
+    vi.mocked(api.board)
+      .mockReset()
+      .mockResolvedValue(
+        boardWith({
+          dice: [],
+          rules_today: [
+            "The Testing die is not rolled today",
+            "Analysis rolls give 1 point more today",
+          ],
+          no_roll_stages: ["testing"],
+        }),
+      );
+    vi.mocked(api.listEvents).mockReset().mockResolvedValue([SKIP_TESTING]);
+    vi.mocked(api.teamFeedback).mockReset().mockResolvedValue([]);
+    vi.mocked(api.mySurvey).mockReset().mockResolvedValue({
+      pre: null,
+      post: null,
+      open_phase: null,
+    });
+    setAuth({ token: "t", role: "participant", participant: anna, rejoinToken: null });
+  });
+
+  afterEach(() => {
+    setAuth(null);
+  });
+
+  it("lists the rules near the dice and locks the die of the skipped stage", async () => {
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    const rules = await screen.findByRole("list", { name: "Rules of today" });
+    expect(rules).toHaveTextContent("The Testing die is not rolled today");
+    expect(rules).toHaveTextContent("Analysis rolls give 1 point more today");
+    const testing = screen.getByRole("button", { name: "Roll the Testing die" });
+    expect(testing).toBeDisabled();
+    await waitFor(() =>
+      expect(testing).toHaveAccessibleDescription("No roll today: Testers are sick"),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Roll the Analysis die" })).toBeEnabled(),
+    );
   });
 });
 

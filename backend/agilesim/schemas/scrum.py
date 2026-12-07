@@ -69,6 +69,10 @@ class ScrumTeamOut(BaseModel):
     team_id: uuid.UUID
     team_name: str
     capacity: int | None
+    board_url: str | None = Field(
+        default=None,
+        description="The team's own whiteboard; null: the session's board_url is used",
+    )
     items: list[SprintItemOut] = Field(description="The team's items of the current sprint")
     velocities: list[VelocityOut]
 
@@ -87,4 +91,6 @@ class ScrumStateOut(BaseModel):
 
 
 class BoardUrlRequest(BaseModel):
+    """A whiteboard link (https only), or null to remove it; for the session or one team."""
+
     board_url: str | None = Field(default=None, max_length=500, pattern=r"^https://\S+$")

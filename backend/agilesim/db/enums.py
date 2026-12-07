@@ -15,13 +15,33 @@ class StageKind(StrEnum):
 
 
 class EventEffect(StrEnum):
-    """Mechanical effect of a scenario event; applied by the rule engine, not by the database."""
+    """Mechanical effect of an event; applied by the rule engine, not by the database."""
 
     NONE = "none"
     PULL_CARDS = "pull_cards"
     BLOCK_TOP_CARD = "block_top_card"
     DEV_ROLL_BONUS = "dev_roll_bonus"
     EMERGENCY_CARD = "emergency_card"
+    SKIP_ROLL = "skip_roll"  # the die of a stage is not rolled on the event's day (0015)
+    ROLL_MODIFIER = "roll_modifier"  # rolls of a stage give more or fewer points that day (0015)
+
+
+# Effects of the scenario's event cards (``scenario_events``).
+SCENARIO_EFFECTS = (
+    EventEffect.NONE,
+    EventEffect.PULL_CARDS,
+    EventEffect.BLOCK_TOP_CARD,
+    EventEffect.DEV_ROLL_BONUS,
+    EventEffect.EMERGENCY_CARD,
+)
+# Effects the facilitator can give an event of her own (``game_events.effect``, 0015).
+CUSTOM_EFFECTS = (
+    EventEffect.NONE,
+    EventEffect.BLOCK_TOP_CARD,
+    EventEffect.SKIP_ROLL,
+    EventEffect.ROLL_MODIFIER,
+    EventEffect.PULL_CARDS,
+)
 
 
 class LeadTimeConvention(StrEnum):

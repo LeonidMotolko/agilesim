@@ -82,6 +82,18 @@ def set_board_url(
     return service.state(session_id, facilitator.id, facilitator.role)
 
 
+@router.put("/teams/{team_id}/board-url")
+def set_team_board_url(
+    team_id: uuid.UUID,
+    body: BoardUrlRequest,
+    facilitator: CurrentFacilitator,
+    service: ScrumServiceDep,
+) -> ScrumStateOut:
+    """Link to the team's own whiteboard; null removes it (the session's link is the fallback)."""
+    game = service.set_team_board_url(team_id, facilitator.id, body.board_url)
+    return service.state(game.id, facilitator.id, facilitator.role)
+
+
 @router.put("/teams/{team_id}/capacity", status_code=status.HTTP_204_NO_CONTENT)
 def set_capacity(
     team_id: uuid.UUID,

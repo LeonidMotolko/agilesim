@@ -258,18 +258,35 @@ class GameRepository:
         )
         return bool(self._session.scalar(query))
 
+    def day_rules(self, session_id: uuid.UUID, day: int) -> list[GameEvent]:
+        """Applied events of the day whose effect changes the dice (skip_roll, roll_modifier),
+        in the order they were applied. Only the facilitator's own events carry these."""
+        return list(
+            self._session.scalars(
+                sa.select(GameEvent)
+                .where(
+                    GameEvent.session_id == session_id,
+                    GameEvent.day == day,
+                    GameEvent.status == EventStatus.APPLIED,
+                    GameEvent.effect.in_([EventEffect.SKIP_ROLL, EventEffect.ROLL_MODIFIER]),
+                )
+                .order_by(GameEvent.applied_at, GameEvent.title)
+            )
+        )
+
     def team_count(self, session_id: uuid.UUID) -> int:
         query = sa.select(sa.func.count()).select_from(Team).where(Team.session_id == session_id)
         return int(self._session.scalar(query) or 0)
 
-    def teams_rolled(self, session_id: uuid.UUID, day: int) -> int:
-        """Teams that rolled all three dice on the day (m10)."""
+    def teams_rolled(self, session_id: uuid.UUID, day: int, dice: int = ROLLS_PER_DAY) -> int:
+        """Teams that rolled all ``dice`` dice of the day (m10; fewer than three when an event
+        skips the roll of a stage)."""
         per_team = (
             sa.select(DiceRoll.team_id)
             .join(Team, Team.id == DiceRoll.team_id)
             .where(Team.session_id == session_id, DiceRoll.day == day)
             .group_by(DiceRoll.team_id)
-            .having(sa.func.count() >= ROLLS_PER_DAY)
+            .having(sa.func.count() >= dice)
             .subquery()
         )
         return int(self._session.scalar(sa.select(sa.func.count()).select_from(per_team)) or 0)
@@ -432,15 +449,24 @@ class GameRepository:
         )
         return [(card, scenario_card) for card, scenario_card in rows]
 
-    def top_card_in_stage(self, team_id: uuid.UUID, stage_id: uuid.UUID) -> Card | None:
-        """The most valuable card of a column that is not blocked yet."""
-        return self._session.scalars(
-            sa.select(Card)
+    def top_cards_in_stage(
+        self, team_id: uuid.UUID, stage_id: uuid.UUID, limit: int
+    ) -> list[tuple[Card, ScenarioCard]]:
+        """The most valuable cards of a column (in progress or ready, as in BA US-12) that are not
+        blocked yet and not the emergency card: the cards a blocking event blocks."""
+        rows = self._session.execute(
+            sa.select(Card, ScenarioCard)
             .join(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
-            .where(Card.team_id == team_id, Card.stage_id == stage_id, Card.is_blocked.is_(False))
+            .where(
+                Card.team_id == team_id,
+                Card.stage_id == stage_id,
+                Card.is_blocked.is_(False),
+                ScenarioCard.is_emergency.is_(False),
+            )
             .order_by(ScenarioCard.value.desc(), ScenarioCard.number)
-            .limit(1)
-        ).one_or_none()
+            .limit(limit)
+        )
+        return [(card, scenario_card) for card, scenario_card in rows]
 
     def emergency_scenario_card(self, scenario_id: uuid.UUID) -> ScenarioCard | None:
         return self._session.scalars(
@@ -450,7 +476,7 @@ class GameRepository:
         ).one_or_none()
 
     def unblock_progress(self, card_id: uuid.UUID, stage_id: uuid.UUID, since: Any) -> int:
-        """Development points spent on a blocked card since it was blocked."""
+        """Points of the card's own stage spent on a blocked card since it was blocked."""
         return int(
             self._session.scalar(
                 sa.select(sa.func.coalesce(sa.func.sum(PointSpend.points_spent), 0)).where(

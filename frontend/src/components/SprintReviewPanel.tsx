@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useAction } from "../hooks/useAction";
 import { api } from "../services/api";
 import type { ScrumTeam, SprintItem } from "../types/api";
+import { BoardLink } from "./BoardLinkPanel";
 import { ErrorBanner } from "./ErrorBanner";
 
 const NOTE_MAX = 500;
@@ -91,12 +92,15 @@ export function SprintReviewPanel({
   sessionId,
   sprint,
   teams,
+  boardUrl = null,
   editable,
   onChanged,
 }: {
   sessionId: string;
   sprint: number;
   teams: ScrumTeam[];
+  /** The shared whiteboard, for the teams without their own link. */
+  boardUrl?: string | null;
   editable: boolean;
   onChanged: () => void;
 }) {
@@ -121,6 +125,15 @@ export function SprintReviewPanel({
               aria-label={`Review of ${team.team_name}`}
             >
               <h3>{team.team_name}</h3>
+              <BoardLink
+                url={team.board_url ?? boardUrl}
+                label={
+                  team.board_url !== null
+                    ? `Open the whiteboard of ${team.team_name}`
+                    : "Open the shared whiteboard"
+                }
+                className="team-link-open"
+              />
               <p className="card-meta">Accepted so far: {accepted} points</p>
               {team.items.length === 0 ? (
                 <p className="muted">No items in this sprint.</p>
