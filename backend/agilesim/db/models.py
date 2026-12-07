@@ -22,8 +22,18 @@ from decimal import Decimal
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from agilesim.db.base import Base, bigint_pk, created_at, enum_check, enum_type, uuid_pk
+from agilesim.db.base import (
+    Base,
+    bigint_pk,
+    created_at,
+    enum_check,
+    enum_type,
+    members_check,
+    uuid_pk,
+)
 from agilesim.db.enums import (
+    CUSTOM_EFFECTS,
+    SCENARIO_EFFECTS,
     AiDraftKind,
     AiDraftStatus,
     CardColumnState,
@@ -165,7 +175,9 @@ class ScenarioEvent(Base):
     __table_args__ = (
         sa.UniqueConstraint("scenario_id", "code", name="uq_scenario_events_code"),
         sa.UniqueConstraint("id", "scenario_id", name="uq_scenario_events_id_scenario"),
-        enum_check("effect", EventEffect),
+        # The effects of the catalogue; skip_roll and roll_modifier exist only for the
+        # facilitator's own events (0015).
+        members_check("effect", SCENARIO_EFFECTS),
         sa.CheckConstraint("day >= 1", name="day_positive"),
         sa.CheckConstraint("effect_amount IS NULL OR effect_amount >= 0", name="amount_valid"),
         sa.Index("ix_scenario_events_scenario_id_day", "scenario_id", "day"),
@@ -331,6 +343,8 @@ class Team(Base):
     state_version: Mapped[int] = mapped_column(sa.BigInteger(), server_default="0")
     # LegoScrum: items the team commits to per sprint (US-29; 0014).
     capacity: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # LegoScrum: the team's own whiteboard; the session's board_url is the shared fallback (0015).
+    board_url: Mapped[str | None] = mapped_column(sa.String(500))
 
 
 class Participant(Base):
@@ -380,6 +394,7 @@ class Card(Base):
         sa.UniqueConstraint("team_id", "scenario_card_id", name="uq_cards_team_scenario_card"),
         sa.UniqueConstraint("id", "team_id", name="uq_cards_id_team"),
         enum_check("stage_state", CardColumnState),
+        sa.CheckConstraint("unblock_points BETWEEN 1 AND 6", name="unblock_points_range"),
         sa.Index("ix_cards_team_id_stage_id", "team_id", "stage_id"),
         sa.Index("ix_cards_scenario_card_id", "scenario_card_id"),
     )
@@ -395,6 +410,8 @@ class Card(Base):
     stage_state: Mapped[CardColumnState | None] = mapped_column(enum_type(CardColumnState))
     is_blocked: Mapped[bool] = mapped_column(server_default=sa.false())
     updated_at: Mapped[datetime] = _updated_at()
+    # Points of the card's own stage that remove its block; NULL: 3, the scenario's rule (0015).
+    unblock_points: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 class CardWork(Base):
@@ -440,6 +457,20 @@ class GameEvent(Base):
             "source <> 'template' OR scenario_event_id IS NOT NULL",
             name="template_event_has_origin",
         ),
+        # The facilitator's own events carry their effect (0015); a scenario event takes it
+        # from the catalogue.
+        members_check("effect", CUSTOM_EFFECTS),
+        sa.CheckConstraint(
+            "effect_stage IN ('analysis', 'development', 'testing')", name="effect_stage_valid"
+        ),
+        sa.CheckConstraint("effect_amount BETWEEN 1 AND 5", name="effect_amount_range"),
+        sa.CheckConstraint("effect_points BETWEEN -6 AND 6", name="effect_points_range"),
+        sa.CheckConstraint(
+            "effect IS NULL OR effect NOT IN ('skip_roll', 'roll_modifier') "
+            "OR effect_stage IS NOT NULL",
+            name="effect_stage_given",
+        ),
+        sa.CheckConstraint("source <> 'template' OR effect IS NULL", name="template_has_no_effect"),
         sa.Index("ix_game_events_session_id_day", "session_id", "day"),
     )
 
@@ -461,6 +492,12 @@ class GameEvent(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column()
     applied_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = created_at()
+    # The effect of an event of the facilitator's own and its parameters (0015,
+    # agilesim.rules.events): stage code, number of cards, points (unblock or roll change).
+    effect: Mapped[EventEffect | None] = mapped_column(enum_type(EventEffect))
+    effect_stage: Mapped[str | None] = mapped_column(sa.String(32))
+    effect_amount: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    effect_points: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 class SurveyResponse(Base):

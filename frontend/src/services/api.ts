@@ -9,6 +9,8 @@ import type {
   DashboardTeam,
   Dice,
   DraftReview,
+  EventCreate,
+  EventEffectProposal,
   EventProposal,
   FacilitatorAdmin,
   GameEvent,
@@ -141,7 +143,8 @@ export const api = {
 
   listEvents: (sessionId: string, signal?: AbortSignal) =>
     get<GameEvent[]>(`/sessions/${sessionId}/events`, signal),
-  createEvent: (sessionId: string, body: { title: string; description: string }) =>
+  /** An own event for today with an effect the server enforces (422 names a wrong parameter). */
+  createEvent: (sessionId: string, body: EventCreate) =>
     post<GameEvent>(`/sessions/${sessionId}/events`, body),
   applyEvent: (sessionId: string, eventId: string) =>
     post<GameEvent>(`/sessions/${sessionId}/events/${eventId}/apply`),
@@ -178,6 +181,9 @@ export const api = {
   /** US-24: the AI words today's scheduled event; nothing changes until the review. */
   proposeEvent: (sessionId: string, hint: string) =>
     post<EventProposal>(`/sessions/${sessionId}/assistant/event-proposal`, { hint }),
+  /** The AI turns the facilitator's event text into an allowed effect (needs the opt-in). */
+  eventEffect: (sessionId: string, text: string) =>
+    post<EventEffectProposal>(`/sessions/${sessionId}/assistant/event-effect`, { text }),
   retroDraft: (sessionId: string, teamId: string) =>
     post<RetroDraft>(`/sessions/${sessionId}/assistant/retro`, { team_id: teamId }),
   reviewDraft: (sessionId: string, draftId: string, review: DraftReview) =>
@@ -197,11 +203,14 @@ export const api = {
   /** Only an item that was never in a sprint. */
   deleteBacklogItem: (sessionId: string, itemId: string) =>
     remove(`/sessions/${sessionId}/scrum/backlog/${itemId}`),
-  /** The link to the team whiteboards (Q9): https only; null removes it. */
+  /** The shared whiteboard link (Q9), the fallback for teams without their own: https only. */
   setBoardUrl: (sessionId: string, boardUrl: string | null) =>
     request<ScrumState>("PUT", `/sessions/${sessionId}/scrum/board-url`, {
       body: { board_url: boardUrl },
     }),
+  /** A team's own whiteboard link: https only; null removes it (the shared link is used). */
+  setTeamBoardUrl: (teamId: string, boardUrl: string | null) =>
+    request<ScrumState>("PUT", `/teams/${teamId}/board-url`, { body: { board_url: boardUrl } }),
   /** US-29: how many items the team commits to in a sprint. */
   setCapacity: (teamId: string, capacity: number) =>
     request<null>("PUT", `/teams/${teamId}/capacity`, { body: { capacity } }),

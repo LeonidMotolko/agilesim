@@ -16,6 +16,8 @@ from agilesim.schemas.assistant import (
     ChatRequest,
     DraftOut,
     DraftReview,
+    EventEffectOut,
+    EventEffectRequest,
     EventProposalOut,
     EventProposalRequest,
     FeedbackOut,
@@ -52,6 +54,18 @@ def propose_event(
 ) -> EventProposalOut:
     """Word today's scheduled event within its allowed action; nothing changes until approval."""
     return service.propose_event(session_id, facilitator.id, body)
+
+
+@router.post("/sessions/{session_id}/assistant/event-effect")
+def event_effect(
+    session_id: uuid.UUID,
+    body: EventEffectRequest,
+    facilitator: CurrentFacilitator,
+    service: AssistantServiceDep,
+) -> EventEffectOut:
+    """Turn the text of an own event into an enforceable effect (needs the AI opt-in); a
+    proposal only: the facilitator reviews it in the event form and adds the event herself."""
+    return service.event_effect(session_id, facilitator.id, body)
 
 
 @router.post("/sessions/{session_id}/assistant/retro", status_code=status.HTTP_201_CREATED)

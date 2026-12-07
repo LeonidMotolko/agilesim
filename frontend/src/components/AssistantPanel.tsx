@@ -181,13 +181,6 @@ function Chat({ sessionId, allowed }: { sessionId: string; allowed: boolean }) {
   );
 }
 
-const ACTION_TEXT: Record<string, string> = {
-  pull_cards: "every team pulls more cards",
-  block_top_card: "blocks the best card in Development",
-  emergency_card: "adds the emergency card",
-  dev_roll_bonus: "teams may refactor (Development bonus)",
-};
-
 /**
  * US-24: the AI words today's scheduled event. Its effect stays the scenario's; the facilitator
  * edits the text, approves or rejects it, and then applies the event in the Events panel.
@@ -283,7 +276,7 @@ function EventIdea({
             disabled={!editable}
             onChange={(change) => setDescription(change.target.value)}
           />
-          <p className="card-meta">Action: {ACTION_TEXT[proposal.action] ?? proposal.action}</p>
+          <p className="card-meta">Action: {proposal.event.effect_text}</p>
           {proposal.affected.length > 0 ? (
             <ul className="affected" aria-label="Cards the event affects">
               {proposal.affected.map((team) => (

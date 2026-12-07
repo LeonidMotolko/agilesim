@@ -70,3 +70,25 @@ def test_revision_0013_can_be_undone(engine: Engine, database_url: str) -> None:
 
     assert {"state_version", "refactored_on_day"} <= columns(engine, "teams")
     assert "emergency_penalty" in columns(engine, "game_sessions")
+
+
+def test_revision_0015_can_be_undone(engine: Engine, database_url: str) -> None:
+    migrate.downgrade("0014", url=database_url)
+
+    assert columns(engine, "game_events").isdisjoint(
+        {"effect", "effect_stage", "effect_amount", "effect_points"}
+    )
+    assert "unblock_points" not in columns(engine, "cards")
+    assert "board_url" not in columns(engine, "teams")
+    with engine.connect() as connection:
+        leftovers = connection.scalars(
+            sa.text("SELECT tgname FROM pg_trigger WHERE tgname = 'teams_board_url_version'")
+        ).all()
+    assert leftovers == []
+
+    migrate.upgrade("head", url=database_url)
+
+    assert {"effect", "effect_stage", "effect_amount", "effect_points"} <= columns(
+        engine, "game_events"
+    )
+    assert "board_url" in columns(engine, "teams")

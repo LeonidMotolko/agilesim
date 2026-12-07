@@ -46,6 +46,28 @@ describe("DieTray", () => {
     expect(screen.getByRole("button", { name: "Roll the Testing die" })).toBeDisabled();
   });
 
+  it("cannot be rolled on a day an event skips the stage, and says why", () => {
+    const onRoll = vi.fn();
+    render(
+      <ul>
+        <DieTray
+          stage="testing"
+          die={undefined}
+          disabled={false}
+          noRoll="No roll today: Testers are sick"
+          onRoll={onRoll}
+        />
+      </ul>,
+    );
+
+    const button = screen.getByRole("button", { name: "Roll the Testing die" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("No roll today: Testers are sick");
+    expect(screen.queryByText("Press to roll")).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(onRoll).not.toHaveBeenCalled();
+  });
+
   it("shows the rolled value and the points that are left", () => {
     render(
       <ul>

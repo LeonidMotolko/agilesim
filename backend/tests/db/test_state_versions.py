@@ -61,6 +61,18 @@ def test_every_change_of_a_board_gives_the_team_a_new_version(db: Session) -> No
     assert len(set(seen)) == len(seen)
 
 
+def test_a_new_team_board_link_gives_the_team_a_new_version(db: Session) -> None:
+    team = f.make_team(db)
+    before = team_version(db, team)
+
+    db.execute(
+        sa.text("UPDATE teams SET board_url = 'https://miro.com/x' WHERE id = :id"),
+        {"id": team.id},
+    )
+
+    assert team_version(db, team) > before
+
+
 def test_renaming_a_team_does_not_reload_the_boards(db: Session) -> None:
     team = f.make_team(db)
     before = team_version(db, team)

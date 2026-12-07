@@ -72,6 +72,30 @@ class EventProposalOut(BaseModel):
     model: str
 
 
+class EventEffectRequest(BaseModel):
+    text: str = Field(
+        min_length=1, max_length=2000, description="The facilitator's own text of the event"
+    )
+
+
+class EventEffectOut(BaseModel):
+    """The AI's proposal of an enforceable effect for the facilitator's event; nothing is
+    created: she reviews the fields in the event form and adds the event herself."""
+
+    title: str
+    description: str
+    effect: str = Field(
+        description="none, block_top_card, skip_roll, roll_modifier or pull_cards, checked "
+        "like the event form"
+    )
+    stage: str | None
+    amount: int | None
+    points: int | None
+    effect_text: str = Field(description="What the event will do, as the server enforces it")
+    reason: str
+    model: str
+
+
 class RetroRequest(BaseModel):
     team_id: uuid.UUID
 

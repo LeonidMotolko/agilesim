@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type ReactNode } from "react";
 
-import { BoardLink } from "../components/BoardLinkPanel";
+import { BoardLink, teamBoardUrl } from "../components/BoardLinkPanel";
 import { itemStatus } from "../components/BacklogEditor";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { LoadingState } from "../components/LoadingState";
@@ -37,7 +37,8 @@ export function phaseHint(state: ScrumState): string {
 /**
  * A player's page in a LegoScrum session (US-29-31): the sprint and its phase with the countdown,
  * the team's sprint backlog with the review results, the velocity of all teams, the product
- * backlog (read-only) and the link to the whiteboard where the team builds (Q9).
+ * backlog (read-only) and the link to the whiteboard where the team builds (Q9): the team's own
+ * link, else the shared one.
  */
 export function ScrumPlay({
   sessionId,
@@ -118,7 +119,7 @@ export function ScrumPlay({
             </p>
           ) : null}
         </div>
-        <BoardLink url={state.board_url} />
+        <BoardLink url={teamBoardUrl(team, state.board_url)} />
         {survey?.(live.version)}
         {rejoinToken !== null ? (
           <details className="rejoin">

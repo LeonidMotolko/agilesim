@@ -60,7 +60,11 @@ const SCHEDULED: GameEvent = {
   source: "template",
   status: "proposed",
   effect: "block_top_card",
-  effect_amount: null,
+  effect_stage: "development",
+  effect_amount: 1,
+  effect_points: 3,
+  effect_text:
+    "Blocks the 1 most valuable card in Development of every team until 3 Development points are spent on it",
   applied_at: null,
 };
 
@@ -230,6 +234,9 @@ describe("AssistantPanel", () => {
     expect(title).toHaveValue("The build breaks");
     expect(screen.getByText("Rockets: ID-104")).toBeInTheDocument();
     expect(screen.getByText("Comets: no card")).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Action: Blocks the 1 most valuable card in Development/),
+    ).toBeVisible();
     expect(screen.getByText("Why: Development is the busiest column.")).toBeInTheDocument();
     expect(api.proposeEvent).toHaveBeenCalledWith("s1", "about focus");
 

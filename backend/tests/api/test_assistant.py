@@ -622,6 +622,148 @@ def test_a_proposal_for_a_decided_event_cannot_be_approved(day_two: Game, use_ll
     assert response.json()["error"]["message"] == "The event is already dismissed"
 
 
+# --------------------------------------------------------------------------- effect of an own event
+
+
+def event_effect(game: Game, text: str = "Our testers are at a conference: no testing today"):
+    url = f"/v1/sessions/{game.session_id}/assistant/event-effect"
+    return game.client.post(url, json={"text": text}, headers=game.facilitator)
+
+
+SKIP_TESTING = {
+    "title": "Testers at a conference",
+    "description": "The testers are away today: the Testing die is not rolled.",
+    "effect": "skip_roll",
+    "stage": "testing",
+    "reason": "'no testing today' means no Testing roll.",
+}
+
+
+def test_the_ai_turns_the_text_into_an_effect_and_creates_nothing(
+    client: TestClient, game, use_llm
+):
+    llm = use_llm(tool_reply("submit_event_effect", {**SKIP_TESTING, "amount": 2}))
+
+    response = event_effect(game)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "title": "Testers at a conference",
+        "description": "The testers are away today: the Testing die is not rolled.",
+        "effect": "skip_roll",
+        "stage": "testing",
+        "amount": None,  # a parameter the effect does not use is dropped
+        "points": None,
+        "effect_text": "The Testing die is not rolled today",
+        "reason": "'no testing today' means no Testing roll.",
+        "model": "claude-test",
+    }
+    request = llm.requests[0]
+    assert request["model"] == get_settings().assistant_fast_model
+    assert [tool["name"] for tool in request["tools"]] == ["submit_event_effect"]
+    prompt = request["messages"][0]["content"]
+    assert '"Our testers are at a conference: no testing today"' in prompt
+    assert "day 1 of 8" in prompt
+    assert game.events() == []  # only a proposal: the facilitator adds the event herself
+
+
+def test_a_proposed_effect_gets_its_defaults_and_can_be_added_as_an_event(game, use_llm):
+    answer = {**SKIP_TESTING, "effect": "block_top_card", "stage": None, "points": 2}
+    use_llm(tool_reply("submit_event_effect", answer))
+
+    proposal = event_effect(game, "A server outage blocks a card until 2 points").json()
+
+    assert (proposal["effect"], proposal["stage"], proposal["amount"], proposal["points"]) == (
+        "block_top_card",
+        "development",
+        1,
+        2,
+    )
+    created = game.client.post(
+        f"/v1/sessions/{game.session_id}/events",
+        json={
+            "title": proposal["title"],
+            "description": proposal["description"],
+            "effect": proposal["effect"],
+            "stage": proposal["stage"],
+            "amount": proposal["amount"],
+            "points": proposal["points"],
+            "from_ai": True,
+        },
+        headers=game.facilitator,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["effect_text"] == proposal["effect_text"]
+    assert created.json()["source"] == "ai"
+
+
+def test_an_effect_with_wrong_parameters_is_repaired_once(game, use_llm):
+    llm = use_llm(
+        tool_reply("submit_event_effect", {**SKIP_TESTING, "effect": "roll_modifier"}),
+        tool_reply(
+            "submit_event_effect",
+            {**SKIP_TESTING, "effect": "roll_modifier", "points": -1},
+            "tu_2",
+        ),
+    )
+
+    response = event_effect(game, "Testers are sick: -1")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["effect_text"] == "Testing rolls give 1 point fewer today"
+    repair = llm.requests[1]["messages"][-1]["content"][0]
+    assert repair["type"] == "tool_result"
+    assert "A roll changes by -3 to +3 points, not 0" in repair["content"]
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"effect": "emergency_card"}, {"effect": "skip_roll", "stage": None}],
+    ids=["outside-catalogue", "missing-stage"],
+)
+def test_an_effect_that_stays_outside_the_catalogue_is_refused(game, use_llm, wrong: dict):
+    answer = tool_reply("submit_event_effect", {**SKIP_TESTING, **wrong})
+    use_llm(answer, answer)
+
+    response = event_effect(game)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == (
+        "The AI could not turn the text into an allowed effect; choose it in the form"
+    )
+
+
+def test_the_effect_needs_the_opt_in_and_a_running_game(client: TestClient, db, use_llm):
+    use_llm(tool_reply("submit_event_effect", SKIP_TESTING))
+    without_opt_in = new_game(client, db)
+    other = register_facilitator(client, "lobby@x.com")
+    lobby = client.post(
+        "/v1/sessions", json={"name": "Lobby", "ai_free_text": True}, headers=other
+    ).json()
+
+    refused = event_effect(without_opt_in)
+    not_running = client.post(
+        f"/v1/sessions/{lobby['id']}/assistant/event-effect", json={"text": "x"}, headers=other
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["message"] == FREE_TEXT_OFF
+    assert not_running.status_code == 409
+    assert not_running.json()["error"]["message"] == (
+        "Events can be added only while the game is running"
+    )
+
+
+def test_the_effect_without_a_key_answers_503_and_checks_the_text(game, use_llm):
+    assert event_effect(game).json()["error"]["code"] == "assistant_disabled"
+    use_llm()
+    assert event_effect(game, "").status_code == 422
+    assert event_effect(game, "x" * 2001).status_code == 422
+    stranger = register_facilitator(game.client, "other@x.com")
+    url = f"/v1/sessions/{game.session_id}/assistant/event-effect"
+    assert game.client.post(url, json={"text": "a"}, headers=stranger).status_code == 403
+
+
 # --------------------------------------------------------------------------- retrospective
 
 

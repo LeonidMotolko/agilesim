@@ -38,6 +38,14 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   event within the allowed list, and retrospective drafts with a 10 s timeout and a template
   fallback. Mismatched drafts are blocked; the facilitator edits before approval; the team sees
   approved feedback.
+- **Own events with an effect the server enforces** (an extension after the supervisor's
+  feedback on 7 December; the final BA (Q22) had the scenario fix the events). In "Add your own
+  event" the facilitator picks an effect: block the most valuable cards of a stage until N points
+  of that stage are spent on them, no roll for a stage today, a roll modifier of -3 to +3 for a
+  stage today, or pull the most valuable backlog cards into Analysis (or no effect). She sets it
+  by hand or lets the AI turn her typed text into one of these effects (opt-in needed; a
+  proposal she reviews and edits before adding the event). Every event shows one sentence of
+  what it does; the players see today's rules near the dice and a skipped die is locked.
 
 ## LegoScrum, simplified (phase 2)
 
@@ -54,17 +62,22 @@ Owner (Q21). What the platform does:
 - **Teams and capacity.** Every team gets a capacity (items per sprint). In planning the
   facilitator moves items into each team's sprint; one more than the capacity is refused with
   "Capacity N reached" (US-29).
+- **Whiteboards per team** (extension, 7 December). Each team can have its own https whiteboard
+  link (Save, Remove, Open in "Teams and capacity"); the review shows each team's board next to
+  its items, and the players open their own team's board. The session's link stays as the shared
+  fallback for teams without one.
 - **Review and velocity.** At the review she accepts or rejects each item with an optional note;
   rejected and unreviewed items go back to the product backlog. The velocity of a sprint is the
   story points of the accepted items; a table and bars per team and sprint show planned points,
   velocity, accepted items and the notes for the retrospective, to everybody from the review on
   (US-30, UC-03).
 - **Players** see the sprint and phase with the countdown, their team's sprint backlog with the
-  review results, the velocities of all teams, the product backlog (read-only), the whiteboard
-  link and the confidence survey ("How confident are you in Scrum?").
+  review results, the velocities of all teams, the product backlog (read-only), their team's
+  whiteboard link (else the shared one) and the confidence survey ("How confident are you in
+  Scrum?").
 
 What it does not have: no LEGO canvas or piece library. Following Q9, the teams build on an
-online whiteboard (for example Miro); the facilitator pastes its https link and the platform keeps
+online whiteboard (for example Miro); the facilitator pastes its https links and the platform keeps
 the plan, the timer, the review and the numbers. No Scrum Master or Product Owner roles in the
 data (each team picks its Scrum Master offline), no burndown chart, no XLSX/CSV export of a
 LegoScrum session, no dashboard, rounds or results screen, and the AI assistant knows Startup

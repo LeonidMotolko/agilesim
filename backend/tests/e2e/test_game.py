@@ -141,3 +141,35 @@ def test_the_end_of_the_game_is_shown_to_the_player(
         with page.expect_download() as downloaded:
             page.get_by_role("button", name=button).click()
         assert downloaded.value.suggested_filename.endswith(f"_log.{extension}")
+
+
+def test_an_own_event_with_an_effect_is_enforced_on_the_player_board(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    team = unique("Rockets")
+    create_session(page, unique("Group"))
+    add_team(page, team)
+    code = join_code(page)
+    player = new_player_page()
+    join_game(player, code, team, "Ann")
+    page.get_by_role("button", name="Start the game").click()
+    expect(page.get_by_role("button", name="Close day 1")).to_be_visible()
+
+    # --- the facilitator adds her own event with an effect: no Testing roll today ---
+    events = page.locator("section.panel").filter(
+        has=page.get_by_role("heading", name="Events", exact=True)
+    )
+    events.get_by_label("Event title").fill("Testers at a fair")
+    events.get_by_label("What happens").fill("All testers are away today.")
+    events.get_by_label("Effect", exact=True).select_option("skip_roll")
+    events.get_by_label("Stage", exact=True).select_option("testing")
+    events.get_by_role("button", name="Add event").click()
+    expect(events.get_by_text("The Testing die is not rolled today")).to_be_visible()
+    events.get_by_role("button", name="Apply").click()
+
+    # --- the player sees the rule near the dice; only the Testing die is locked ---
+    rules = player.get_by_role("list", name="Rules of today")
+    expect(rules).to_contain_text("The Testing die is not rolled today", timeout=SLOW)
+    expect(player.get_by_role("button", name="Roll the Testing die")).to_be_disabled()
+    expect(player.get_by_text("No roll today: Testers at a fair")).to_be_visible()
+    expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_enabled()

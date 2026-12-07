@@ -139,6 +139,10 @@ export interface Board {
   event_waiting: boolean;
   /** The emergency card is on the board: all dice go to it (US-13). */
   emergency_open: boolean;
+  /** What today's applied events do to the dice, as sentences (own events with an effect). */
+  rules_today: string[];
+  /** Stages whose die cannot be rolled today because of an applied event. */
+  no_roll_stages: string[];
 }
 
 export interface MoveResult {
@@ -238,11 +242,40 @@ export interface GameEvent {
   day: number;
   title: string;
   description: string;
+  /** "ai": an own event whose fields came from the AI's proposal (event-effect). */
   source: "template" | "ai" | "manual";
   status: EventStatus;
+  /** The scenario's effect, or the chosen one of an own event; null for old own events. */
   effect: string | null;
+  /** The stage the effect concerns (block, skip a roll, change a roll). */
+  effect_stage: string | null;
+  /** Number of cards (block, pull). */
   effect_amount: number | null;
+  /** Points that unblock a card, or the change of a roll. */
+  effect_points: number | null;
+  /** What the event does, as one plain sentence written by the server. */
+  effect_text: string;
   applied_at: string | null;
+}
+
+/** Effects of an event of the facilitator's own; the server enforces them. */
+export type CustomEffect = "none" | "block_top_card" | "skip_roll" | "roll_modifier" | "pull_cards";
+
+/**
+ * An own event for today (POST /sessions/{id}/events). The server checks the parameters per
+ * effect, fills the defaults and drops the parameters the effect does not use.
+ */
+export interface EventCreate {
+  title: string;
+  description: string;
+  effect: CustomEffect;
+  stage: WorkStage | null;
+  /** Cards to block (1-3) or to pull (1-5). */
+  amount: number | null;
+  /** Points that unblock a card (1-6), or the change of a roll (-3 to +3, not 0). */
+  points: number | null;
+  /** The fields come from the AI's proposal: the event is stored with the source "ai". */
+  from_ai: boolean;
 }
 
 // ---------------------------------------------------------------- AI assistant
@@ -293,6 +326,20 @@ export interface EventProposal {
   affected: AffectedCards[];
   reason: string;
   draft_id: string;
+  model: string;
+}
+
+/** The AI's effect for the facilitator's own event text; nothing is created (a proposal). */
+export interface EventEffectProposal {
+  title: string;
+  description: string;
+  effect: CustomEffect;
+  stage: WorkStage | null;
+  amount: number | null;
+  points: number | null;
+  /** What the event will do, as the server enforces it. */
+  effect_text: string;
+  reason: string;
   model: string;
 }
 
@@ -452,6 +499,8 @@ export interface ScrumTeam {
   team_name: string;
   /** Items the team commits to in a sprint (US-29); null until the facilitator sets it. */
   capacity: number | null;
+  /** The team's own whiteboard; null: the session's board_url is used. */
+  board_url: string | null;
   /** The team's items of the current sprint. */
   items: SprintItem[];
   velocities: Velocity[];
@@ -467,7 +516,7 @@ export interface ScrumState {
   timer_seconds_left: number | null;
   paused: boolean;
   status: string;
-  /** Link to the team whiteboards where the teams build (Q9). */
+  /** The shared whiteboard (Q9): the fallback for teams without their own link. */
   board_url: string | null;
   backlog: BacklogItem[];
   teams: ScrumTeam[];

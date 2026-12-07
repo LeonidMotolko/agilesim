@@ -24,6 +24,8 @@ import { useAuth } from "../state/AuthContext";
 import type {
   Board,
   Card,
+  Dice,
+  GameEvent,
   MySurvey,
   SpendResult,
   StageCode,
@@ -213,6 +215,30 @@ export function lockReason(board: Board): string | null {
 }
 
 /**
+ * Why the die of a stage cannot be rolled today, or undefined when it can: an applied event of
+ * today skips the stage (own events with an effect). Names the event like the server does.
+ */
+export function noRollReason(
+  board: Board,
+  todaysEvents: GameEvent[],
+  stage: WorkStage,
+): string | undefined {
+  if (!board.no_roll_stages.includes(stage)) {
+    return undefined;
+  }
+  const event = todaysEvents.find(
+    (item) => item.effect === "skip_roll" && item.effect_stage === stage,
+  );
+  return event !== undefined ? `No roll today: ${event.title}` : "No roll today";
+}
+
+/** The toast after a roll: the face, and the points when today's rules or refactoring change them. */
+export function describeRoll(roll: Dice): string {
+  const face = `${stageLabel(roll.stage)} die: ${roll.value}`;
+  return roll.points === roll.value ? face : `${face} → ${pluralize(roll.points, "point")}`;
+}
+
+/**
  * The technical-debt event (US-14): on its day a team may give its whole Development roll to
  * refactoring; afterwards every Development roll gives one point more.
  */
@@ -366,9 +392,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
   const handleRoll = (stage: WorkStage): Promise<boolean> =>
     act(async () => {
       const roll = await api.rollDie(teamId, stage);
-      const bonus =
-        roll.points > roll.value ? ` (+1 after refactoring: ${roll.points} points)` : "";
-      return `${stageLabel(stage)} die: ${roll.value}${bonus}`;
+      return describeRoll(roll);
     });
 
   return (
@@ -414,6 +438,13 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
 
         <section className="panel" aria-label="Dice">
           <h2>Dice</h2>
+          {data.rules_today.length > 0 && !finished ? (
+            <ul className="day-rules" aria-label="Rules of today">
+              {data.rules_today.map((rule, index) => (
+                <li key={`${index}-${rule}`}>{rule}</li>
+              ))}
+            </ul>
+          ) : null}
           <ul className="dice-row">
             {WORK_STAGES.map((stage) => (
               <DieTray
@@ -421,6 +452,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
                 stage={stage}
                 die={data.dice.find((item) => item.stage === stage)}
                 disabled={action.busy || data.day === 0 || finished || locked !== null}
+                noRoll={finished ? undefined : noRollReason(data, todaysEvents, stage)}
                 onRoll={handleRoll}
               />
             ))}
@@ -574,7 +606,7 @@ export function SpendPanel({
     hint = "All dice go to the emergency card. Work on it first.";
   } else if (help && chosen !== undefined) {
     if (card.is_blocked) {
-      hint = "Card blocked: only Development points can unblock it.";
+      hint = `Card blocked: only ${stageLabel(card.stage)} points can unblock it.`;
     } else if (amount < HELP_MIN_POINTS) {
       hint = `Help from ${stageLabel(chosen.stage)} counts half, so it needs at least 2 points.`;
     } else {

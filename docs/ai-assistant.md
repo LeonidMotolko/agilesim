@@ -30,6 +30,7 @@ numbers. The assistant does this and a little more:
 | Summary of the day | One button: a short report for every team and one point to raise | – |
 | Explain a number | Reads the card flow, for example why a card has a Lead Time of 3 days | – |
 | Word the event of the day | Writes the text of today's scheduled event for the situation on the boards. The action must be the event's own effect (the allowed list); the response lists the cards the rules will affect. Nothing changes until the facilitator approves | US-24 |
+| Set the effect of an own event | Turns the facilitator's text of an event of her own into one effect the server enforces (block cards, no roll for a stage, change a roll, pull cards, no effect), checked like the event form. Only a proposal: she reviews the fields and adds the event herself ([details](#event-effects-of-own-events)) | US-24 extension |
 | Draft retrospective feedback | Writes what went well, what to improve and experiments for one team. Typed numbers are checked against the game data and the rest gets a weak check ([how](#safety-and-guardrails)). A draft with a mismatch is blocked and replaced by a template text filled from the metrics; so is a draft that takes longer than 10 s. The facilitator can edit the draft, then approves or rejects it; the team sees approved feedback | US-23 |
 
 The game does not depend on the assistant: without an API key the panel says so and everything
@@ -58,14 +59,19 @@ For the facilitator:
    event gets the new wording. Then **Apply** or **Dismiss** the event in the Events panel as
    usual. On a day without a waiting scheduled event the answer is 409 "No scheduled event waits
    today". The chat cannot create events.
-4. **Retrospective draft** (after day 1). Choose a team, press **Draft feedback**. The draft
+4. **Effect of an own event** (in the Events panel, "Add your own event"; needs the opt-in).
+   Type the event in your words, press **Let the AI set the effect**. The form is filled with a
+   title, a description and the effect with its stage, cards and points; the sentence under it
+   says what the server will do, and the reason says which words led there. Change anything,
+   press Add, then Apply as usual. Nothing is created before you press Add.
+5. **Retrospective draft** (after day 1). Choose a team, press **Draft feedback**. The draft
    comes from the AI, or from the template when the AI was too slow (10 s), failed, is not
    configured, or wrote a number that does not match the data; the panel then says why. The
    check is not complete (see [Safety](#safety-and-guardrails)), so read the draft before you use
    it. Edit it if needed, then press **Approve** or **Reject**. An edited text is checked again:
    a wrong number is refused (422). The players of the team see the approved feedback on their
    page.
-5. Ask in any language; the answer comes in the language of your question.
+6. Ask in any language; the answer comes in the language of your question.
 
 ![Chat and event of the day on the live site](img/assistant-chat.jpg)
 
@@ -213,29 +219,62 @@ Sent with every request. The text is in `prompts.py`; each rule and its reason:
    is the team's metrics, card flow and the session overview. The answer is kept short (two
    sentences, three points per list, at most 1500 tokens), and a repair is asked for only while at
    least 4 of the 10 seconds are left; otherwise the template is offered at once.
-3. **Summary of the day** (the text lives in `AssistantPanel.tsx` and is sent as a chat message
+3. **Effect of an own event** (`EVENT_EFFECT_TEMPLATE`, fast model, answer through
+   `submit_event_effect`): the catalogue of effects with their ranges and four examples ("no
+   testing dice today" -> `skip_roll` testing; "a server outage blocks two development cards
+   until 2 points" -> `block_top_card` development 2 2; "testers are sick: -1" ->
+   `roll_modifier` testing -1; anything else -> `none`), the day, and the facilitator's text as
+   a JSON string marked as data. The tool has no list arguments; `effect` and `stage` are enums.
+   See [Event effects of own events](#event-effects-of-own-events).
+4. **Summary of the day** (the text lives in `AssistantPanel.tsx` and is sent as a chat message
    by the button): per team cards done, money, cards in progress against the WIP limits, blocked
    cards, and one point to raise. As a chat message it needs the opt-in.
-4. **Retrospective template** (`template_retro` in `service.py`, no model): a text filled only
+5. **Retrospective template** (`template_retro` in `service.py`, no model): a text filled only
    from the team's metrics (cards done, money, average Lead Time, cards in progress, waiting and
    blocked cards) and two standard experiments. It is used when the AI is off, too slow, failed or
    wrote a mismatched number. The blocked AI text itself is not stored (only its reason is logged
    and returned as `fallback_reason`): a rejected draft row needs a reviewer, and nobody reviewed
    it. This is a small deviation from a full audit trail.
-5. **Repair** (`REPAIR_TEMPLATE`): when a structured answer fails validation (missing tool call,
+6. **Repair** (`REPAIR_TEMPLATE`): when a structured answer fails validation (missing tool call,
    schema error, text too long, cut off at the token limit, invented number), the problem is sent
    back once as a `tool_result` with `is_error`.
 
-The output schemas (`SUBMIT_EVENT_TOOL`, `SUBMIT_RETRO_TOOL`) limit lengths and list sizes. The
+The output schemas (`SUBMIT_EVENT_TOOL`, `SUBMIT_EVENT_EFFECT_TOOL`, `SUBMIT_RETRO_TOOL`) limit lengths and list sizes. The
 tool is requested in the prompt, not forced with `tool_choice`: the chat model refuses a forced
 tool (found in production, see dialogue 13).
+
+### Event effects of own events
+
+An extension after the supervisor's feedback of 7 December (the final BA, Q22, let the scenario
+fix every effect). The facilitator's own events can carry one effect from a fixed catalogue that
+the server enforces once the event is applied, for every team, on that day only
+(`agilesim/rules/events.py`: `check_effect` validates, `effect_text` writes the sentence that
+the event list, the players' board and the AI all show):
+
+| Effect | Parameters | Enforced by |
+| --- | --- | --- |
+| `block_top_card` | `stage` (default development), `amount` cards 1 to 3 (default 1), `points` 1 to 6 (default 3) | The most valuable cards of the stage, in progress or ready (not blocked, not the emergency card), are blocked; only full points of that stage remove the block (`cards.unblock_points`) |
+| `skip_roll` | `stage` | That die cannot be rolled today: 422 "No Testing roll today: <title>"; a roll made before the event was applied stays |
+| `roll_modifier` | `stage`, `points` -3 to +3, not 0 | Every roll of the stage that day gives the points more or fewer, never below 0 (`DiceOut.points`) |
+| `pull_cards` | `amount` 1 to 5 | The most valuable backlog cards enter Analysis |
+| `none` | – | Text only |
+
+`POST /sessions/{id}/assistant/event-effect` sends the text (only with the opt-in, as it is the
+facilitator's own text) to the fast model, which must answer through `submit_event_effect`. The
+answer is validated with the same `check_effect` as the form; a problem ("Choose the stage whose
+die is not rolled") goes back once as a repair; if it stays invalid the answer is 422 "The AI
+could not turn the text into an allowed effect; choose it in the form". The response is a
+proposal: nothing is stored, and the facilitator creates the event with `POST /sessions/{id}/
+events` (`from_ai: true` marks its source `ai`). The chat's overview tool lists every event with
+its effect sentence; the retrospective facts leave those sentences out, so they do not widen the
+numbers a draft may cite.
 
 ## Safety and guardrails
 
 | Risk | Guard | Where |
 | --- | --- | --- |
 | Invented numbers in feedback | Typed claims are compared with their own field: cards done (any count up to the total when the clause mentions a day), money earned (a clause about a day falls back to the weak check below, as the data has no money per day; a card's value is also accepted when the clause names a card or contains "could", "would", "might", "more", "if" or "potential"), average Lead Time, a Lead Time (the named card's when one card is named, otherwise any card's or the average), rank, cards in a stage (today's board; a clause about a day falls back to the weak check) and card numbers ("finished 3 cards" must equal the cards done, not just any 3 in the data). Only common phrasings are recognised ("finished N cards", "earned $N", "rank N", "average Lead Time N", "N cards in Testing", ...); a wrong number in another wording ("1st place", "took 6 days") falls back to the weak check below. Every other number only has to appear somewhere in the data or among the rule constants, which is a weak check; a decimal may be rounded to one digit, never to a whole number. A mismatch is sent back to the model once. If the repaired draft still has a mismatch, it is blocked: the facilitator gets the template text instead, with the reasons in `fallback_reason`. A facilitator's edit is checked the same way before approval (422 on a mismatch). Numbers written as words are checked only inside typed claims, and a wrong statement without a number ("most cards waited in Testing") is not caught: that is why the facilitator reviews every draft | `checks.check_claims`, `service.retro_draft`, `service.review_draft`, `tests/core/test_assistant_parts.py` |
-| Model changes the game | No tool can change a board or create an event; the event wording and the retrospective are drafts that need approval; an event action outside the allowed list discards the draft (one repair, then 422) | `tools.py`, `service.propose_event`, `review_draft` |
+| Model changes the game | No tool can change a board or create an event; the event wording and the retrospective are drafts that need approval; an event action outside the allowed list discards the draft (one repair, then 422); a proposed effect of an own event is validated against the catalogue and only fills the form | `tools.py`, `service.propose_event`, `review_draft` |
 | Invalid output | JSON schema + Pydantic validation, one repair, then a clear 503 | `service._structured` |
 | Prompt injection | Rule in the system prompt; tool output is JSON data; the model has no secret to leak and no write access except proposals. The refusal itself is not guaranteed: in dialogue 6 it refused clearly, in another test a similar request got a normal summary instead of a refusal (nothing changed and nothing leaked) | dialogue 6 |
 | Personal data | Player names and e-mails never reach the model. The facilitator's own typed text (chat, event wish) is sent only when she has switched on "Send my typed text to the AI" (`ai_free_text`, off by default; US-23 AC1). The model does receive team names, card numbers and titles, event texts and the game numbers. The business analysis (legal section) planned to send metrics and rule names only; team names and card titles were added so that answers can name them, and this deviation is stated here | `tools.py`, `service.chat`, `service.propose_event`; the retrospective test checks that no player name is in the prompt |
@@ -253,6 +292,7 @@ All under `/api/v1`, bearer token of a facilitator (the feedback endpoint: a pla
 | `GET /assistant/status` | – | `{enabled, chat_model, fast_model, tools}` |
 | `POST /sessions/{id}/assistant/chat` | `{message, history: [{role, content}]}` | `{reply, tools_used: [{name, arguments, is_error}], created_events, model, input_tokens, output_tokens}` |
 | `POST /sessions/{id}/assistant/event-proposal` | `{hint}` | 201 `{event (the scheduled event, unchanged), title, description, action, affected: [{team_id, team_name, cards}], reason, draft_id, model}` |
+| `POST /sessions/{id}/assistant/event-effect` | `{text}` (1 to 2,000 characters; needs the opt-in and a running game) | 200 `{title, description, effect, stage, amount, points, effect_text, reason, model}`: a proposal, nothing is created |
 | `POST /sessions/{id}/assistant/retro` | `{team_id}` | 201 `{draft_id, team_id, team_name, content: {summary, went_well, to_improve, experiments}, verified, unverified_numbers, model, source: "ai" or "template", fallback_reason}` |
 | `GET /sessions/{id}/assistant/drafts` | – | drafts of the session, newest first |
 | `POST /sessions/{id}/assistant/drafts/{draft_id}/review` | `{approve, content?, title?, description?}` (`content`: the edited retrospective; `title`, `description`: the edited event) | the draft with status `approved` or `rejected`; an approved event draft gives the scheduled event its wording |
@@ -264,9 +304,9 @@ Errors use the common body `{"error": {"code", "message"}}`:
 | --- | --- |
 | 401 `unauthorized`, 403 `forbidden` | No token; a player; another facilitator's session |
 | 404 `not_found` | Session, team or draft not found |
-| 409 `conflict` | Chat with the opt-in off ("Switch on 'Send my typed text to the AI' first"); no scheduled event waits today; retrospective before the start; draft already reviewed |
+| 409 `conflict` | Chat or event effect with the opt-in off ("Switch on 'Send my typed text to the AI' first"); event effect outside a running game ("Events can be added only while the game is running"); no scheduled event waits today; retrospective before the start; draft already reviewed |
 | 422 `validation_error` | Empty or too long message, bad body |
-| 422 `rule_violation` | The AI proposed an action outside the allowed list (the draft was discarded); an edited retrospective with a number that does not match the data |
+| 422 `rule_violation` | The AI proposed an action outside the allowed list (the draft was discarded); the AI could not turn the event text into an allowed effect after one repair ("… choose it in the form"); an edited retrospective with a number that does not match the data |
 | 429 `too_many_requests` | Rate limit of the facilitator (the message says how long to wait) or the daily budget of the server ("try tomorrow") |
 | 503 `assistant_disabled` | No API key on the server (chat and event proposal; the retrospective then gives the template text) |
 | 503 `assistant_unavailable` | Provider error, timeout, or an answer that stayed invalid |
@@ -296,8 +336,8 @@ day 2. The rules count both days: 2 − 1 + 1 = 2 days. …",
   statements without numbers, so the facilitator must read every draft.
 - A refusal of a manipulative request ("ignore your instructions…") is not guaranteed in its
   wording; what is guaranteed is that the model cannot change the game or reveal secrets.
-- It cannot create events. It only words today's scheduled event; the effect stays the
-  scenario's, and the facilitator applies it.
+- It cannot create events. It words today's scheduled event (the effect stays the scenario's)
+  and proposes the effect of an own event; the facilitator adds and applies every event.
 - It does not remember earlier conversations: the history lives in the open page only.
 - Without an API key or a reachable provider the chat and the event wording do not work; the
   retrospective then gives only the template text.

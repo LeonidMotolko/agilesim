@@ -119,7 +119,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `forbid_modification()` + triggers `*_append_only` | `card_movements`, `dice_rolls` and `point_spends` reject direct UPDATE and DELETE. Cascades (deleting a session) and the anonymising `SET NULL` still work because they arrive from a foreign-key trigger one level deeper (`pg_trigger_depth()`). |
 | `apply_card_movement()` + trigger `card_movements_apply` | After a log row is inserted, moves the card to the logged position; refuses a move whose source position is stale. A row without a source stage (a card entering the board directly, such as the emergency card) is accepted only as the card's first movement. |
 | `set_updated_at()` + triggers `*_set_updated_at` | Maintains `updated_at` on `facilitators`, `game_sessions`, `cards`. |
-| sequence `state_version_seq` + triggers (0013) | Set `teams.state_version` when a card of the team is updated, a log row, die roll or point spend is inserted, or `refactored_on_day` changes; set `game_sessions.state_version` on any update of the session, a new or changed event, a participant joining, changing or leaving, and a new team. `GET /sessions/{id}/version` and `GET /teams/{id}/version` read these numbers; the browser polls them every second and reloads only when they change. |
+| sequence `state_version_seq` + triggers (0013) | Set `teams.state_version` when a card of the team is updated, a log row, die roll or point spend is inserted, or `refactored_on_day` changes (and `capacity` in 0014, `board_url` in 0015); set `game_sessions.state_version` on any update of the session, a new or changed event, a participant joining, changing or leaving, and a new team. `GET /sessions/{id}/version` and `GET /teams/{id}/version` read these numbers; the browser polls them every second and reloads only when they change. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
@@ -215,6 +215,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0012` | `teams.refactored_on_day`: the technical-debt refactoring (US-14) |
 | `0013` | Start board (`scenario_cards.start_stage_code`, `start_state`; Q20); session settings `emergency_penalty` (US-13), `dev_bonus_capped` (US-14), `ai_free_text` (US-23), `wip_switched_on_day` (US-15); `state_version` on `game_sessions` and `teams` with the sequence `state_version_seq` and its triggers (live updates within 2 s, US-04/US-21); known card values of the logging table; demo sessions removed from databases that got them with the old catalogue loader |
 | `0014` | LegoScrum, simplified phase 2: the `legoscrum` scenario; `game_sessions.sprint_count`, `current_sprint`, `sprint_phase`, `board_url`; `teams.capacity`; tables `backlog_items` and `sprint_items` with version triggers (US-26, US-29 to US-31) |
+| `0015` | Extension after the supervisor's feedback (not a BA story): enforceable effects of the facilitator's own events (`game_events.effect`, `effect_stage`, `effect_amount`, `effect_points` with their CHECK constraints), `cards.unblock_points` (points that remove a block), per-team whiteboard links (`teams.board_url` with the trigger `teams_board_url_version`) |
 
 ```bash
 cd backend
@@ -336,8 +337,8 @@ An event card of a scenario.
 | `day` | smallint | NN, `>= 1` |
 | `title` | varchar(120) | NN |
 | `description` | text | NN, text shown to the facilitator |
-| `effect` | varchar(14) | NN, `none`, `pull_cards`, `block_top_card`, `dev_roll_bonus`, `emergency_card` |
-| `effect_amount` | smallint | `>= 0`, size of the effect (cards to pull, points to unblock, bonus) |
+| `effect` | varchar(14) | NN, `none`, `pull_cards`, `block_top_card`, `dev_roll_bonus`, `emergency_card` (`skip_roll` and `roll_modifier` exist only for the facilitator's own events, see `game_events.effect`) |
+| `effect_amount` | smallint | `>= 0`, size of the effect (cards to pull, points to unblock, bonus). The rule engine reads `block_top_card` as one card in Development, unblocked by 3 Development points (`agilesim/rules/events.py`, `template_params`) |
 | `effect_card_numbers` | smallint[] | Cards a `pull_cards` event pulls, in order, if still in the backlog; NULL: the `effect_amount` most valuable ones (0008; Marketing push: 107, 108, 106) |
 
 ### `facilitators`
@@ -402,6 +403,7 @@ WIP limit of one stage in one session (overrides the scenario default).
 | `refactored_on_day` | smallint | CHECK `>= 1`: the day the team spent its whole Development roll on refactoring (technical debt, US-14); later Development rolls give one point more. NULL: no refactoring (0012) |
 | `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by triggers when a card of the team moves, a die is rolled, points are spent, a card is blocked or the team refactors (0013) |
 | `capacity` | smallint | CHECK `>= 1`: how many items a LegoScrum team commits to in a sprint (US-29); NULL for Startup Flow (0014) |
+| `board_url` | varchar(500) | The LegoScrum team's own whiteboard (`https://` only, checked by the API); NULL: the session's `board_url` is used. A change gives the team a new `state_version` (trigger `teams_board_url_version`; 0015) |
 
 ### `backlog_items`
 An item of a LegoScrum product backlog, written by the facilitator as Product Owner (0014).
@@ -454,7 +456,8 @@ A team's copy of a scenario card and its current position.
 | `stage_id` | uuid | FK `scenario_stages`, restrict; current column |
 | `stage_state` | varchar(11) | `in_progress` or `ready`; null in Backlog and Done (set by the application, not checked) |
 | `is_blocked` | boolean | NN, default false |
-| `updated_at` | timestamptz | NN, set by trigger |
+| `updated_at` | timestamptz | NN, set by trigger; for a blocked card the moment the block started (points spent since then count towards unblocking) |
+| `unblock_points` | smallint | CHECK 1 to 6: points of the card's own stage that remove its block, set by the blocking event; NULL: 3, the scenario's rule (0015) |
 
 ### `card_work`
 | Column | Type | Notes |
@@ -479,6 +482,10 @@ An event in one session: from the scenario, drafted by the AI, or entered by han
 | `confirmed_by` | uuid | FK `facilitators`, set null |
 | `confirmed_at`, `applied_at` | timestamptz | See `status` |
 | `created_at` | timestamptz | NN, default now |
+| `effect` | varchar(14) | The enforced effect of an event the facilitator added herself: `none`, `block_top_card`, `skip_roll`, `roll_modifier` or `pull_cards` (CHECK); NULL for scenario events, which take the effect from `scenario_events` (CHECK `source <> 'template' OR effect IS NULL`), and for own events added before 0015 |
+| `effect_stage` | varchar(32) | CHECK `analysis`, `development` or `testing`: the stage of a block, a skipped roll or a roll modifier; required for `skip_roll` and `roll_modifier` (CHECK) (0015) |
+| `effect_amount` | smallint | CHECK 1 to 5: number of cards to block (the API allows 1 to 3) or to pull (0015) |
+| `effect_points` | smallint | CHECK -6 to 6: points that unblock each blocked card (the API allows 1 to 6) or the change of every roll of the stage on the event's day (the API allows -3 to +3, not 0) (0015) |
 
 ### `survey_responses`
 The confidence survey before and after the game (US-25; written by `POST /participants/me/survey`).

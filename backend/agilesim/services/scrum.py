@@ -177,6 +177,7 @@ class ScrumService:
                     team_id=team.id,
                     team_name=team.name,
                     capacity=team.capacity,
+                    board_url=team.board_url,
                     items=[self._sprint_item_out(row, by_id[row.item_id]) for row in current_rows],
                     velocities=velocities,
                 )
@@ -282,6 +283,16 @@ class ScrumService:
         game = self._owned(session_id, facilitator_id, lock=True)
         game.board_url = board_url
         self._session.commit()
+
+    def set_team_board_url(
+        self, team_id: uuid.UUID, facilitator_id: uuid.UUID, board_url: str | None
+    ) -> GameSession:
+        """The team's own whiteboard (after the supervisor's feedback); the session's link
+        stays the shared fallback."""
+        team, game = self._owned_team(team_id, facilitator_id)
+        team.board_url = board_url
+        self._session.commit()
+        return game
 
     # ------------------------------------------------------------------ sprints
 

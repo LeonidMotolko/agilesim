@@ -1,6 +1,7 @@
 """Declarative base, constraint naming convention and column helpers."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 
@@ -55,5 +56,10 @@ def enum_type(enum_cls: type[StrEnum]) -> sa.Enum:
 
 def enum_check(column: str, enum_cls: type[StrEnum]) -> sa.CheckConstraint:
     """CHECK constraint restricting ``column`` to the values of ``enum_cls``."""
-    values = ", ".join(f"'{member.value}'" for member in enum_cls)
+    return members_check(column, list(enum_cls))
+
+
+def members_check(column: str, members: Sequence[StrEnum]) -> sa.CheckConstraint:
+    """CHECK constraint restricting ``column`` to some values of an enum, in this order."""
+    values = ", ".join(f"'{member.value}'" for member in members)
     return sa.CheckConstraint(f"{column} IN ({values})", name=f"{column}_valid")

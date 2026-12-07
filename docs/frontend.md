@@ -5,11 +5,13 @@ the **facilitator**, who creates a game session and runs it day by day, and the 
 who joins a team with a six-character join code and plays the Startup Flow Kanban game. A session
 can also be a simplified **LegoScrum** game (phase 2): sprints with timed phases, a product
 backlog, sprint planning up to a capacity, a review and the velocity (see
-[LegoScrum](#legoscrum-phase-2)).
+[LegoScrum](#legoscrum-phase-2)). Since the supervisor's feedback on 7 December the facilitator
+can also add own events with an effect the server enforces, set by hand or by the AI (see
+[Own events with an effect](#own-events-with-an-effect)).
 
 Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 [Routes](#routes) · [State](#state-management) · [API client](#api-client) ·
-[User flows](#user-flows) · [LegoScrum](#legoscrum-phase-2) · [Errors and loading](#errors-and-loading-states) ·
+[User flows](#user-flows) · [Own events](#own-events-with-an-effect) · [LegoScrum](#legoscrum-phase-2) · [Errors and loading](#errors-and-loading-states) ·
 [Quality tools](#quality-tools) · [Tests](#tests) · [Folder structure](#folder-structure)
 
 ## Stack and why
@@ -17,7 +19,7 @@ Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 | Choice | Why |
 | --- | --- |
 | **React 19** with function components and hooks | Component model fits the board (columns, cards, dice, panels). Hooks give reusable behaviour (`useAsync`, `useAction`) without a class hierarchy. The author knows it best, which lowers risk in a one-person project. |
-| **TypeScript** (strict) | The API has 68 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
+| **TypeScript** (strict) | The API has 70 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
 | **Vite 7** | Fast dev server with a built-in proxy for `/api` (no CORS in development), production build in seconds. |
 | **React Router 7** | Declarative routes, nested layouts and route guards (`RequireAuth`) with the standard library of the React ecosystem. |
 | **Context + hooks, no Redux** | The only global state is "who is signed in". Everything else is data of one page and is loaded where it is shown. Redux would add code without removing any. See [State](#state-management). |
@@ -145,13 +147,14 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
 | `startGame`, `nextDay`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/next-day` (`dismiss_event_ids`: only the events the facilitator saw are dismissed), `…/wip-limits`, `GET …/results` |
 | `mySurvey`, `answerSurvey`, `surveyResults`, `exportSurvey` | `GET/POST /participants/me/survey`, `GET /sessions/{id}/survey`, `…/survey.csv` (US-25) |
-| `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events`, `…/events/{id}/apply`, `…/dismiss` |
+| `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events` (an own event: title, text, `effect`, `stage`, `amount`, `points`, `from_ai`; every event carries `effect_text`), `…/events/{id}/apply`, `…/dismiss` |
 | `board`, `flow`, `teamFeedback` | `GET /teams/{id}/board`, `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback) |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend` (`help: true` for help to another stage), `…/cards/{card}/move` |
 | `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal`, `…/retro`, `…/drafts/{draft}/review` (with the edited text) ([ai-assistant.md](ai-assistant.md)) |
+| `eventEffect` | `POST /sessions/{id}/assistant/event-effect` (`text`): the AI's effect for an own event, a proposal only; needs the opt-in (409 otherwise) |
 | `scrumState` | `GET /sessions/{id}/scrum`: sprint, phase, timer, product backlog, sprint backlogs, velocities (facilitator and players of the session) |
 | `addBacklogItem`, `updateBacklogItem`, `deleteBacklogItem` | `POST /sessions/{id}/scrum/backlog`, `PATCH …/backlog/{item}` (title, story points, priority), `DELETE …/backlog/{item}` (never in a sprint) |
-| `setBoardUrl`, `setCapacity` | `PUT /sessions/{id}/scrum/board-url` (https only, Q9), `PUT /teams/{tid}/capacity` (US-29) |
+| `setBoardUrl`, `setTeamBoardUrl`, `setCapacity` | `PUT /sessions/{id}/scrum/board-url` (the shared link, https only, Q9), `PUT /teams/{tid}/board-url` (a team's own link; null removes it), `PUT /teams/{tid}/capacity` (US-29) |
 | `startScrum`, `nextPhase` | `POST /sessions/{id}/scrum/start` (sprint 1, planning), `POST …/scrum/next-phase` (next phase, next sprint or the end; starts the phase timer, US-31) |
 | `planItem`, `unplanItem`, `reviewItem` | `POST /teams/{tid}/sprint-items` ("Capacity N reached"), `DELETE /teams/{tid}/sprint-items/{item}` (during planning), `POST /sessions/{id}/scrum/review/{sprint_item}` (accept or reject with a note) |
 | `adminFacilitators`, `setFacilitatorActive`, `adminSessions`, `adminParticipants`, `deleteParticipant`, `deleteSession` | `GET /admin/facilitators`, `PUT …/{id}/active`, `GET /admin/sessions`, `GET /admin/sessions/{id}/participants`, `DELETE /admin/participants/{id}`, `DELETE /admin/sessions/{id}` (US-28) |
@@ -178,6 +181,7 @@ flowchart LR
     D -->|put waiting players into teams| D
     D -->|Start game| E[Day 1: start board, five cards pulled]
     E -->|step bar: confirm the event of the day| E
+    E -->|add an own event with an effect, apply it| E
     E -->|day 4 or 5: switch on the WIP limits| E
     E -->|pause / resume, timer, correction| E
     E -->|dashboard of all teams, one team's board| E
@@ -210,11 +214,39 @@ flowchart LR
 
 While the event of the day waits or the game is paused, the player's dice, spend, move and
 refactor controls are disabled with the reason (`event_waiting`, `paused` in the board). On day 7
-a banner says "All dice go to the emergency card" (`emergency_open`).
+a banner says "All dice go to the emergency card" (`emergency_open`). Today's rules of applied
+own events ("The Testing die is not rolled today", "Testing rolls give 1 point fewer today",
+`rules_today`) are listed above the dice; the die of a stage in `no_roll_stages` is disabled and
+says "No roll today: <event title>". A roll toast shows the points when they differ from the face
+("Testing die: 4 → 3 points").
 
 The server enforces all game rules (WIP limits, one roll per stage per day, help gives half
 points). The UI only disables controls that cannot work and shows the server's reason as a
 message when it refuses an action.
+
+## Own events with an effect
+
+An extension after the supervisor's feedback on 7 December (the final BA, Q22, had the scenario
+fix the events). The facilitator adds an own event in the Events panel; the server checks the
+parameters, enforces the effect for every team on the event's day and explains every event in
+one sentence (`effect_text`).
+
+| Part | What it does |
+| --- | --- |
+| `EventsPanel` list | Every event shows its `effect_text` ("Blocks the 1 most valuable card in Development of every team until 3 Development points are spent on it", "No effect on the boards"), plus "effect set with the AI" for an event added from the AI's proposal. Apply and Dismiss as before |
+| `EventsPanel` form "Add your own event" | Title, "What happens", an "Effect" select (No effect, Block cards, No roll for a stage, Change a roll, Pull cards) and only the matching fields: "Stage" (Analysis, Development, Testing), "Number of cards" (1-3 to block, 1-5 to pull), "Points to unblock" (1-6) or "Points per roll" (-3 to +3, not 0). Choosing an effect fills the server's defaults (block: Development, 1 card, 3 points). `effectProblem()` checks the fields before the request with the server's own messages ("Choose the stage whose die is not rolled", "Pull 1 to 5 cards", …); a refusal of the server is shown in the form |
+| "Let the AI set the effect" | Shown when the assistant is enabled on the server (`GET /assistant/status`); usable only with the session's opt-in `ai_free_text` on, otherwise disabled with the hint to switch on "Send my typed text to the AI" in the AI assistant panel. Sends the typed title and text to `eventEffect`, fills every field from the proposal and shows its `effect_text` and reason. The facilitator can change everything; "Add event" then sends `from_ai: true`. Errors use the assistant's wording (`assistantErrorText`) |
+| `PlayPage` (player) | `rules_today` above the dice; `DieTray` takes `noRoll` (the reason): the die is disabled and the reason replaces "Press to roll" (`aria-describedby`); `noRollReason()` names the event; the spend hint for a blocked card names the card's own stage |
+
+```mermaid
+flowchart LR
+    A[Type title and text] -->|choose the effect by hand| C[Form with effect fields]
+    A -->|Let the AI set the effect, opt-in on| B[AI proposal: effect, sentence, reason]
+    B --> C
+    C -->|Add event| D[Event in the list with its sentence]
+    D -->|Apply on its day| E[Server enforces it for every team]
+    E --> F[Players: rules near the dice, a skipped die locked]
+```
 
 ## LegoScrum (phase 2)
 
@@ -228,13 +260,13 @@ when a sprint's velocity is shown (from its review on).
 | --- | --- |
 | `ScrumSessionView` (page part) | The facilitator's LegoScrum page: phase bar, "Start sprint 1" with a checklist of what is missing (a team, a capacity for every team, a backlog), "Next phase: …" / "Next sprint: …" / "Finish the game", pause, restart of the phase timer, and the panels below. No events, rounds, results, export, dashboard, team boards or assistant. |
 | `ScrumPhaseBar`, `PhaseTimer` | Sprint N of M, the four phases with the current one, the phase length and its countdown. At zero: "Time is up" in red, an `aria-live="assertive"` message and a short Web Audio tone once (silent where the browser refuses it) (US-31). |
-| `ScrumTeamsPanel` | Add teams (lobby) and set each team's capacity (1 to 50) |
-| `BoardLinkPanel`, `BoardLink` | The https link to the team whiteboard; players get an "Open the team whiteboard" link (new tab, `noopener`) |
+| `ScrumTeamsPanel` | Add teams (lobby) and set each team's capacity (1 to 50); each team's own whiteboard link (https, checked like the shared one) with Save, Remove and an "Open" link, or "Uses the shared whiteboard" |
+| `BoardLinkPanel`, `BoardLink` | "Shared whiteboard (fallback)": the session's https link for teams without their own; `BoardLink` opens a board in a new tab (`noopener`); `teamBoardUrl()` picks the team's link, else the shared one |
 | `BacklogEditor` | Product backlog: add an item (title, 1 to 12 story points), change an estimate, move up or down (swaps priorities), delete an item that was never in a sprint; read-only outside the lobby and planning |
 | `SprintPlanningPanel` | Per team: the items of the sprint ("2 of 4 items, 8 points"), an open item to add, "Remove"; the server's "Capacity N reached" is shown in the team's box. Read-only while sprinting. |
-| `SprintReviewPanel` | Per item: optional note, "Accept", "Reject", status badge, accepted points so far; read-only in the retrospective |
+| `SprintReviewPanel` | Per team: its whiteboard link (else the shared one) next to its items; per item: optional note, "Accept", "Reject", status badge, accepted points so far; read-only in the retrospective |
 | `VelocityPanel` | Table per team and sprint (planned points, velocity, accepted items, review notes) and CSS bars (velocity against planned points), no chart library |
-| `ScrumPlay` (player) | Sprint and phase with the countdown and a one-line hint per phase, the team's sprint backlog with review results, the velocities of all teams, the product backlog, the whiteboard link, the survey ("How confident are you in Scrum?") |
+| `ScrumPlay` (player) | Sprint and phase with the countdown and a one-line hint per phase, the team's sprint backlog with review results, the velocities of all teams, the product backlog, the team's own whiteboard link (else the shared one), the survey ("How confident are you in Scrum?") |
 
 Live updates work as for Startup Flow: the facilitator's page polls `GET /sessions/{id}/version`,
 the player's page `GET /teams/{id}/version` (it includes the session's version), and
@@ -243,7 +275,7 @@ the player's page `GET /teams/{id}/version` (it includes the session's version),
 ```mermaid
 flowchart LR
     A[Sessions list] -->|Game: LegoScrum, sprints| B[Session page: lobby]
-    B -->|backlog items, teams, capacities, whiteboard link| B
+    B -->|backlog items, teams, capacities, whiteboard links| B
     B -->|Start sprint 1| C[Planning: items into each team's sprint]
     C -->|Next phase| D[Sprinting: teams build on the whiteboard]
     D -->|Next phase| E[Review: accept or reject, notes]
@@ -301,8 +333,10 @@ unhandled UI errors).
 Unit and component tests (Vitest + Testing Library) sit next to the code, `*.test.ts(x)`:
 HTTP client (`http.test.ts`), error texts, validation, table sort and filter, `useAsync`,
 `Toasts`, `Dice`, `BoardView`, `SortableTable`, `LoginPage`, `PlayPage` helpers, `ApiStatus`,
-`AssistantPanel`, `CloseDayCheck`, `DayTimer`, `ParticipantsPanel`, `RoundsPanel`, `StepBar`,
-`TeamBoardViewer` and `App`. LegoScrum: `scrum.test.ts`, `PhaseTimer` (with `ScrumPhaseBar`),
+`AssistantPanel`, `CloseDayCheck`, `DayTimer`, `EventsPanel` (effect fields per effect, the
+server's messages, the AI fill and the opt-in hint, `effect_text`), `ParticipantsPanel`,
+`RoundsPanel`, `StepBar`, `TeamBoardViewer` and `App`; `PlayPage` and `Dice` also cover today's
+rules and the locked die. LegoScrum: `scrum.test.ts`, `PhaseTimer` (with `ScrumPhaseBar`),
 `BacklogEditor`, `ScrumTeamsPanel`, `SprintPlanningPanel`, `SprintReviewPanel`, `VelocityPanel`,
 `BoardLinkPanel`, `ScrumSessionView`, `ScrumPlay`, plus LegoScrum cases in `SessionsPage` and
 `PlayPage`; their shared test data is in `src/testing/scrumFixtures.ts`. The current list and count are in the latest `frontend` CI run.

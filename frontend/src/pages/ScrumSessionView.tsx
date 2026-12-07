@@ -188,6 +188,7 @@ export function ScrumSessionView({
           sessionId={game.id}
           sprint={sprint}
           teams={state.teams}
+          boardUrl={state.board_url}
           editable={state.phase === "review"}
           onChanged={reload}
         />

@@ -70,7 +70,9 @@ Lead Time.
 
 The event "Integration error" (day 3) blocks the most valuable card in Development of every
 team. A blocked card cannot receive points for its normal work. To remove the block the team
-spends 3 Development points on it; only Development points can unblock a card.
+spends 3 Development points on it; only Development points can unblock a card. A block from the
+facilitator's own event can hit another stage and name other points: then only points of the
+card's own stage unblock it.
 While a card is blocked it still occupies a place in Development and its Lead Time keeps
 growing.
 
@@ -103,8 +105,21 @@ applied, a team that has rolled its Development die and spent nothing of it may 
 roll on refactoring (the "Refactor" button): no card gets those points, and every later
 Development roll of that team gives one point more (a 3 counts as 4, a 6 as 7; if the session
 caps the bonus, a 6 stays 6). Day 7 "Critical bug": the emergency card enters. The facilitator
-can add own events; they have no automatic effect. The AI assistant does not create events: it
-can only word the scheduled event of the day, and the effect stays the scenario's.
+can also add own events with an effect (see "Own events with an effect"). The AI assistant does
+not create events: it words the scheduled event of the day, whose effect stays the scenario's.
+
+## Own events with an effect
+
+Besides the scenario's events the facilitator can add an event of her own for the current day in
+"Add your own event" and choose what it does; the server enforces it once she applies it, for
+every team. Block cards: the most valuable cards of a chosen stage, in progress or ready (1 to 3 cards), are
+blocked until 1 to 6 points of that stage are spent on each. No roll for a stage: that die cannot
+be rolled for the rest of the day ("No Testing roll today"). Change a roll: every roll of a stage
+gives 1 to 3 points more or fewer that day, never below 0. Pull cards: the 1 to 5 most valuable
+backlog cards enter Analysis. No effect: the event only informs. Every event shows a sentence of
+what it does, and the players' board lists today's dice rules. With the opt-in for typed text,
+"Let the AI set the effect" turns her text into one of these effects; she checks the fields
+before she adds the event.
 
 ## Event of the day comes before the dice
 

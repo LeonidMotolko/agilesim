@@ -2177,3 +2177,85 @@ button.danger {
 .board-link {
   text-align: center;
 }
+
+/* ------------------------------------------------------------------ own events with an effect */
+
+.event-effect {
+  margin-top: 0.2rem;
+}
+
+.event-form select {
+  max-width: 100%;
+}
+
+.event-form .hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.event-ai {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.9rem;
+  padding: 0.7rem 0.9rem;
+  border-left: 4px solid var(--analysis);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.event-ai > button {
+  justify-self: start;
+}
+
+.event-ai .assistant-result {
+  margin-top: 0.2rem;
+  background: var(--surface);
+}
+
+.event-ai .assistant-result p {
+  margin: 0.2rem 0;
+}
+
+/* today's rules on the player's desk: a stage without a roll, a changed roll */
+.day-rules {
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.8rem 0.5rem 1.6rem;
+  border-left: 4px solid var(--testing);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  font-size: 0.9rem;
+}
+
+.die-no-roll {
+  color: var(--danger);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* per-team whiteboard links (LegoScrum) */
+.team-link-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.team-link-form label {
+  font-weight: 600;
+}
+
+.team-link-form input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.team-link-open {
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.team-plan .team-link-open {
+  display: inline-block;
+  margin-bottom: 0.3rem;
+}

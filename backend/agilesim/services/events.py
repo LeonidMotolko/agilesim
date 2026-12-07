@@ -1,4 +1,5 @@
-"""Scenario events: proposed on their day, applied by the facilitator, with their effect."""
+"""Events: the scenario's proposed on their day, the facilitator's own added by her; applied by
+the facilitator, with their effect (agilesim.rules.events describes and checks the effects)."""
 
 import uuid
 from datetime import UTC, datetime
@@ -28,8 +29,28 @@ from agilesim.repositories.sessions import (
     SessionRepository,
     TeamRepository,
 )
+from agilesim.rules.events import (
+    EffectError,
+    EffectParams,
+    check_effect,
+    effect_text,
+    template_params,
+)
 from agilesim.schemas.game import EventCreate, EventOut
 from agilesim.services.board import Layout, build_layout, log_move
+
+
+def event_params(event: GameEvent, template: ScenarioEvent | None) -> EffectParams | None:
+    """The effect of an event: its own columns for the facilitator's events, the catalogue's
+    rules for a scenario event; None for an own event added before effects existed."""
+    effect = event.effect
+    if effect is not None:
+        return EffectParams(effect, event.effect_stage, event.effect_amount, event.effect_points)
+    if template is not None:
+        return template_params(
+            template.effect, template.effect_amount, template.effect_card_numbers
+        )
+    return None
 
 
 def propose_events(session: Session, game: GameSession, day: int) -> None:
@@ -77,16 +98,25 @@ class EventService:
     def create_manual(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: EventCreate
     ) -> EventOut:
-        """An event the facilitator invents on the spot; it has no mechanical effect."""
+        """An event the facilitator invents on the spot, with an effect the server enforces
+        once she applies it (an extension after the supervisor's feedback)."""
         game = self._owned_running(session_id, facilitator_id)
+        try:
+            params = check_effect(body.effect, body.stage, body.amount, body.points)
+        except EffectError as exc:
+            raise RuleViolationError(str(exc)) from exc
         event = self._events.add(
             session_id=game.id,
             scenario_event_id=None,
             day=game.current_day,
             title=body.title,
             description=body.description,
-            source=EventSource.MANUAL,
+            source=EventSource.AI if body.from_ai else EventSource.MANUAL,
             status=EventStatus.PROPOSED,
+            effect=params.effect,
+            effect_stage=params.stage,
+            effect_amount=params.amount,
+            effect_points=params.points,
         )
         self._session.commit()
         return self._out(event, None)
@@ -101,8 +131,9 @@ class EventService:
             # start on day 5) would break the rules on a later day; it can only be dismissed.
             raise ConflictError(f"This event was for day {event.day}; it can only be dismissed now")
         try:
-            if template is not None:
-                self._run_effect(game, template)
+            params = event_params(event, template)
+            if params is not None:
+                self._run_effect(game, params)
             now = datetime.now(UTC)
             event.status = EventStatus.APPLIED
             event.confirmed_by = facilitator_id
@@ -134,23 +165,25 @@ class EventService:
         the allowed list for the AI's wording of the event (US-24)."""
         layout = build_layout(self._repo, game)
         backlog = layout.by_code[STAGE_BACKLOG]
-        development = layout.by_code[STAGE_DEVELOPMENT]
+        params = template_params(
+            template.effect, template.effect_amount, template.effect_card_numbers
+        )
         emergency = self._repo.emergency_scenario_card(game.scenario_id)
         result: list[tuple[Team, list[int]]] = []
         for team in self._teams.list_for_session(game.id):
             numbers: list[int] = []
-            match template.effect:
+            match params.effect:
                 case EventEffect.PULL_CARDS:
                     waiting = self._repo.backlog_cards(team.id, backlog.id)
-                    if template.effect_card_numbers:
+                    if params.cards:
                         present = {scenario_card.number for _, scenario_card in waiting}
-                        numbers = [n for n in template.effect_card_numbers if n in present]
+                        numbers = [n for n in params.cards if n in present]
                     else:
-                        numbers = [sc.number for _, sc in waiting[: template.effect_amount or 0]]
+                        numbers = [sc.number for _, sc in waiting[: params.amount or 0]]
                 case EventEffect.BLOCK_TOP_CARD:
-                    card = self._repo.top_card_in_stage(team.id, development.id)
-                    found = self._repo.get_card(team.id, card.id) if card is not None else None
-                    numbers = [found[1].number] if found is not None else []
+                    stage = layout.by_code[params.stage or STAGE_DEVELOPMENT]
+                    blocked = self._repo.top_cards_in_stage(team.id, stage.id, params.amount or 1)
+                    numbers = [scenario_card.number for _, scenario_card in blocked]
                 case EventEffect.EMERGENCY_CARD:
                     numbers = [emergency.number] if emergency is not None else []
                 case _:
@@ -160,44 +193,45 @@ class EventService:
 
     # ------------------------------------------------------------------ effects
 
-    def _run_effect(self, game: GameSession, template: ScenarioEvent) -> None:
+    def _run_effect(self, game: GameSession, params: EffectParams) -> None:
         layout = build_layout(self._repo, game)
-        match template.effect:
+        match params.effect:
             case EventEffect.PULL_CARDS:
-                self._pull_cards(game, layout, template)
+                self._pull_cards(game, layout, params)
             case EventEffect.BLOCK_TOP_CARD:
-                self._block_top_card(game, layout)
+                self._block_cards(game, layout, params)
             case EventEffect.EMERGENCY_CARD:
                 self._add_emergency_card(game, layout)
             case _:
                 # NONE only informs. DEV_ROLL_BONUS needs a choice of each team: applying it lets
-                # a team refactor today (GameService.refactor, US-14).
+                # a team refactor today (GameService.refactor, US-14). SKIP_ROLL and
+                # ROLL_MODIFIER change the dice of the day once applied (GameService.roll).
                 return
 
-    def _pull_cards(self, game: GameSession, layout: Layout, template: ScenarioEvent) -> None:
+    def _pull_cards(self, game: GameSession, layout: Layout, params: EffectParams) -> None:
         """Every team pulls the named cards still in its backlog (US-11: ID-107, ID-108 and
         ID-106 if it is still there), or without names its most valuable backlog cards,
         whatever the WIP limit."""
         backlog = layout.by_code[STAGE_BACKLOG]
         analysis = layout.by_code[STAGE_ANALYSIS]
-        numbers = template.effect_card_numbers
         for team in self._teams.list_for_session(game.id):
             waiting = self._repo.backlog_cards(team.id, backlog.id)  # most valuable first
-            if numbers:
+            if params.cards:
                 by_number = {scenario_card.number: card for card, scenario_card in waiting}
-                cards = [by_number[number] for number in numbers if number in by_number]
+                cards = [by_number[number] for number in params.cards if number in by_number]
             else:
-                cards = [card for card, _ in waiting[: template.effect_amount or 0]]
+                cards = [card for card, _ in waiting[: params.amount or 0]]
             for card in cards:
                 log_move(self._repo, card, game.current_day, analysis, CardColumnState.IN_PROGRESS)
 
-    def _block_top_card(self, game: GameSession, layout: Layout) -> None:
-        """The most valuable card in Development of every team gets BLOCKED."""
-        development = layout.by_code[STAGE_DEVELOPMENT]
+    def _block_cards(self, game: GameSession, layout: Layout, params: EffectParams) -> None:
+        """The ``amount`` most valuable cards in the stage get BLOCKED on every
+        team's board (day 3: one card in Development); ``points`` of that stage unblock each."""
+        stage = layout.by_code[params.stage or STAGE_DEVELOPMENT]
         for team in self._teams.list_for_session(game.id):
-            card = self._repo.top_card_in_stage(team.id, development.id)
-            if card is not None:
+            for card, _ in self._repo.top_cards_in_stage(team.id, stage.id, params.amount or 1):
                 card.is_blocked = True
+                card.unblock_points = params.points
                 self._session.flush()
                 self._repo.refresh(card)  # reads updated_at, the moment the block started
 
@@ -271,6 +305,7 @@ class EventService:
 
     @staticmethod
     def _out(event: GameEvent, template: ScenarioEvent | None) -> EventOut:
+        params = event_params(event, template)
         return EventOut(
             id=event.id,
             day=event.day,
@@ -278,7 +313,12 @@ class EventService:
             description=event.description,
             source=event.source,
             status=event.status,
-            effect=template.effect if template else None,
-            effect_amount=template.effect_amount if template else None,
+            effect=params.effect if params else None,
+            effect_stage=params.stage if params else None,
+            effect_amount=params.amount if params else None,
+            effect_points=params.points if params else None,
+            effect_text=effect_text(params)
+            if params
+            else effect_text(EffectParams(EventEffect.NONE)),
             applied_at=event.applied_at,
         )

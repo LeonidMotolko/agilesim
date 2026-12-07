@@ -20,21 +20,39 @@ export function boardUrlProblem(value: string): string | undefined {
   return HTTPS_URL.test(text) ? undefined : "Enter a link that starts with https://";
 }
 
+/** The whiteboard a team builds on: its own link, else the shared one (null: none). */
+export function teamBoardUrl(
+  team: { board_url: string | null } | undefined,
+  shared: string | null,
+) {
+  return team?.board_url ?? shared;
+}
+
 /** The team whiteboard, opened in a new tab; nothing when no https link is set. */
-export function BoardLink({ url }: { url: string | null }) {
+export function BoardLink({
+  url,
+  label = "Open the team whiteboard",
+  className = "button board-link",
+}: {
+  url: string | null;
+  label?: string;
+  className?: string;
+}) {
   if (url === null || !HTTPS_URL.test(url)) {
     return null;
   }
   return (
-    <a className="button board-link" href={url} target="_blank" rel="noopener noreferrer">
-      Open the team whiteboard
+    <a className={className} href={url} target="_blank" rel="noopener noreferrer">
+      {label}
     </a>
   );
 }
 
 /**
  * The link to the online whiteboard where the teams build (Q9): the platform keeps the plan, the
- * timer, the review and the velocity; the LEGO building happens on the board. https only.
+ * timer, the review and the velocity; the LEGO building happens on the board. https only. Each
+ * team can have its own link (Teams and capacity); this shared link is the fallback for the
+ * teams without one.
  */
 export function BoardLinkPanel({
   sessionId,
@@ -68,9 +86,10 @@ export function BoardLinkPanel({
 
   return (
     <section className="panel" aria-labelledby="board-link-title">
-      <h2 id="board-link-title">Team whiteboard</h2>
+      <h2 id="board-link-title">Shared whiteboard (fallback)</h2>
       <p className="hint">
-        The teams build on an online whiteboard (for example Miro); the players see this link.
+        The teams build on an online whiteboard (for example Miro). A team without its own link (set
+        in Teams and capacity) sees this one.
       </p>
       <form className="inline-form" onSubmit={handleSubmit} noValidate>
         <FormField

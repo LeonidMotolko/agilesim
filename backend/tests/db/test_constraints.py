@@ -534,6 +534,18 @@ INVALID_STATEMENTS = [
         "UPDATE sprint_items SET status = 'x', reviewed_at = now()",
     ),
     ("ck_sprint_items_review_complete", "UPDATE sprint_items SET status = 'accepted'"),
+    # Events of the facilitator's own with an effect (0015)
+    ("ck_game_events_effect_valid", "UPDATE game_events SET effect = 'dev_roll_bonus'"),
+    ("ck_game_events_effect_stage_valid", "UPDATE game_events SET effect_stage = 'done'"),
+    ("ck_game_events_effect_amount_range", "UPDATE game_events SET effect_amount = 6"),
+    ("ck_game_events_effect_points_range", "UPDATE game_events SET effect_points = 7"),
+    ("ck_game_events_effect_stage_given", "UPDATE game_events SET effect = 'skip_roll'"),
+    (
+        "ck_game_events_template_has_no_effect",
+        "UPDATE game_events SET source = 'template', effect = 'none', "
+        "scenario_event_id = (SELECT id FROM scenario_events LIMIT 1)",
+    ),
+    ("ck_cards_unblock_points_range", "UPDATE cards SET unblock_points = 7"),
 ]
 
 

@@ -33,6 +33,8 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     refactored_on_day: null,
     event_waiting: false,
     emergency_open: false,
+    rules_today: [],
+    no_roll_stages: [],
     ...overrides,
   };
 }
