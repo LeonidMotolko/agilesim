@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
-import type { FacilitatorAdmin, SessionAdmin } from "../types/api";
+import type { FacilitatorAdmin, SessionAdmin, Template } from "../types/api";
 import { AdminPage } from "./AdminPage";
 
 vi.mock("../services/api", () => ({
@@ -14,6 +14,9 @@ vi.mock("../services/api", () => ({
     adminParticipants: vi.fn(),
     deleteParticipant: vi.fn(),
     deleteSession: vi.fn(),
+    adminTemplates: vi.fn(),
+    adminTemplate: vi.fn(),
+    editTemplate: vi.fn(),
   },
 }));
 
@@ -38,6 +41,33 @@ const FINISHED: SessionAdmin = {
   facilitator_name: "Katja",
   participants: 2,
   created_at: "2026-11-02T10:00:00Z",
+};
+
+const FLOW: Template = {
+  code: "startup-flow",
+  name: "Startup Flow",
+  kind: "kanban",
+  version: 1,
+  stages: ["analysis", "development", "testing"],
+  cards: [
+    {
+      number: 101,
+      title: "Sign-up page",
+      value: 20,
+      is_emergency: false,
+      start_stage: "testing",
+      work: { analysis: 2, development: 3, testing: 2 },
+    },
+  ],
+  events: [
+    {
+      code: "marketing_push",
+      day: 2,
+      title: "Marketing push",
+      description: "Pull three more cards.",
+      effect: "pull_cards",
+    },
+  ],
 };
 
 describe("AdminPage", () => {
@@ -67,6 +97,49 @@ describe("AdminPage", () => {
       ]);
     vi.mocked(api.deleteParticipant).mockReset().mockResolvedValue(null);
     vi.mocked(api.deleteSession).mockReset().mockResolvedValue(null);
+    vi.mocked(api.adminTemplates)
+      .mockReset()
+      .mockResolvedValue([
+        {
+          code: "startup-flow",
+          name: "Startup Flow",
+          kind: "kanban",
+          version: 1,
+          cards: 1,
+          events: 1,
+          sessions: 4,
+        },
+      ]);
+    vi.mocked(api.adminTemplate).mockReset().mockResolvedValue(FLOW);
+    vi.mocked(api.editTemplate)
+      .mockReset()
+      .mockResolvedValue({ ...FLOW, version: 2 });
+  });
+
+  it("saves only the changed card and event of a template as the next version", async () => {
+    render(<AdminPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Startup Flow" }));
+    const save = await screen.findByRole("button", { name: "Save as version 2" });
+    expect(save).toBeDisabled();
+    expect(screen.getByText("analysis 2, development 3, testing 2")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Value of ID-101"), { target: { value: "35" } });
+    fireEvent.change(screen.getByLabelText("Title of the day 2 event"), {
+      target: { value: "Big campaign " },
+    });
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(api.editTemplate).toHaveBeenCalledWith("startup-flow", {
+        version: 1,
+        cards: [{ number: 101, title: "Sign-up page", value: 35 }],
+        events: [
+          { code: "marketing_push", title: "Big campaign", description: "Pull three more cards." },
+        ],
+      }),
+    );
+    await waitFor(() => expect(api.adminTemplates).toHaveBeenCalledTimes(2));
   });
 
   it("switches a facilitator off only after a confirmation, never the admin herself", async () => {

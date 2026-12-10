@@ -1024,5 +1024,11 @@ CREATE TRIGGER teams_board_url_version BEFORE UPDATE OF board_url ON teams FOR E
 
 UPDATE alembic_version SET version_num='0015' WHERE alembic_version.version_num = '0014';
 
+-- Running upgrade 0015 -> 0016
+
+GRANT INSERT ON scenarios, scenario_stages, scenario_cards, scenario_card_work, scenario_events TO app_write;
+
+UPDATE alembic_version SET version_num='0016' WHERE alembic_version.version_num = '0015';
+
 COMMIT;
 

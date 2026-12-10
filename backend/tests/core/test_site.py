@@ -61,3 +61,31 @@ def test_an_unknown_api_route_is_a_json_error_not_the_app(client: TestClient) ->
 
     assert response.status_code == 404
     assert "application/json" in response.headers["content-type"]
+
+
+def test_pages_get_a_content_security_policy_and_the_api_does_not(client: TestClient) -> None:
+    page = client.get("/sessions/some-id")
+    asset = client.get("/assets/app-1a2b3c.js")
+    api = client.get("/api/health")
+
+    policy = page.headers["content-security-policy"]
+    assert "script-src 'self'" in policy
+    assert "frame-ancestors 'none'" in policy
+    assert "https://fonts.googleapis.com" in policy
+    assert page.headers["strict-transport-security"] == "max-age=31536000"
+    assert "content-security-policy" in asset.headers
+    assert "content-security-policy" not in api.headers
+    for response in (page, asset, api):
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    # The API mounted in the site adds its own headers too: each header appears once.
+    assert len(api.headers.get_list("x-content-type-options")) == 1
+
+
+def test_the_api_alone_sends_the_common_security_headers() -> None:
+    response = TestClient(create_app()).get("/health")
+
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
+    assert "content-security-policy" not in response.headers

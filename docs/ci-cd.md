@@ -47,6 +47,8 @@ deploys after the GitHub checks pass. **pre-commit** runs fast checks before a c
 | `.github/workflows/frontend.yml` | Frontend: lint, format, types, tests, build, dependency audit |
 | `.github/workflows/compose.yml` | Containers: build, run and test the stack and the production image; publish the image |
 | `.github/workflows/e2e.yml` | Browser tests against the whole running stack |
+| `.github/workflows/zap.yml` | OWASP ZAP baseline scan of the deployed site (weekly and on demand) |
+| `.zap/rules.tsv` | ZAP rules that fail the scan: clickjacking, `nosniff` and CSP headers |
 | `render.yaml` | Production environment: web service, database, environment variables, deploy rule |
 | `Dockerfile`, `docker-compose.yml` | The production image (multi-stage) and the multi-service local/test stack |
 | `.pre-commit-config.yaml` | Local checks before a commit |
@@ -76,6 +78,7 @@ produces (`generate_demo_data.py` and `generate_demo_data.py --backlog`).
 | Test summary (tests passed/failed/skipped, coverage) | `backend` workflow, step "Test report" | Run page → Summary | with the run |
 | `frontend-dist`: the production bundle | `frontend` workflow, step "Upload build output" | Run page → Artifacts | 90 days |
 | `e2e-reports`: JUnit, screenshots and Playwright traces of failed tests | `e2e` workflow | Run page → Artifacts | 90 days |
+| `zap-report`: HTML, JSON and Markdown report of the ZAP baseline scan | `zap` workflow | Run page → Artifacts | 90 days |
 | Docker image `ghcr.io/leonidmotolko/agilesim`, tags `sha-<full commit>`, `<date>-<short sha>`, `latest` | `compose` workflow, job "publish image", commits on `main` only, after the smoke tests and the production image test of that commit | Repository → Packages | until deleted |
 | Running release | Render | https://agilesim.onrender.com | latest green commit of `main` |
 
@@ -127,6 +130,16 @@ manual run.
 
 Triggers: like `backend` and `frontend` together. Starts the Compose stack, loads the demo data
 (it brings the backlog cards), installs Chromium, runs the browser tests, uploads `e2e-reports`, prints logs on failure.
+`test_accessibility.py` downloads axe-core from cdnjs and fails on serious or critical WCAG
+2.2 AA problems (NFR-07).
+
+### zap
+
+Triggers: every Monday at 04:17 UTC and on demand (with another address if needed). Wakes the
+Render service, runs `zap-baseline.py` from the `ghcr.io/zaproxy/zaproxy:stable` image (a passive
+scan: spider and response checks, no attacks), writes the report to the job summary and uploads
+`zap-report`. Missing clickjacking, `nosniff` or Content Security Policy headers fail the job
+(`.zap/rules.tsv`); the other findings are warnings (NFR-05).
 
 All workflows have `permissions: contents: read` (the publish job adds `packages: write`) and
 `concurrency` with `cancel-in-progress`, so a newer push cancels an older run of the same branch.
@@ -185,6 +198,12 @@ No real password, token or key is written in the code or in the YAML files. Stat
 pip-audit and `pnpm audit` (known vulnerabilities in dependencies) and ruff with the bandit rules
 (`S`, security issues in Python code). `gitleaks` and `detect-private-key` run only in the local
 pre-commit hook, not in CI.
+
+Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy` and `Permissions-Policy` (`agilesim/core/security_headers.py`); the pages also
+get a Content Security Policy (scripts only from the site, styles and fonts also from Google
+Fonts) and, on Render, HSTS. nginx of Docker Compose sends the same page headers
+(`frontend/nginx.conf`). The `zap` workflow checks them on the deployed site.
 
 ## Requirements map
 

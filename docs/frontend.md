@@ -85,7 +85,7 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/register` | `RegisterPage` | public | Create a facilitator account |
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
 | `/sessions` | `SessionsPage` | facilitator | List and create game sessions: "Game" chooses Startup Flow (Kanban, with its settings) or LegoScrum (Scrum, with the number of sprints, 1 to 5, default 3) |
-| `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions (US-28) |
+| `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions, scenario templates (US-28) |
 | `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on from day 4; from day 5 they stay on (US-15). The step bar (`StepBar`) says what to do now, disables "Close day" while the event of the day waits, and opens the rule of the step. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
 | `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day. It first reads the session (`GET /sessions/{id}`); in a LegoScrum session it shows `ScrumPlay` (sprint page) instead |
 | `*` | `NotFoundPage` | public | Unknown address |
@@ -158,6 +158,7 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | `startScrum`, `nextPhase` | `POST /sessions/{id}/scrum/start` (sprint 1, planning), `POST …/scrum/next-phase` (next phase, next sprint or the end; starts the phase timer, US-31) |
 | `planItem`, `unplanItem`, `reviewItem` | `POST /teams/{tid}/sprint-items` ("Capacity N reached"), `DELETE /teams/{tid}/sprint-items/{item}` (during planning), `POST /sessions/{id}/scrum/review/{sprint_item}` (accept or reject with a note) |
 | `adminFacilitators`, `setFacilitatorActive`, `adminSessions`, `adminParticipants`, `deleteParticipant`, `deleteSession` | `GET /admin/facilitators`, `PUT …/{id}/active`, `GET /admin/sessions`, `GET /admin/sessions/{id}/participants`, `DELETE /admin/participants/{id}`, `DELETE /admin/sessions/{id}` (US-28) |
+| `adminTemplates`, `adminTemplate`, `editTemplate` | `GET /admin/templates`, `GET /admin/templates/{code}`, `PUT /admin/templates/{code}` (US-28: an edit is saved as the next template version) |
 
 - Responses are typed in `src/types/api.ts` (mirrors the backend schemas).
 - Moves and spends carry a client-made `request_id` (`newRequestId()`); the server ignores a
@@ -194,7 +195,8 @@ The step bar names the next action: "Day N: confirm the event", "Day N: switch o
 limits", "Day N: pull cards, then roll the dice", "Close day N", "Game paused". After the start,
 only a player without a team can be put into a team ("Players change teams only in the lobby").
 Facilitators listed in `AGILESIM_ADMIN_EMAILS` also see the administration screen (US-28):
-accounts on or off, delete a participant's data, delete a finished session.
+accounts on or off, delete a participant's data, delete a finished session, and edit the card
+titles and values and the event texts of a scenario template (saved as the next version).
 
 ### Player
 

@@ -600,6 +600,19 @@ def test_app_write_cannot_change_the_scenario_catalogue(db: Session) -> None:
             db.execute(sa.text("DELETE FROM scenarios"))
 
 
+def test_app_write_can_only_add_a_template_version(db: Session) -> None:
+    """US-28 (0016): the API saves an edited template as a new version, it never changes one."""
+    with as_role(db, "app_write"):
+        db.execute(
+            sa.text(
+                "INSERT INTO scenarios (code, version, kind, name) "
+                "VALUES ('startup-flow', 2, 'kanban', 'Startup Flow 2')"
+            )
+        )
+        with failing(db, DBAPIError, match="permission denied"):
+            db.execute(sa.text("UPDATE scenarios SET name = 'x' WHERE version = 2"))
+
+
 def test_app_admin_can_change_the_scenario_catalogue(db: Session) -> None:
     with as_role(db, "app_admin"):
         db.execute(

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from agilesim.db.enums import SessionStatus
+from agilesim.db.enums import EventEffect, ScenarioKind, SessionStatus
 
 
 class FacilitatorAdminOut(BaseModel):
@@ -67,3 +67,64 @@ class SurveyResultsOut(BaseModel):
     paired: int = Field(description="Players who answered before and after")
     mean_pre: float | None
     mean_post: float | None
+
+
+# --------------------------------------------------------------------------- templates (US-28)
+
+
+class TemplateSummaryOut(BaseModel):
+    code: str
+    name: str
+    kind: ScenarioKind
+    version: int = Field(description="The latest version; new sessions start from it")
+    cards: int
+    events: int
+    sessions: int = Field(description="Sessions of every version of this template")
+
+
+class TemplateCardOut(BaseModel):
+    number: int
+    title: str
+    value: float
+    is_emergency: bool
+    start_stage: str | None
+    work: dict[str, int] = Field(description="Work squares by stage code")
+
+
+class TemplateEventOut(BaseModel):
+    code: str
+    day: int
+    title: str
+    description: str
+    effect: EventEffect
+
+
+class TemplateOut(BaseModel):
+    code: str
+    name: str
+    kind: ScenarioKind
+    version: int
+    stages: list[str] = Field(description="Codes of the work stages, in board order")
+    cards: list[TemplateCardOut]
+    events: list[TemplateEventOut]
+
+
+class TemplateCardEdit(BaseModel):
+    number: int
+    title: str = Field(min_length=1, max_length=200)
+    value: float = Field(ge=0, le=10000)
+
+
+class TemplateEventEdit(BaseModel):
+    code: str
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=2000)
+
+
+class TemplateEdit(BaseModel):
+    """Changes to the latest version; cards and events not listed keep their text and value."""
+
+    version: int = Field(description="The version the edit starts from (stale edits get 409)")
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    cards: list[TemplateCardEdit] = Field(default_factory=list, max_length=200)
+    events: list[TemplateEventEdit] = Field(default_factory=list, max_length=50)

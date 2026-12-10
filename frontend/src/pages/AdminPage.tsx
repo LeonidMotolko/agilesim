@@ -7,7 +7,8 @@ import { useToast } from "../components/Toasts";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-import type { SessionAdmin } from "../types/api";
+import type { SessionAdmin, Template } from "../types/api";
+import { type CardDraft, type EventDraft, templateChanges } from "../utils/templates";
 
 function Facilitators() {
   const loadMe = useCallback((signal: AbortSignal) => api.authMe(signal), []);
@@ -234,6 +235,250 @@ function Sessions() {
   );
 }
 
+function TemplateEditor({
+  template,
+  onSaved,
+  onClose,
+}: {
+  template: Template;
+  onSaved: (saved: Template) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(template.name);
+  const [cards, setCards] = useState<Record<number, CardDraft>>(() =>
+    Object.fromEntries(
+      template.cards.map((card) => [card.number, { title: card.title, value: String(card.value) }]),
+    ),
+  );
+  const [events, setEvents] = useState<Record<string, EventDraft>>(() =>
+    Object.fromEntries(
+      template.events.map((event) => [
+        event.code,
+        { title: event.title, description: event.description },
+      ]),
+    ),
+  );
+  const action = useAction();
+  const { notify } = useToast();
+  const changes = templateChanges(template, name, cards, events);
+
+  const save = async () => {
+    if (changes === null) {
+      return;
+    }
+    const saved = await action.run(() => api.editTemplate(template.code, changes));
+    if (saved !== undefined) {
+      notify(
+        `Saved as version ${saved.version}. New sessions use it; existing sessions keep theirs.`,
+      );
+      onSaved(saved);
+    }
+  };
+
+  const setCard = (number: number, change: Partial<CardDraft>) =>
+    setCards((current) => {
+      const draft = current[number] ?? { title: "", value: "" };
+      return { ...current, [number]: { ...draft, ...change } };
+    });
+  const setEvent = (code: string, change: Partial<EventDraft>) =>
+    setEvents((current) => {
+      const draft = current[code] ?? { title: "", description: "" };
+      return { ...current, [code]: { ...draft, ...change } };
+    });
+
+  return (
+    <form
+      className="admin-template"
+      aria-labelledby="template-editor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <h3 id="template-editor">
+        {template.name}, version {template.version}
+      </h3>
+      <p className="hint">
+        Saving keeps this version as it is and adds version {template.version + 1}. Stages, work
+        squares, the start board and event effects stay the same, so the rules do not change.
+      </p>
+      <label>
+        Template name
+        <input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} required />
+      </label>
+      {template.cards.length > 0 ? (
+        <div className="table-wrap">
+          <table>
+            <caption>Cards</caption>
+            <thead>
+              <tr>
+                <th scope="col">Card</th>
+                <th scope="col">Title</th>
+                <th scope="col">Value ($)</th>
+                <th scope="col">Work squares</th>
+              </tr>
+            </thead>
+            <tbody>
+              {template.cards.map((card) => (
+                <tr key={card.number}>
+                  <th scope="row">
+                    ID-{card.number}
+                    {card.is_emergency ? <span className="chip">emergency</span> : null}
+                  </th>
+                  <td>
+                    <input
+                      aria-label={`Title of ID-${card.number}`}
+                      value={cards[card.number]?.title ?? ""}
+                      maxLength={200}
+                      required
+                      onChange={(e) => setCard(card.number, { title: e.target.value })}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      aria-label={`Value of ID-${card.number}`}
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step="0.01"
+                      required
+                      value={cards[card.number]?.value ?? ""}
+                      onChange={(e) => setCard(card.number, { value: e.target.value })}
+                    />
+                  </td>
+                  <td className="card-meta">
+                    {template.stages
+                      .filter((stage) => card.work[stage] !== undefined)
+                      .map((stage) => `${stage} ${card.work[stage]}`)
+                      .join(", ")}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p>This template has no cards: its backlog is written in each session.</p>
+      )}
+      {template.events.length > 0 ? (
+        <fieldset>
+          <legend>Event cards</legend>
+          {template.events.map((event) => (
+            <div key={event.code} className="admin-event">
+              <p className="card-meta">
+                Day {event.day}, effect {event.effect}
+              </p>
+              <label>
+                Title of the day {event.day} event
+                <input
+                  value={events[event.code]?.title ?? ""}
+                  maxLength={120}
+                  required
+                  onChange={(e) => setEvent(event.code, { title: e.target.value })}
+                />
+              </label>
+              <label>
+                Text of the day {event.day} event
+                <textarea
+                  value={events[event.code]?.description ?? ""}
+                  maxLength={2000}
+                  rows={2}
+                  required
+                  onChange={(e) => setEvent(event.code, { description: e.target.value })}
+                />
+              </label>
+            </div>
+          ))}
+        </fieldset>
+      ) : null}
+      <ErrorBanner error={action.error} />
+      <div className="admin-actions">
+        <button type="submit" disabled={action.busy || changes === null}>
+          Save as version {template.version + 1}
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Templates() {
+  const load = useCallback((signal: AbortSignal) => api.adminTemplates(signal), []);
+  const templates = useAsync(load);
+  const [openCode, setOpenCode] = useState<string | null>(null);
+  const loadOpen = useCallback(
+    (signal: AbortSignal): Promise<Template | null> =>
+      openCode === null ? Promise.resolve(null) : api.adminTemplate(openCode, signal),
+    [openCode],
+  );
+  const open = useAsync(loadOpen);
+
+  return (
+    <section className="panel" aria-labelledby="admin-templates">
+      <h2 id="admin-templates">Scenario templates</h2>
+      <p className="hint">
+        An edit is saved as a new version. New sessions start from the latest version; sessions that
+        already exist keep the version they began with, so their results do not change.
+      </p>
+      {templates.loading && templates.data === null ? <LoadingState /> : null}
+      <ErrorBanner error={templates.error} />
+      {templates.data !== null ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Template</th>
+                <th scope="col">Version</th>
+                <th scope="col">Cards</th>
+                <th scope="col">Events</th>
+                <th scope="col">Sessions</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {templates.data.map((row) => (
+                <tr key={row.code}>
+                  <th scope="row">{row.name}</th>
+                  <td>{row.version}</td>
+                  <td>{row.cards}</td>
+                  <td>{row.events}</td>
+                  <td>{row.sessions}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-expanded={openCode === row.code}
+                      aria-label={`Edit ${row.name}`}
+                      onClick={() => setOpenCode(openCode === row.code ? null : row.code)}
+                    >
+                      Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {openCode !== null && open.loading && open.data === null ? <LoadingState /> : null}
+      <ErrorBanner error={open.error} />
+      {openCode !== null && open.data !== null && open.data.code === openCode ? (
+        <TemplateEditor
+          key={`${open.data.code}-${open.data.version}`}
+          template={open.data}
+          onSaved={() => {
+            void open.reload();
+            void templates.reload();
+          }}
+          onClose={() => setOpenCode(null)}
+        />
+      ) : null}
+    </section>
+  );
+}
+
 /** US-28: the administrator's page. The server answers 403 to everybody else. */
 export function AdminPage() {
   return (
@@ -241,6 +486,7 @@ export function AdminPage() {
       <h1>Administration</h1>
       <Facilitators />
       <Sessions />
+      <Templates />
     </section>
   );
 }

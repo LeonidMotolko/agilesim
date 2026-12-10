@@ -1,0 +1,55 @@
+name: zap
+
+# OWASP ZAP baseline scan (NFR-05): a passive scan of the deployed site, every Monday and on
+# demand. It spiders the pages and reports security problems without attacking the site. The
+# three headers in .zap/rules.tsv must be there (FAIL); every other finding is a warning in the
+# report, which is kept as an artifact.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Address to scan"
+        default: "https://agilesim.onrender.com"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: ZAP baseline scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ inputs.target || 'https://agilesim.onrender.com' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The free Render plan sleeps when idle: wake the site before the spider starts.
+      - name: Wake the site up
+        run: curl --silent --show-error --fail --retry 10 --retry-delay 10 --retry-all-errors --max-time 60 "$TARGET/api/health"
+
+      - name: Run the baseline scan
+        run: |
+          mkdir -p zap-out
+          cp .zap/rules.tsv zap-out/rules.tsv
+          chmod -R a+rwx zap-out
+          docker run --rm -v "$PWD/zap-out:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "$TARGET" -c rules.tsv -I \
+            -r zap-report.html -J zap-report.json -w zap-report.md
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f zap-out/zap-report.md ]; then cat zap-out/zap-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zap-report
+          path: zap-out/zap-report.*
+          if-no-files-found: ignore

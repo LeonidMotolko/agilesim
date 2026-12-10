@@ -35,6 +35,9 @@ import type {
   Team,
   TeamFeedback,
   TeamResult,
+  Template,
+  TemplateEdit,
+  TemplateSummary,
   TokenResponse,
   Version,
   WorkStage,
@@ -237,4 +240,10 @@ export const api = {
     get<ParticipantAdmin[]>(`/admin/sessions/${sessionId}/participants`, signal),
   deleteParticipant: (participantId: string) => remove(`/admin/participants/${participantId}`),
   deleteSession: (sessionId: string) => remove(`/admin/sessions/${sessionId}`),
+  adminTemplates: (signal?: AbortSignal) => get<TemplateSummary[]>("/admin/templates", signal),
+  adminTemplate: (code: string, signal?: AbortSignal) =>
+    get<Template>(`/admin/templates/${encodeURIComponent(code)}`, signal),
+  /** Saves the edits as the next version; existing sessions keep the version they began with. */
+  editTemplate: (code: string, edit: TemplateEdit) =>
+    request<Template>("PUT", `/admin/templates/${encodeURIComponent(code)}`, { body: edit }),
 };

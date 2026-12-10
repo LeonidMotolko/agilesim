@@ -17,6 +17,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from agilesim.config import get_settings
+from agilesim.core.security_headers import HSTS, PAGE_CSP, SecurityHeaders
 from agilesim.main import app as api_app
 
 ASSETS = "assets/"
@@ -47,6 +48,10 @@ class SinglePageFiles(StaticFiles):
 def build_site(api: FastAPI, directory: Path) -> FastAPI:
     """The API mounted at ``/api`` and the frontend files served from ``directory`` at ``/``."""
     site = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    site.add_middleware(
+        SecurityHeaders,
+        page_headers={"Content-Security-Policy": PAGE_CSP, "Strict-Transport-Security": HSTS},
+    )
     site.mount("/api", api)
     site.mount("/", SinglePageFiles(directory=directory, html=True))
     return site
