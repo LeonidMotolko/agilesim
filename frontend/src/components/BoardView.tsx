@@ -261,7 +261,9 @@ export function BoardView({
   }
 
   return (
-    <div className="board" aria-label="Board" ref={boardRef}>
+    // The board scrolls sideways on narrow screens; tabIndex lets a keyboard user focus it and
+    // scroll with the arrow keys even when no column holds a card yet (WCAG 2.1.1, NFR-07).
+    <div className="board" role="region" aria-label="Board" tabIndex={0} ref={boardRef}>
       {STAGES.map((stage) => {
         const cards = board.cards.filter((card) => card.stage === stage.code);
         const counter = board.wip.find((item) => item.stage === stage.code);
