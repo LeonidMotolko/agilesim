@@ -66,11 +66,12 @@ describe("BoardView", () => {
     expect(within(screen.getByLabelText("Testing")).getByText("Nothing here yet")).toBeVisible();
   });
 
-  it("lets a keyboard user focus the scrolling board even without cards", () => {
+  it("lets a keyboard user focus the scrolling board and columns even without cards", () => {
     render(<BoardView board={boardOf([])} />);
 
     const region = screen.getByRole("region", { name: "Board" });
     expect(region).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("list", { name: "Analysis cards" })).toHaveAttribute("tabindex", "0");
   });
 
   it("shows no buttons to a viewer and a move button to a player", () => {

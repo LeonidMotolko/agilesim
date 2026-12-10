@@ -308,7 +308,9 @@ export function BoardView({
                 enforced={board.wip_limits_enabled}
               />
             </div>
-            <ul className="column-body">
+            {/* A long column scrolls; tabIndex lets the keyboard reach and scroll it also on
+                a read-only board, where the cards hold no buttons (NFR-07). */}
+            <ul className="column-body" tabIndex={0} aria-label={`${stage.label} cards`}>
               {dropTarget === stage.code ? (
                 <li className="column-drop-hint" aria-hidden="true">
                   Drop ID-{dragged?.number} here
