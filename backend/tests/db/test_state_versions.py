@@ -134,8 +134,10 @@ def test_the_version_strings_combine_the_session_and_its_teams(db: Session) -> N
     f.move(db, card, "analysis", day=1, state=CardColumnState.READY)
     db.flush()
 
-    newest = max(team_version(db, team), team_version(db, other))
-    assert repo.session_version(game.id) == f"{session_version(db, game.id)}.{newest}"
+    # The sum, not the newest: a team whose change took a lower number but committed later
+    # still changes it (a max would miss that change until the next one).
+    total = team_version(db, team) + team_version(db, other)
+    assert repo.session_version(game.id) == f"{session_version(db, game.id)}.{total}"
     assert repo.team_version(team.id) == f"{session_version(db, game.id)}.{team_version(db, team)}"
 
 

@@ -3,17 +3,17 @@
 This repository is developed like a production project, even though it has a single author.
 Nothing is committed straight to `main` or `dev`: every change arrives through a pull request.
 
-**Exception, 4 December 2026.** Because of the review deadline, the feature pull requests #53 to
-#59 were merged from their feature branches straight into `main` (as merge commits, not
-squashed), so `dev` fell behind `main`. Bring `dev` level with `main` before the next change:
+**Current exception (since 4 December 2026).** Because of the defence deadline, feature and fix
+branches go straight to `main` through pull requests (#53 to #67 so far), merged with a merge
+commit and only with all checks green. `dev` is not used at the moment and is behind `main`.
+The flow below (`feature -> dev -> main`) is the intended model; to return to it, first bring
+`dev` level with `main`:
 
 ```bash
 git checkout dev
 git merge main
 git push
 ```
-
-From then on the documented flow below applies again: `feature -> dev -> main`.
 
 ## Branching model
 
@@ -44,7 +44,8 @@ feat/..      ●          ●
 
 ### Branch types
 
-`feat/`, `fix/`, `docs/`, `refactor/`, `test/`, `chore/`, `ci/`, for example `feat/rule-engine-wip-limits`.
+`feature/` (or the short `feat/`), `fix/`, `docs/`, `refactor/`, `test/`, `build/`, `chore/`, `ci/`,
+for example `feature/rule-engine-wip-limits` or `fix/retro-within-10s`.
 
 ### Commit messages
 

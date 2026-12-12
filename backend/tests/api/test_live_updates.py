@@ -3,12 +3,13 @@
 import uuid
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import join, register_facilitator
 from tests.api.test_events import apply, event_with
-from tests.api.test_game import Game, new_game
+from tests.api.test_game import Game, new_game, two_teams
 
 pytestmark = pytest.mark.db
 
@@ -74,6 +75,28 @@ def test_a_move_of_a_team_changes_the_session_version_too(game: Game, dice: list
     game.roll("testing")
 
     assert session_version(game) != before  # the dashboard reloads
+
+
+def test_a_team_that_commits_a_lower_version_later_changes_the_session_version(
+    client: TestClient, db: Session
+):
+    """Teams take their numbers from one sequence, so the team that took the lower number may
+    commit last (V1-05); the session version must change then too, or the dashboard misses it."""
+    alpha, beta = two_teams(client, db)
+
+    def set_team_version(game: Game, version: int) -> None:
+        db.execute(
+            sa.text("UPDATE teams SET state_version = :version WHERE id = :id"),
+            {"version": version, "id": uuid.UUID(game.team_id)},
+        )
+
+    set_team_version(alpha, 100)
+    set_team_version(beta, 50)
+    before = session_version(alpha)
+
+    set_team_version(beta, 60)  # Beta's number is lower than Alpha's but lands later
+
+    assert session_version(alpha) != before
 
 
 def test_versions_are_private_to_the_session(client: TestClient, game: Game):

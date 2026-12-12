@@ -449,6 +449,89 @@ def test_the_hint_is_sent_only_with_the_opt_in(client: TestClient, db: Session, 
     assert "(none)" in prompt
 
 
+TYPED = "Anna is late, Boris covers"
+
+
+def add_own_event(game: Game, title: str):
+    body = {
+        "title": title,
+        "description": "Read aloud by the facilitator.",
+        "effect": "skip_roll",
+        "stage": "testing",
+    }
+    url = f"/v1/sessions/{game.session_id}/events"
+    return game.client.post(url, json=body, headers=game.facilitator)
+
+
+def test_without_the_opt_in_nothing_the_facilitator_typed_goes_to_the_model(
+    client: TestClient, db: Session, use_llm
+):
+    """US-23 AC1: with the opt-in off the model gets "Team 1" for the team, no session name and
+    the facilitator's own events by their effect only; her answer names the real team again."""
+    game = to_day_two(db, new_game(client, db))  # ai_free_text off; session "Group 1"
+    assert add_own_event(game, TYPED).status_code == 201
+    labelled = {**EVENT, "title": "Team 1 must focus", "reason": "Team 1 started five cards."}
+    llm = use_llm(
+        tool_reply("submit_event", labelled),
+        tool_reply("submit_retro", retro_answer("Team 1 has 0 cards done on day 2.")),
+    )
+
+    proposal = propose(game)
+    feedback = retro(game)
+
+    assert proposal.status_code == 201, proposal.text
+    assert feedback.status_code == 201, feedback.text
+    assert len(llm.requests) == 2
+    for request in llm.requests:
+        prompt = request["messages"][0]["content"]
+        for typed in (TYPED, "Alpha", "Group 1"):
+            assert typed not in prompt
+        assert "Team 1" in prompt
+        assert "custom event: skip_roll testing" in prompt
+    assert '{"Team 1": [1]}' in llm.requests[0]["messages"][0]["content"]
+    body = proposal.json()
+    assert (body["title"], body["reason"]) == ("Alpha must focus", "Alpha started five cards.")
+    assert body["affected"][0]["team_name"] == "Alpha"
+    [event_draft] = [d for d in drafts(game) if d["kind"] == "event"]
+    assert json.loads(event_draft["content"])["title"] == "Alpha must focus"
+    assert feedback.json()["source"] == "ai"
+    assert feedback.json()["content"]["summary"] == "Alpha has 0 cards done on day 2."
+
+
+def test_without_the_opt_in_an_edited_event_wording_is_not_sent(
+    client: TestClient, db: Session, use_llm
+):
+    game = to_day_two(db, new_game(client, db))  # ai_free_text off
+    llm = use_llm(tool_reply("submit_event", EVENT), tool_reply("submit_event", EVENT, "tu_2"))
+    draft_id = propose(game).json()["draft_id"]
+    approved = review(
+        game, draft_id, approve=True, title="Anna's big call", description="Anna wants card 1."
+    )
+    assert approved.status_code == 200, approved.text
+    assert game.events()[0]["title"] == "Anna's big call"
+
+    assert propose(game).status_code == 201
+
+    prompt = llm.requests[1]["messages"][0]["content"]
+    assert "Anna" not in prompt
+    assert '"title": "Marketing push"' in prompt  # the scenario's own text
+
+
+def test_with_the_opt_in_the_typed_texts_are_sent_as_before(
+    client: TestClient, db: Session, use_llm
+):
+    game = to_day_two(db, new_game(client, db, settings={"ai_free_text": True}))
+    assert add_own_event(game, TYPED).status_code == 201
+    llm = use_llm(tool_reply("submit_event", EVENT))
+
+    assert propose(game).status_code == 201
+
+    prompt = llm.requests[0]["messages"][0]["content"]
+    assert TYPED in prompt
+    assert '"session": "Group 1"' in prompt
+    assert '{"Alpha": [1]}' in prompt
+
+
 def test_a_proposal_needs_a_scheduled_event_waiting_today(game, db: Session, use_llm):
     use_llm(tool_reply("submit_event", EVENT))
     no_event = propose(game)  # day 1 has no event
@@ -784,7 +867,7 @@ def retro_answer(summary: str) -> dict[str, Any]:
 
 
 GOOD = "Alpha has 0 cards done on day 1."
-TEMPLATE_SUMMARY = "Team Alpha has 0 cards done and earned 0."
+TEMPLATE_SUMMARY = "Alpha has 0 cards done and earned 0."
 
 
 def test_a_retro_draft_with_correct_numbers_comes_from_the_ai(client: TestClient, game, use_llm):
@@ -876,6 +959,15 @@ def test_without_a_key_the_retro_is_the_template(game):
     assert body["content"]["to_improve"] == ["5 cards are still in progress on the board."]
 
 
+def test_without_the_opt_in_the_template_still_names_the_team(client: TestClient, db: Session):
+    game = new_game(client, db)  # ai_free_text off: the team is "Team 1" for the model
+
+    body = retro(game).json()
+
+    assert body["content"]["summary"] == TEMPLATE_SUMMARY
+    assert body["team_name"] == "Alpha"
+
+
 def test_a_failing_ai_gives_the_template(game, use_llm):
     use_llm(AssistantUnavailableError("The AI service did not answer, try again in a moment"))
 
@@ -918,12 +1010,23 @@ def test_a_rate_limited_facilitator_gets_the_template(client: TestClient, game, 
 
 
 def test_exactly_the_drafts_with_a_wrong_number_are_blocked(game, use_llm):
-    """BA US-23 AC4: of 20 sample drafts, the 5 with a wrong number are blocked."""
-    wrong = {2, 6, 9, 13, 17}
+    """BA US-23 AC4: of 20 sample drafts, the 5 with a wrong number are blocked.
+
+    The wrong numbers come in different wordings, among them the template's own ("N cards
+    reached Done"), a day clause that covers the whole game, a number word and a rank; on day 1
+    Alpha has 0 cards done, earned 0 and is ranked first.
+    """
+    wrong = {
+        2: "Since day 1 Alpha finished 7 cards.",
+        6: "4 cards reached Done.",
+        9: "Revenue reached 999.",
+        13: "Fifteen cards are done.",
+        17: "Alpha is ranked third.",
+    }
     steps: list[Step] = []
     for i in range(20):
         if i in wrong:
-            bad = tool_reply("submit_retro", retro_answer(f"Alpha finished {40 + i} cards."))
+            bad = tool_reply("submit_retro", retro_answer(wrong[i]))
             steps += [bad, bad]  # still wrong after the repair
         else:
             steps.append(tool_reply("submit_retro", retro_answer(GOOD)))
@@ -932,7 +1035,7 @@ def test_exactly_the_drafts_with_a_wrong_number_are_blocked(game, use_llm):
     bodies = [retro(game).json() for _ in range(20)]
 
     blocked = {i for i, body in enumerate(bodies) if body["source"] == "template"}
-    assert blocked == wrong
+    assert blocked == set(wrong)
     assert all(body["content"]["summary"] == GOOD for body in bodies if body["source"] == "ai")
     assert llm.steps == []  # one repair for each wrong draft, none for the others
 

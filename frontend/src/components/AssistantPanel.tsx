@@ -525,8 +525,10 @@ function FreeTextSwitch({
         Send my typed text to the AI
       </label>
       <p className="card-meta">
-        Off: only game numbers go to the AI service, never what you type. Do not type the
-        players&apos; names.
+        Off: the AI service gets only game data (numbers, card numbers and titles, the
+        scenario&apos;s event texts) with the teams as Team 1, Team 2; your messages and wishes, the
+        session and team names and the texts of your own events are not sent. On: they are sent too.
+        Do not type the players&apos; names.
       </p>
       <Problem error={action.error} />
     </div>

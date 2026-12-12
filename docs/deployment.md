@@ -37,7 +37,13 @@ web process, which does not inherit the owner's connection string (see the last 
    at start-up the container loads `db/demo/backlog.sql` (the 18 cards, the start board with
    ID-101 in Testing and ID-102 in Development, the emergency card) once, only when the database
    has no cards (`AGILESIM_LOAD_BACKLOG`, on by default; `agilesim.db.migrate.load_reference_data`).
-   The log of the first deploy says `backlog loaded`; later starts say `backlog skipped`.
+   The log of the first deploy says `backlog loaded`; later starts say
+   `backlog skipped: backlog cards exist`. If the file were missing from the image while the
+   database has no cards, the start stops with an error outside development
+   (`AGILESIM_APP_ENV=production` here), so Render keeps the old version instead of serving a
+   site on which no game can start. The `compose` workflow tests the loading path, with demo
+   data off as here, on every push and pull request that touches the code or the Docker files
+   ([below](#ci-of-the-deployed-image)).
    `render.yaml` sets `AGILESIM_LOAD_DEMO_DATA=false`, so production has no demo sessions.
    Migration 0013 removed the demo sessions `DEMO01`, `DEMO02` and the demo facilitator that
    the old loader had put into production, and set the known card values and start positions.
@@ -47,7 +53,9 @@ web process, which does not inherit the owner's connection string (see the last 
    means nobody is an administrator.
 5. **Limited database role (do this before real use).** Until this step is done the web process
    runs as the schema owner (on Render the owner is not a superuser, but it can change the schema),
-   so the limited-role guarantee of [database.md](database.md) holds only after it. Connect the same way (`docker run --rm -it postgres:17-alpine psql "EXTERNAL_DATABASE_URL"`)
+   so the limited-role guarantee of [database.md](database.md) holds only after it. Copy the
+   *External Database URL* from the page of the database `agilesim-db` (*Connect* → *External*),
+   connect with it, for example `docker run --rm -it postgres:17-alpine psql "EXTERNAL_DATABASE_URL"`,
    and run, with a password of your own (letters and digits only, it goes into a URL):
 
    ```sql
@@ -66,10 +74,11 @@ web process, which does not inherit the owner's connection string (see the last 
 
 ## Daily work
 
-* Work goes `feature branch → dev → main` through pull requests, as in
-  [CONTRIBUTING.md](../CONTRIBUTING.md). (On 4 December 2026 the feature pull requests went
-  straight into `main`; see the exception noted there.) When `main` changes and its checks are green, Render
-  builds and deploys it by itself; the deploy log is on the service page.
+* Every change reaches `main` through a pull request whose checks are green. Because of the
+  defence deadline, feature and fix branches currently go straight to `main` (since pull request
+  #53 on 4 December 2026); `dev` is not used at the moment. The documented `feature → dev → main`
+  flow and this exception are in [CONTRIBUTING.md](../CONTRIBUTING.md). When `main` changes and its
+  checks are green, Render builds and deploys it by itself; the deploy log is on the service page.
 * A schema change is a new Alembic migration; it is applied at the start of the new container.
 * To roll back, use *Rollbacks* on the service page.
 * The browser tests can be pointed at the live site:
@@ -84,7 +93,8 @@ web process, which does not inherit the owner's connection string (see the last 
   production database was created on 1 December 2026, so it stops working around 31 December
   2026, before the pre-defence (6-9 January 2027). Before that, upgrade it to a paid plan in the
   Render dashboard, or create a new free one and let the first start load the backlog cards again
-  (sessions played on the old one are lost; there are no backups on the free plan).
+  (sessions played on the old one are lost; there are no backups on the free plan). A new
+  database has no `agilesim_app` role, so repeat step 5 for it.
 * One free instance has 750 hours per month, enough for one always-available service.
 * No backups on the free database; the backlog is loaded again by the first start of a new
   database.
@@ -93,7 +103,13 @@ web process, which does not inherit the owner's connection string (see the last 
 
 ## CI of the deployed image
 
-The `compose` workflow has a job `all-in-one image`: it builds the root `Dockerfile`, starts it
-against a PostgreSQL service, and checks that the app, a route of the app (`/sessions`), the
-API under `/api` all work, and that a game can be created and started (which proves that the
-backlog cards were loaded).
+The `compose` workflow has a job `all-in-one image`: it builds the root `Dockerfile` and starts it
+against an empty PostgreSQL service with the production settings that matter here
+(`AGILESIM_APP_ENV=production`, `AGILESIM_LOAD_DEMO_DATA=false`, as in `render.yaml`). So the
+cards can only come from `db/demo/backlog.sql` inside the image, the same path as the first start
+on a new Render database. The job then checks that:
+
+* the container log has the line `backlog loaded` and no demo data line;
+* the app, a route of the app (`/sessions`) and the API under `/api` answer;
+* a facilitator can register, create a session, add a team and start the game (a start needs
+  the backlog cards).

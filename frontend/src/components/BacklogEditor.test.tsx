@@ -74,6 +74,23 @@ describe("BacklogEditor", () => {
     expect(api.updateBacklogItem).toHaveBeenNthCalledWith(2, "s1", "b1", { priority: 2 });
   });
 
+  it("sends a new estimate chosen with the arrow keys only on Save (V2-05)", async () => {
+    renderEditor();
+    const select = screen.getByRole("combobox", { name: "Story points of Bridge" });
+    fireEvent.keyDown(select, { key: "ArrowUp" });
+    fireEvent.change(select, { target: { value: "7" } });
+    fireEvent.keyDown(select, { key: "ArrowUp" });
+    fireEvent.change(select, { target: { value: "6" } });
+
+    expect(api.updateBacklogItem).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save the story points of Bridge" }));
+
+    await waitFor(() =>
+      expect(api.updateBacklogItem).toHaveBeenCalledWith("s1", "b2", { story_points: 6 }),
+    );
+    expect(api.updateBacklogItem).toHaveBeenCalledTimes(1);
+  });
+
   it("shows why an item cannot be deleted", async () => {
     vi.mocked(api.deleteBacklogItem).mockRejectedValue(
       new ApiError(409, "conflict", "An item that was in a sprint stays in the backlog"),

@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from agilesim.db.enums import EventEffect, ScenarioKind, SessionStatus
+from agilesim.schemas.text import CleanMultilineText, CleanText
 
 
 class FacilitatorAdminOut(BaseModel):
@@ -111,20 +112,20 @@ class TemplateOut(BaseModel):
 
 class TemplateCardEdit(BaseModel):
     number: int
-    title: str = Field(min_length=1, max_length=200)
+    title: CleanText = Field(max_length=200)
     value: float = Field(ge=0, le=10000)
 
 
 class TemplateEventEdit(BaseModel):
     code: str
-    title: str = Field(min_length=1, max_length=120)
-    description: str = Field(min_length=1, max_length=2000)
+    title: CleanText = Field(max_length=120)
+    description: CleanMultilineText = Field(max_length=2000)
 
 
 class TemplateEdit(BaseModel):
     """Changes to the latest version; cards and events not listed keep their text and value."""
 
     version: int = Field(description="The version the edit starts from (stale edits get 409)")
-    name: str | None = Field(default=None, min_length=1, max_length=120)
+    name: CleanText | None = Field(default=None, max_length=120)
     cards: list[TemplateCardEdit] = Field(default_factory=list, max_length=200)
     events: list[TemplateEventEdit] = Field(default_factory=list, max_length=50)

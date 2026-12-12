@@ -540,3 +540,76 @@ describe("PlayPage in a LegoScrum session", () => {
     expect(api.board).not.toHaveBeenCalled();
   });
 });
+
+describe("PlayPage for a player without a team (V2-06)", () => {
+  const ben: Participant = {
+    id: "p2",
+    session_id: "s1",
+    team_id: null,
+    display_name: "Ben",
+    role: "player",
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.me).mockReset().mockResolvedValue(ben);
+    vi.mocked(api.mySurvey).mockReset().mockResolvedValue({
+      pre: null,
+      post: null,
+      open_phase: "pre",
+    });
+    setAuth({ token: "t", role: "participant", participant: ben, rejoinToken: null });
+  });
+
+  afterEach(() => {
+    setAuth(null);
+  });
+
+  it("asks a LegoScrum player about Scrum, never about Kanban", async () => {
+    vi.mocked(api.getSession)
+      .mockReset()
+      .mockResolvedValue({ id: "s1", kind: "scrum", status: "lobby" } as GameSession);
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "How confident are you in Scrum?" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /in Kanban/ })).not.toBeInTheDocument();
+    expect(api.getSession).toHaveBeenCalledWith("s1", expect.anything());
+  });
+
+  it("asks a Startup Flow player about Kanban", async () => {
+    vi.mocked(api.getSession)
+      .mockReset()
+      .mockResolvedValue({ id: "s1", kind: "kanban", status: "lobby" } as GameSession);
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "How confident are you in Kanban?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("asks nothing until the game is known", async () => {
+    vi.mocked(api.getSession)
+      .mockReset()
+      .mockReturnValue(new Promise<GameSession>(() => undefined));
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    expect(
+      await screen.findByText(/Your facilitator is putting the players into teams/),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(api.getSession).toHaveBeenCalled());
+    expect(screen.queryByRole("heading", { name: /How confident/ })).not.toBeInTheDocument();
+  });
+});

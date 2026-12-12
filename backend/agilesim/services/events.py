@@ -215,7 +215,10 @@ class EventService:
         backlog = layout.by_code[STAGE_BACKLOG]
         analysis = layout.by_code[STAGE_ANALYSIS]
         for team in self._teams.list_for_session(game.id):
-            waiting = self._repo.backlog_cards(team.id, backlog.id)  # most valuable first
+            # Locked before the first move, in a fixed order, and picked under the lock: no
+            # deadlock with a player's spend or move, and no pull of a card a player has just
+            # pulled (see GameRepository._ranked).
+            waiting = self._repo.backlog_cards(team.id, backlog.id, lock=True)  # best first
             if params.cards:
                 by_number = {scenario_card.number: card for card, scenario_card in waiting}
                 cards = [by_number[number] for number in params.cards if number in by_number]
@@ -229,7 +232,12 @@ class EventService:
         team's board (day 3: one card in Development); ``points`` of that stage unblock each."""
         stage = layout.by_code[params.stage or STAGE_DEVELOPMENT]
         for team in self._teams.list_for_session(game.id):
-            for card, _ in self._repo.top_cards_in_stage(team.id, stage.id, params.amount or 1):
+            # Locked and picked as in _pull_cards: a card a player moved out of the stage
+            # meanwhile is not blocked where it now is (the next card of the stage is).
+            targets = self._repo.top_cards_in_stage(
+                team.id, stage.id, params.amount or 1, lock=True
+            )
+            for card, _ in targets:
                 card.is_blocked = True
                 card.unblock_points = params.points
                 self._session.flush()

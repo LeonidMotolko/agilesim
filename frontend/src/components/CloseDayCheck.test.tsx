@@ -35,6 +35,22 @@ describe("CloseDayCheck", () => {
     expect(waitingEvents(events).map((item) => item.id)).toEqual(["e1", "e2"]);
   });
 
+  it("takes the focus when it opens, since Close day is disabled meanwhile", () => {
+    render(
+      <CloseDayCheck
+        day={2}
+        finishing={false}
+        waiting={[event()]}
+        offerWipLimits={false}
+        busy={false}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "Before closing the day" })).toHaveFocus();
+  });
+
   it("names the waiting event and dismisses only that one on confirm", () => {
     const onConfirm = vi.fn();
     render(

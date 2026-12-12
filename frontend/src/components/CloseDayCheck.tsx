@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { GameEvent } from "../types/api";
 
@@ -17,6 +17,8 @@ export interface CloseChoice {
 /**
  * Asks before a day is closed when something is still open: an event that was neither applied
  * nor dismissed (US-11), or, at the end of Round 1, the WIP limits that Round 2 needs (US-15).
+ * It takes the focus when it opens, because "Close day" is disabled while it is shown (the page
+ * gives the focus back to "Close day" afterwards).
  */
 export function CloseDayCheck({
   day,
@@ -36,9 +38,20 @@ export function CloseDayCheck({
   onCancel: () => void;
 }) {
   const [switchOn, setSwitchOn] = useState(true);
+  const sectionRef = useRef<HTMLElement>(null);
   const action = finishing ? "finish the game" : `close day ${day}`;
+
+  useEffect(() => {
+    sectionRef.current?.focus();
+  }, []);
+
   return (
-    <section className="close-check" aria-label="Before closing the day">
+    <section
+      ref={sectionRef}
+      tabIndex={-1}
+      className="close-check"
+      aria-label="Before closing the day"
+    >
       {waiting.length > 0 ? (
         <p>
           {waiting.length === 1 ? "This event is" : "These events are"} still waiting:{" "}

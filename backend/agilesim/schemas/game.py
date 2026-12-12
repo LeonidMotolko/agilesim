@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from agilesim.core.constants import SPEND_MAX
 from agilesim.db.enums import CardColumnState, EventEffect, EventSource, EventStatus
+from agilesim.schemas.text import MULTI_LINE, CleanMultilineText, CleanText
 
 WorkStageCode = Literal["analysis", "development", "testing"]
 # Effects of an event of the facilitator's own (agilesim.rules.events, migration 0015).
@@ -89,7 +90,11 @@ class CorrectionRequest(BaseModel):
     to_state: Literal["in_progress", "ready"] | None = Field(
         default=None, description="Required for Analysis, Development and Testing"
     )
-    comment: str = Field(min_length=1, max_length=500, description="Why the card is moved")
+    # Not stripped here: a blank comment gets the service's own message ("Write why the card is
+    # moved"); control characters such as a NUL byte are refused here.
+    comment: str = Field(
+        min_length=1, max_length=500, pattern=MULTI_LINE, description="Why the card is moved"
+    )
 
 
 class MoveOut(BaseModel):
@@ -237,8 +242,8 @@ class EventCreate(BaseModel):
     ``amount`` 1 to 5; ``none`` only informs. Parameters an effect does not use are ignored.
     """
 
-    title: str = Field(min_length=1, max_length=120)
-    description: str = Field(min_length=1, max_length=2000)
+    title: CleanText = Field(max_length=120)
+    description: CleanMultilineText = Field(max_length=2000)
     effect: CustomEffect = Field(default="none", description="What the event does to the boards")
     stage: WorkStageCode | None = Field(default=None, description="The stage the effect concerns")
     amount: int | None = Field(default=None, description="Number of cards (block, pull)")

@@ -43,8 +43,9 @@ services:
         fromDatabase:
           name: agilesim-db
           property: connectionString
-      # The web process. Until the limited role agilesim_app exists (docs/deployment.md, step 4)
-      # it uses the same connection as the migrations; then this value is replaced.
+      # The web process. Until the limited role agilesim_app exists (docs/deployment.md, step 5
+      # "Limited database role") it uses the same connection as the migrations; then this value
+      # is replaced.
       - key: AGILESIM_DATABASE_URL
         fromDatabase:
           name: agilesim-db

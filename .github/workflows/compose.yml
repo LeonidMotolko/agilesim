@@ -133,12 +133,14 @@ jobs:
       - name: Start the site (migrations first, then the web process)
         run: |
           # A random signing key for this run only: no secret is stored in the workflow.
+          # Demo data off, as in render.yaml: the cards must then come from db/demo/backlog.sql
+          # inside the image, the only source of cards on a new production database.
           docker run --detach --name site --network host \
             -e AGILESIM_APP_ENV=production \
             -e AGILESIM_JWT_SECRET="$(openssl rand -base64 48)" \
             -e AGILESIM_MIGRATION_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/agilesim \
             -e AGILESIM_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/agilesim \
-            -e AGILESIM_LOAD_DEMO_DATA=true \
+            -e AGILESIM_LOAD_DEMO_DATA=false \
             -e PORT=10000 \
             agilesim-site
           for attempt in $(seq 1 60); do
@@ -147,6 +149,18 @@ jobs:
           done
           echo "::error::the site did not become ready"
           exit 1
+
+      - name: The start loaded the backlog from the image (production path)
+        run: |
+          log="$(docker logs site 2>&1)"
+          grep -Fx "backlog loaded" <<<"$log" || {
+            echo "::error::the container log does not say \"backlog loaded\""
+            exit 1
+          }
+          if grep -Ex "demo data (loaded|skipped.*)" <<<"$log"; then
+            echo "::error::demo data was loaded although AGILESIM_LOAD_DEMO_DATA=false"
+            exit 1
+          fi
 
       - name: The address serves the app
         run: curl --fail --silent --show-error http://127.0.0.1:10000/ | grep -q '<div id="root">'
@@ -159,7 +173,7 @@ jobs:
           body="$(curl --fail --silent --show-error http://127.0.0.1:10000/api/health)"
           test "$body" = '{"status":"ok"}'
 
-      - name: A game can be played through the single address (backlog cards were loaded)
+      - name: A game can be started through the single address (with the backlog cards)
         run: |
           api=http://127.0.0.1:10000/api/v1
           post() { curl --fail --silent --show-error --header 'Content-Type: application/json' "${@:2}" --request POST "$api$1"; }

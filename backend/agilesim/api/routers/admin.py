@@ -1,8 +1,9 @@
 """Administration (US-28) and the confidence survey (US-25)."""
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Path, Response, status
 
 from agilesim.api.deps import (
     AdminServiceDep,
@@ -24,6 +25,9 @@ from agilesim.schemas.admin import (
 )
 
 router = APIRouter(tags=["admin and survey"])
+
+# A template code ("startup-flow"); anything else, such as a NUL byte, is a 422, not a 500.
+TemplateCodePath = Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
 @router.get("/admin/facilitators")
@@ -89,7 +93,7 @@ def list_templates(
 
 @router.get("/admin/templates/{code}")
 def get_template(
-    code: str, facilitator: CurrentFacilitator, service: AdminServiceDep
+    code: TemplateCodePath, facilitator: CurrentFacilitator, service: AdminServiceDep
 ) -> TemplateOut:
     """The cards and event cards of the latest version of a template."""
     return service.template(facilitator.id, code)
@@ -97,7 +101,10 @@ def get_template(
 
 @router.put("/admin/templates/{code}")
 def edit_template(
-    code: str, body: TemplateEdit, facilitator: CurrentFacilitator, service: AdminServiceDep
+    code: TemplateCodePath,
+    body: TemplateEdit,
+    facilitator: CurrentFacilitator,
+    service: AdminServiceDep,
 ) -> TemplateOut:
     """Save edited card titles and values or event texts as the next version of the template.
 

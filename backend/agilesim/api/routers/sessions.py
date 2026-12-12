@@ -1,8 +1,9 @@
 """Sessions, teams and joining: the lobby part of the game."""
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Path, status
 
 from agilesim.api.deps import (
     CurrentFacilitator,
@@ -10,7 +11,7 @@ from agilesim.api.deps import (
     CurrentPrincipal,
     SessionServiceDep,
 )
-from agilesim.core.constants import ROLE_FACILITATOR
+from agilesim.core.constants import JOIN_CODE_LENGTH, ROLE_FACILITATOR
 from agilesim.core.errors import ForbiddenError
 from agilesim.schemas.sessions import (
     JoinRequest,
@@ -88,8 +89,14 @@ def list_teams(
     return [TeamOut.model_validate(t) for t in service.list_teams(session_id)]
 
 
+# Letters and digits only: anything else (a NUL byte made the lookup fail with a 500) is a 422.
+JoinCodePath = Annotated[
+    str, Path(min_length=JOIN_CODE_LENGTH, max_length=JOIN_CODE_LENGTH, pattern=r"^[A-Za-z0-9]+$")
+]
+
+
 @router.get("/join/{join_code}/teams")
-def teams_by_join_code(join_code: str, service: SessionServiceDep) -> list[TeamOut]:
+def teams_by_join_code(join_code: JoinCodePath, service: SessionServiceDep) -> list[TeamOut]:
     """Teams a player can choose from before joining (public, needs only the join code)."""
     return [TeamOut.model_validate(t) for t in service.teams_by_join_code(join_code)]
 

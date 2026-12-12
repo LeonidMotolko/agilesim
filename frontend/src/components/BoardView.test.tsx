@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Board, Card } from "../types/api";
@@ -83,6 +83,48 @@ describe("BoardView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move to Development" }));
 
     expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), "development");
+  });
+
+  it("puts the focus on the moved card in its new column (WCAG 2.4.3)", () => {
+    const onMove = vi.fn().mockResolvedValue(true);
+    const ready = card({
+      state: "ready",
+      squares_left: { analysis: 0, development: 4, testing: 3 },
+    });
+    const { rerender } = render(<BoardView board={boardOf([ready])} onMove={onMove} />);
+
+    const button = screen.getByRole("button", { name: "Move to Development" });
+    button.focus();
+    fireEvent.click(button);
+    expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), "development");
+
+    // The board reload shows the card in Development: a new element, which takes the focus.
+    rerender(
+      <BoardView
+        board={boardOf([{ ...ready, stage: "development", state: "in_progress" }])}
+        onMove={onMove}
+      />,
+    );
+    const moved = within(screen.getByLabelText("Development")).getByText("ID-101").closest("li");
+    expect(moved).toHaveFocus();
+  });
+
+  it("leaves the focus alone when the move failed", async () => {
+    const onMove = vi.fn().mockResolvedValue(false);
+    const ready = card({
+      state: "ready",
+      squares_left: { analysis: 0, development: 4, testing: 3 },
+    });
+    const { rerender } = render(<BoardView board={boardOf([ready])} onMove={onMove} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move to Development" }));
+    await waitFor(() => expect(onMove).toHaveBeenCalled());
+    await Promise.resolve();
+
+    // A later poll in which a teammate moved the card does not pull the focus over.
+    rerender(<BoardView board={boardOf([{ ...ready, stage: "development" }])} onMove={onMove} />);
+    const moved = within(screen.getByLabelText("Development")).getByText("ID-101").closest("li");
+    expect(moved).not.toHaveFocus();
   });
 
   it("shortens a long row of squares to four boxes and the rest as a number", () => {

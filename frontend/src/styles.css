@@ -13,6 +13,8 @@
   --ink: #131735;
   --on-ink: #f5f7ff;
   --muted: #5a6082;
+  /* muted text on a --line background (the LegoScrum phase steps): --muted is 4.34:1 there */
+  --muted-strong: #474d6e;
   --line: #d3d9ea;
   --outline: #131735;
   --hard-shadow: #131735;
@@ -24,10 +26,11 @@
   --testing: #d98e00;
   --done: #0f9d68;
 
-  --danger: #d92d45;
+  /* WCAG AA (4.5:1) also on --danger-bg, --paper and the striped blocked card */
+  --danger: #c0233a;
   --danger-bg: #fde8eb;
   --info-bg: #e5ecff;
-  --ok: #0c7f55;
+  --ok: #0a7049;
 
   --radius-s: 8px;
   --radius-m: 12px;
@@ -50,6 +53,7 @@
     --ink: #eceffc;
     --on-ink: #0e1124;
     --muted: #a0a7cb;
+    --muted-strong: #a0a7cb;
     --line: #2d3358;
     --outline: #5a6498;
     --hard-shadow: #05060f;
@@ -784,7 +788,8 @@ tbody tr:hover {
   font-size: 0.85rem;
   font-weight: 700;
   border-radius: 999px;
-  color: var(--on-ink);
+  /* dark text in both themes, like the running and lobby statuses: --on-ink is 3.61:1 here */
+  color: #0e1124;
   background: var(--backlog);
 }
 
@@ -1936,8 +1941,22 @@ tbody tr:hover {
   gap: 0.4rem;
 }
 
+/* a select whose keyboard choice is saved with Enter or the button beside it (CommitSelect) */
+.commit-select {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.commit-select-save {
+  padding: 0.3rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+/* --on-ink, not white: white on the light dark-theme --danger is only 2.48:1 */
 button.danger {
-  color: #ffffff;
+  color: var(--on-ink);
   background: var(--danger);
   border-color: var(--danger);
 }
@@ -1991,7 +2010,7 @@ button.danger {
   padding: 0.25rem 0.4rem;
   font-size: 0.8rem;
   text-align: center;
-  color: var(--muted);
+  color: var(--muted-strong);
   border-radius: 999px;
   background: var(--line);
   transition: background-color 0.4s var(--ease-out);
@@ -2002,8 +2021,9 @@ button.danger {
   background: var(--ink);
 }
 
+/* --on-ink keeps 4.5:1 on the stage blue in both themes (white is 2.80:1 in the dark one) */
 .phase-steps li.current {
-  color: #ffffff;
+  color: var(--on-ink);
   font-weight: 700;
   background: var(--analysis);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--analysis) 30%, transparent);

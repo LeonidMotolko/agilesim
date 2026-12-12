@@ -55,7 +55,9 @@ affects (from the list above, may be empty) and the reason: which problem in the
 wording points at.
 """
 
-# Template 2: retrospective feedback for one team (chat model, answers through submit_retro).
+# Template 2: retrospective feedback for one team (fast model, answers through submit_retro; the
+# chat model needs longer than the 10 s the facilitator waits, US-23). Without the opt-in the team
+# is "Team N" (assistant.tools.SessionTools, neutral mode).
 RETRO_FEEDBACK_TEMPLATE = """\
 Write retrospective feedback for team "{team}" after day {day} of {days}.
 
@@ -109,7 +111,8 @@ of 1 to 2 sentences for the teams, the effect with only the parameters it uses, 
 in one sentence (which words of the text led to the effect).
 """
 
-# Template 4: quick action "summary of the day" sent as a chat message by the panel button.
+# Template 6 in docs/ai-assistant.md (template 4, the "summary of the day", is a chat message in
+# frontend/src/components/AssistantPanel.tsx; template 5 is service.template_retro, no model).
 # Sent back to the model once when its structured answer was not valid.
 REPAIR_TEMPLATE = """\
 Your previous answer could not be used: {problem}

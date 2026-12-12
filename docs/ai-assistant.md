@@ -36,12 +36,26 @@ numbers. The assistant does this and a little more:
 The game does not depend on the assistant: without an API key the panel says so and everything
 else works. The retrospective draft still works without a key: it then gives the template text.
 
-**AI opt-in for typed text (US-23 AC1).** The facilitator's own typed text (chat messages, the
-wish for an event) is sent to the AI only when the session setting "Send my typed text to the AI"
-(`ai_free_text`) is on. It is off by default. The chat needs it: with the setting off the chat
-answers 409 "Switch on 'Send my typed text to the AI' first". With the setting off the event wish
-is not sent. The facilitator sets it when she creates the session or later
-(`PATCH /sessions/{id}/settings`).
+**AI opt-in for typed text (US-23 AC1).** Everything the facilitator typed reaches the AI only
+when the session setting "Send my typed text to the AI" (`ai_free_text`) is on. It is off by
+default. The facilitator sets it when she creates the session or later
+(`PATCH /sessions/{id}/settings`). What is sent:
+
+| | Opt-in off (default) | Opt-in on |
+| --- | --- | --- |
+| Chat, effect of an own event | Refused with 409 "Switch on 'Send my typed text to the AI' first" | Her message, or her event text |
+| Wish for the event of the day | Not sent | Sent |
+| Team names | Neutral labels "Team 1", "Team 2"… in the order the teams were created; the real names are put back into the answer she reads (the event wording, the reason, the retrospective draft) | The names |
+| Session name | Not sent | Sent (overview, chat) |
+| Her own events (source `manual` or `ai`) | Only their effect, for example "custom event: skip_roll testing", with the effect sentence the server writes | Title and effect |
+| A scheduled event she re-worded | The scenario's own title and description | The stored (edited) wording |
+| Always sent | Game numbers, card numbers, the card titles and event texts of the scenario template, rule names | The same |
+
+The screen says the same under the switch (`AssistantPanel.tsx`). The labels are mapped back only
+where the answer is shown to her as text; the `ai_drafts.prompt` column keeps the neutral prompt
+that was really sent. A label the model invents ("Team 9" in a session of two teams) stays as it
+is. Card titles come from the scenario template, which only an administrator edits, so they are
+treated as game data, not as the facilitator's typed text.
 
 ## User guide
 
@@ -53,7 +67,8 @@ For the facilitator:
    the day**. Under each answer small labels show what the assistant looked at ("read team
    numbers: Rockets", "searched the rules"). Answers take 2 to 12 seconds.
 3. **Event of the day** (on a day with a scheduled event that still waits). Optionally write a
-   wish ("something about testing"; sent only with the opt-in), press **Propose an event**. The
+   wish ("something about testing"; sent only with the opt-in; without it the AI also gets no
+   team or session names, see the table above), press **Propose an event**. The
    assistant writes a title and a description for today's scheduled event and shows the cards
    the event will affect on each board. Edit the text if needed and approve it: the scheduled
    event gets the new wording. Then **Apply** or **Dismiss** the event in the Events panel as
@@ -143,8 +158,8 @@ Files:
 
 | Task | Model | Why |
 | --- | --- | --- |
-| Chat with tools, retrospective draft | `claude-sonnet-5-5` | Decides which tools to call and in which order, combines rules with numbers, writes careful feedback; reliable tool use and many languages |
-| Event of the day | `claude-haiku-5-5` | A short, structured task with all data in the prompt; the fastest and cheapest model is enough (2 to 6 s) |
+| Chat with tools | `claude-sonnet-5-5` (chat model) | Decides which tools to call and in which order, combines rules with numbers; reliable tool use and many languages |
+| Event of the day, effect of an own event, retrospective draft | `claude-haiku-5-5` (fast model) | Short, structured tasks with all data in the prompt; the fastest and cheapest model is enough (2 to 6 s). The retrospective moved to it because the chat model needed about 17 s, more than the 10 s the facilitator waits (US-23) |
 
 Why Claude: the business analysis asks for an external LLM API and does not name a provider; I
 chose Claude because it has native tool use with JSON schemas, answers well in English, Russian
@@ -155,8 +170,10 @@ without a code change.
 
 Cost, from the production logs of 3 December 2026: a chat answer uses 2,100 to 10,400 input
 tokens (median 4,800) and 100 to 1,200 output tokens; an event about 2,000 input and 300 output
-tokens; a retrospective about 2,600 to 7,000 input and 1,500 to 2,500 output tokens. A whole
-session of 8 days with a few questions a day stays well under one US dollar.
+tokens; a retrospective about 2,600 to 7,000 input tokens, and its output is capped at 1,500
+tokens (`RETRO_MAX_TOKENS` in `service.py`; the event wording and the effect of an own event at
+1,000, a chat answer at 1,024). A whole session of 8 days with a few questions a day stays well
+under one US dollar.
 
 ## Tools and RAG
 
@@ -175,7 +192,7 @@ found by name (any case, or a unique part of it); an unknown name goes back to t
 error that lists the real teams, so the model can correct itself.
 
 **Retrieval (RAG).** `assistant/knowledge/startup_flow.md` holds the rules and facilitation notes
-in 21 sections (board, start board, dice, help, moves, WIP limits, blocked cards, emergency card,
+in 22 sections (board, start board, dice, help, moves, WIP limits, blocked cards, emergency card,
 events, the event of the day before the dice, Lead Time, money, facilitator controls, Kanban
 principles, bottlenecks, ...). Each section is a passage. Passages are
 ranked with BM25 (keyword ranking with term frequency and inverse document frequency). Why not
@@ -212,7 +229,8 @@ Sent with every request. The text is in `prompts.py`; each rule and its reason:
    each board (computed by the system) and the session data. The model returns a title, a
    description of 1 to 3 sentences, the action, the cards and a reason. It must keep the effect
    and invent no money, dice values or card numbers. The facilitator's wish (only with the
-   opt-in) is added as a wish, not as an instruction.
+   opt-in) is added as a wish, not as an instruction. Without the opt-in the data is neutral
+   (see the table under [What it does](#what-it-does)).
 2. **Retrospective feedback** (`RETRO_FEEDBACK_TEMPLATE`, fast model, answer through
    `submit_retro`): only numbers from the data, written as there; cards named by number; kind and
    specific points; advice that fits the rules; no text before the tool call. The data
@@ -231,7 +249,8 @@ Sent with every request. The text is in `prompts.py`; each rule and its reason:
    cards, and one point to raise. As a chat message it needs the opt-in.
 5. **Retrospective template** (`template_retro` in `service.py`, no model): a text filled only
    from the team's metrics (cards done, money, average Lead Time, cards in progress, waiting and
-   blocked cards) and two standard experiments. It is used when the AI is off, too slow, failed or
+   blocked cards) and two standard experiments, for example "Team B has 1 card done and earned
+   80." It passes its own number check. It is used when the AI is off, too slow, failed or
    wrote a mismatched number. The blocked AI text itself is not stored (only its reason is logged
    and returned as `fallback_reason`): a rejected draft row needs a reviewer, and nobody reviewed
    it. This is a small deviation from a full audit trail.
@@ -273,11 +292,11 @@ numbers a draft may cite.
 
 | Risk | Guard | Where |
 | --- | --- | --- |
-| Invented numbers in feedback | Typed claims are compared with their own field: cards done (any count up to the total when the clause mentions a day), money earned (a clause about a day falls back to the weak check below, as the data has no money per day; a card's value is also accepted when the clause names a card or contains "could", "would", "might", "more", "if" or "potential"), average Lead Time, a Lead Time (the named card's when one card is named, otherwise any card's or the average), rank, cards in a stage (today's board; a clause about a day falls back to the weak check) and card numbers ("finished 3 cards" must equal the cards done, not just any 3 in the data). Only common phrasings are recognised ("finished N cards", "earned $N", "rank N", "average Lead Time N", "N cards in Testing", ...); a wrong number in another wording ("1st place", "took 6 days") falls back to the weak check below. Every other number only has to appear somewhere in the data or among the rule constants, which is a weak check; a decimal may be rounded to one digit, never to a whole number. A mismatch is sent back to the model once. If the repaired draft still has a mismatch, it is blocked: the facilitator gets the template text instead, with the reasons in `fallback_reason`. A facilitator's edit is checked the same way before approval (422 on a mismatch). Numbers written as words are checked only inside typed claims, and a wrong statement without a number ("most cards waited in Testing") is not caught: that is why the facilitator reviews every draft | `checks.check_claims`, `service.retro_draft`, `service.review_draft`, `tests/core/test_assistant_parts.py` |
+| Invented numbers in feedback | Typed claims are compared with their own field: cards done ("finished N cards", "N cards are done", the template's own "N cards reached Done"; any count up to the total only when a day phrase stands right next to the count, as in "two cards were finished on day 5"), money earned ("earned $N", "revenue reached N", "profit was N", "cash: N"; always compared with the team's total, whatever day the sentence names, as the data has no money per day; the value of a card is accepted when the clause names that card, and any card's value only for money the team could have earned, with "could", "would", "might", "if" or "potential" among the three words before the amount or "more" right after it), average Lead Time ("average Lead Time N", "the mean Lead Time sits at N", "on average, cards took N days"), a Lead Time (the named card's when one card is named, otherwise any card's or the average; both ends of "Lead Times ranged from N to M days"), rank ("rank N", "ranked second", "2nd place"), cards in a stage ("N cards in Testing", "Development is holding N cards") and blocked cards ("N cards are blocked"), both against today's board unless a day phrase stands right next to the count, and card numbers. "Since day 1", "from day 1 to day N", "over the whole game", "in total" and "so far" mark totals, so they loosen nothing. Number words are read up to the tens ("fifteen", "twenty-one") inside these claims. A wrong number in another wording ("card 104 took 6 days", when a 6 appears elsewhere in the data) gets only the weak check: every other number only has to appear somewhere in the data or among the rule constants (0, 1, 2, 3, 4, 5, 6, 8), and the number of a day ("day 7") is skipped; a decimal may be rounded to one digit, never to a whole number. A mismatch is sent back to the model once. If the repaired draft still has a mismatch, it is blocked: the facilitator gets the template text instead, with the reasons in `fallback_reason`. A facilitator's edit is checked the same way before approval (422 on a mismatch). A wrong statement without a number ("most cards waited in Testing") is not caught: that is why the facilitator reviews every draft | `checks.check_claims`, `service.retro_draft`, `service.review_draft`, `tests/core/test_assistant_parts.py` |
 | Model changes the game | No tool can change a board or create an event; the event wording and the retrospective are drafts that need approval; an event action outside the allowed list discards the draft (one repair, then 422); a proposed effect of an own event is validated against the catalogue and only fills the form | `tools.py`, `service.propose_event`, `review_draft` |
 | Invalid output | JSON schema + Pydantic validation, one repair, then a clear 503 | `service._structured` |
 | Prompt injection | Rule in the system prompt; tool output is JSON data; the model has no secret to leak and no write access except proposals. The refusal itself is not guaranteed: in dialogue 6 it refused clearly, in another test a similar request got a normal summary instead of a refusal (nothing changed and nothing leaked) | dialogue 6 |
-| Personal data | Player names and e-mails never reach the model. The facilitator's own typed text (chat, event wish) is sent only when she has switched on "Send my typed text to the AI" (`ai_free_text`, off by default; US-23 AC1). The model does receive team names, card numbers and titles, event texts and the game numbers. The business analysis (legal section) planned to send metrics and rule names only; team names and card titles were added so that answers can name them, and this deviation is stated here | `tools.py`, `service.chat`, `service.propose_event`; the retrospective test checks that no player name is in the prompt |
+| Personal data | Player names and e-mails never reach the model. Nothing the facilitator typed (chat, event wish, session and team names, the texts of her own events, an edited event wording) is sent unless she has switched on "Send my typed text to the AI" (`ai_free_text`, off by default; US-23 AC1); with the switch off the teams are "Team 1", "Team 2"… and her own events go by their effect only ([table](#what-it-does)). The model always receives the game numbers, card numbers, and the card titles and event texts of the scenario template. The business analysis (legal section) planned to send metrics and rule names only; card titles and the scenario's event texts were added so that answers can name them, and this deviation is stated here | `tools.py` (`SessionTools`, neutral mode), `service.chat`, `service.propose_event`, `service.retro_draft`; tests: no player name in the prompt, and with the switch off no session name, team name or own event text in the event and retrospective prompts |
 | Cost and abuse | 30 requests per facilitator in 10 minutes and 300 requests of all facilitators together per day (429; registration is open, so the per-account limit alone is not enough); message at most 1,000 characters; history at most 12 turns; at most 6 tool rounds; output token limits; and, recommended for the owner, a monthly spend limit in the Anthropic Console. The counters live in the memory of the one server process and restart with it | `checks.RateLimiter`, `api/deps.py`, `schemas/assistant.py` |
 | Provider down | Timeout 45 s per call, two retries on 429/5xx, then 503 with a clear message; the game continues. The retrospective draft waits at most 10 s and then gives the template text | `llm.py`, `service.retro_draft` |
 | Key leaks | Key only in the Render environment (`sync: false` in `render.yaml`), never in the repository or logs | `config.py` |
@@ -349,7 +368,7 @@ day 2. The rules count both days: 2 − 1 + 1 = 2 days. …",
 ## Monitoring and evaluation
 
 Every use case writes one structured log line (`logger: agilesim.assistant`, message `assistant
-call`) with: kind (`chat`, `event_proposal`, `retro_draft`), session id, models, number of model
+call`) with: kind (`chat`, `event_proposal`, `event_effect`, `retro_draft`), session id, models, number of model
 calls, input and output tokens, tools used, latency in ms, outcome (for example `ok`,
 `llm_error`, `invalid_answer`, `timeout`), prompt version and the request id that also appears in
 the access log. A refused provider request is logged with its status and the start of the
@@ -368,8 +387,8 @@ the share of approved drafts can be measured (the BA target: 80 % published with
 
 | Test file | What it proves |
 | --- | --- |
-| `tests/core/test_assistant_parts.py` | Retrieval finds the right passage for typical questions and nothing for unrelated ones; words of other alphabets are kept; number verification: typed claims against their own field, correct sentences in several wordings pass, wrong ones are caught; rate limiter; HTTP client: request format, parsing of text and tool calls, retries, error messages; settings |
-| `tests/api/test_assistant.py` | Every endpoint with the real database: tools return the real numbers; unknown team; rules search; chat needs the opt-in; event wording of the scheduled event, action outside the allowed list, approval; tool rounds limited; history trimmed; only the owner; validation; provider failure; rate limit; daily budget of all facilitators together; retrospective from the AI, blocked mismatch and template fallback, edited draft checked again; draft review once; team feedback; no player names in the prompt |
+| `tests/core/test_assistant_parts.py` | Retrieval finds the right passage for typical questions and nothing for unrelated ones; words of other alphabets are kept; number verification: typed claims against their own field, correct sentences in several wordings pass, and the wrong sentences a code review found passing (day clauses, "more", "N cards reached Done", number words, revenue, "mean Lead Time sits at", "holding", blocked, rank words, Lead Time ranges) are caught; the template text passes its own check; rate limiter; HTTP client: request format, parsing of text and tool calls, retries, error messages; settings |
+| `tests/api/test_assistant.py` | Every endpoint with the real database: tools return the real numbers; unknown team; rules search; chat needs the opt-in; event wording of the scheduled event, action outside the allowed list, approval; tool rounds limited; history trimmed; only the owner; validation; provider failure; rate limit; daily budget of all facilitators together; retrospective from the AI, blocked mismatch and template fallback, edited draft checked again; BA US-23 AC4: of 20 drafts exactly the 5 with a wrong number are blocked, the wrong numbers written in five different wordings; draft review once; team feedback; no player names in the prompt; with the opt-in off no session name, team name, own event text or edited event wording in the prompts, and the real team name back in the answer |
 | `frontend/src/components/AssistantPanel.test.tsx` | Panel off without key; chat with history and tool labels; only the last 12 turns are sent; error keeps the question; event proposal; retrospective with warning and approval; no events before the start; bold text rendering |
 
 ## Dialogue examples
@@ -423,8 +442,8 @@ Changes after the dialogues, not re-recorded:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `AGILESIM_ANTHROPIC_API_KEY` | – | Switches the assistant on; set in Render, never in the repository |
-| `AGILESIM_ASSISTANT_CHAT_MODEL` | `claude-sonnet-5-5` | Chat and retrospective |
-| `AGILESIM_ASSISTANT_FAST_MODEL` | `claude-haiku-5-5` | Event of the day |
+| `AGILESIM_ASSISTANT_CHAT_MODEL` | `claude-sonnet-5-5` | Chat |
+| `AGILESIM_ASSISTANT_FAST_MODEL` | `claude-haiku-5-5` | Event of the day, effect of an own event, retrospective draft |
 | `AGILESIM_ASSISTANT_TIMEOUT_SECONDS` | `45` | Per model call |
 | `AGILESIM_ASSISTANT_RETRO_TIMEOUT_SECONDS` | `10` | The retrospective draft waits this long for the AI, then gives the template text |
 | `AGILESIM_ASSISTANT_MAX_TOOL_ROUNDS` | `6` | Tool rounds per chat answer |

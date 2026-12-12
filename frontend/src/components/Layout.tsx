@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { api } from "../services/api";
 import { useAuth } from "../state/AuthContext";
@@ -13,6 +13,25 @@ function BrandMark() {
       <rect x="3" y="22" width="14" height="7" rx="2" fill="var(--done)" />
     </svg>
   );
+}
+
+const TITLES: Record<string, string> = {
+  "/": "AgileSim",
+  "/login": "Facilitator sign in – AgileSim",
+  "/register": "Create a facilitator account – AgileSim",
+  "/join": "Join a game – AgileSim",
+  "/sessions": "Your sessions – AgileSim",
+  "/admin": "Administration – AgileSim",
+  "/play": "Your game – AgileSim",
+};
+
+/** The browser tab title of a route, so every page has its own (WCAG 2.4.2). */
+export function pageTitle(pathname: string): string {
+  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (path.startsWith("/sessions/")) {
+    return "Session – AgileSim";
+  }
+  return TITLES[path] ?? "Page not found – AgileSim";
 }
 
 /** Whether the signed-in facilitator may open the administration (US-28). */
@@ -38,7 +57,12 @@ function useIsAdmin(token: string | null): boolean {
 export function Layout() {
   const { auth, signOut } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const isAdmin = useIsAdmin(auth?.role === "facilitator" ? auth.token : null);
+
+  useEffect(() => {
+    document.title = pageTitle(pathname);
+  }, [pathname]);
 
   const handleSignOut = () => {
     signOut();

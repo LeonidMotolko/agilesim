@@ -6,17 +6,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from agilesim.db.enums import SprintItemStatus, SprintPhase
+from agilesim.schemas.text import CleanText, OptionalMultilineText
 
 
 class BacklogItemCreate(BaseModel):
-    title: str = Field(min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+    title: CleanText = Field(max_length=200)
     story_points: int = Field(ge=1, le=12, description="Estimate, 1 to 12 story points")
 
 
 class BacklogItemUpdate(BaseModel):
-    title: str | None = Field(
-        default=None, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$"
-    )
+    title: CleanText | None = Field(default=None, max_length=200)
     story_points: int | None = Field(default=None, ge=1, le=12)
     priority: int | None = Field(default=None, ge=0, le=10000)
 
@@ -44,7 +43,7 @@ class PlanItemRequest(BaseModel):
 
 class ReviewRequest(BaseModel):
     accepted: bool
-    note: str | None = Field(default=None, max_length=500)
+    note: OptionalMultilineText | None = Field(default=None, max_length=500)
 
 
 class SprintItemOut(BaseModel):
@@ -93,4 +92,6 @@ class ScrumStateOut(BaseModel):
 class BoardUrlRequest(BaseModel):
     """A whiteboard link (https only), or null to remove it; for the session or one team."""
 
-    board_url: str | None = Field(default=None, max_length=500, pattern=r"^https://\S+$")
+    board_url: str | None = Field(
+        default=None, max_length=500, pattern=r"^https://[^\s\x00-\x1f\x7f]+$"
+    )

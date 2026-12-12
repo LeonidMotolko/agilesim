@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from sqlalchemy.exc import DataError, OperationalError
 
 from agilesim.core.constants import HEADER_REQUEST_ID
 from agilesim.core.errors import (
@@ -20,6 +21,14 @@ from agilesim.core.logging import JsonFormatter, install_request_logging
 
 class Payload(BaseModel):
     count: int
+
+
+class DriverError(Exception):
+    """Stands in for a psycopg error, which carries the SQLSTATE of PostgreSQL."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(f"driver error {sqlstate}")
+        self.sqlstate = sqlstate
 
 
 def make_client() -> TestClient:
@@ -50,6 +59,18 @@ def make_client() -> TestClient:
     @app.get("/boom")
     def boom() -> None:
         raise RuntimeError("secret internal detail")
+
+    @app.get("/deadlock")
+    def deadlock() -> None:
+        raise OperationalError("UPDATE cards", {}, DriverError("40P01"))
+
+    @app.get("/connection-lost")
+    def connection_lost() -> None:
+        raise OperationalError("SELECT 1", {}, DriverError("08006"))
+
+    @app.get("/nul-byte")
+    def nul_byte() -> None:
+        raise DataError("SELECT secret", {"email": "a@b.co"}, DriverError("22021"))
 
     @app.post("/payload")
     def payload(body: Payload) -> Payload:
@@ -86,6 +107,31 @@ def test_unexpected_error_hides_internals() -> None:
     assert response.json() == {
         "error": {"code": "internal_error", "message": "Internal server error"}
     }
+
+
+def test_a_deadlock_is_a_conflict_to_retry() -> None:
+    response = make_client().get("/deadlock")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == {
+        "code": "conflict",
+        "message": "The boards changed meanwhile, try again",
+    }
+
+
+def test_another_database_failure_stays_an_internal_error() -> None:
+    response = make_client().get("/connection-lost")
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+
+
+def test_a_value_the_database_refuses_is_a_validation_error_without_details() -> None:
+    response = make_client().get("/nul-byte")
+
+    assert response.status_code == 422
+    assert response.json() == {"error": {"code": "validation_error", "message": "Invalid request"}}
+    assert "secret" not in response.text
 
 
 def test_validation_error_lists_the_fields() -> None:

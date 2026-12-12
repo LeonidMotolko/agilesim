@@ -112,9 +112,11 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   `session_stage_limits.stage_id`, the stage columns of the logs) and `cards.scenario_card_id`
   point at existing catalogue rows, but the database does not check that they belong to the
   *session's* scenario (only `scenario_card_work` checks this, with composite keys). The API
-  takes them from the session's scenario; today the catalogue holds a single scenario.
+  takes them from the session's scenario. The catalogue holds several scenarios (Startup Flow,
+  LegoScrum since 0014) and, since 0016, a new version row for every template edit, so this check
+  rests on the API alone.
 
-## Functions, triggers and views (migrations 0002, 0005, 0007 and 0013)
+## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014 and 0015)
 
 | Object | What it does |
 | --- | --- |
@@ -122,6 +124,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `apply_card_movement()` + trigger `card_movements_apply` | After a log row is inserted, moves the card to the logged position; refuses a move whose source position is stale. A row without a source stage (a card entering the board directly, such as the emergency card) is accepted only as the card's first movement. |
 | `set_updated_at()` + triggers `*_set_updated_at` | Maintains `updated_at` on `facilitators`, `game_sessions`, `cards`. |
 | sequence `state_version_seq` + triggers (0013) | Set `teams.state_version` when a card of the team is updated, a log row, die roll or point spend is inserted, or `refactored_on_day` changes (and `capacity` in 0014, `board_url` in 0015); set `game_sessions.state_version` on any update of the session, a new or changed event, a participant joining, changing or leaving, and a new team. `GET /sessions/{id}/version` and `GET /teams/{id}/version` read these numbers; the browser polls them every second and reloads only when they change. |
+| `bump_backlog_session_version()`, `bump_sprint_session_version()` + triggers `backlog_items_session_version`, `sprint_items_session_version` (0014) | Set `game_sessions.state_version` when a LegoScrum backlog item or a sprint item is inserted, changed or deleted (the sprint item finds its session through its team), so a page that polls the session's version sees the change. 0014 also adds `teams_capacity_version` and 0015 `teams_board_url_version`, both on `set_state_version()`. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
@@ -153,12 +156,12 @@ or running game, `pre`) and once after it (`post`) through `POST /participants/m
 | `app_read` | no | SELECT on all tables and views, except the personal columns: `facilitators.email`, `facilitators.password_hash`, `facilitators.display_name`, `participants.display_name`, `participants.token_hash` (column-level grants). Sees names and e-mails only masked, through `facilitators_masked` and `participants_masked`. |
 | `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`). |
 | `app_admin` | no | All privileges on the schema's tables and views, plus CREATE in the schema: catalogue changes and maintenance. |
-| `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md), step 4), and until then the API uses the database owner. |
+| `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md#setting-it-up-once), step "Limited database role"), and until then the API uses the database owner. |
 | migration role (`POSTGRES_USER`) | yes | Runs the migrations only (`AGILESIM_MIGRATION_DATABASE_URL`) and owns the objects they create. In the Docker setup this is the bootstrap superuser of the official PostgreSQL image; the API never uses it. |
 
 In Docker Compose and CI the application never runs under the superuser (CI checks it). On the
-free Render database the owner role is not a superuser either, but it owns the schema, so step 4 of
-the deployment guide matters. No table or view is granted to `PUBLIC` (it keeps
+free Render database the owner role is not a superuser either, but it owns the schema, so the step
+"Limited database role" of the deployment guide matters. No table or view is granted to `PUBLIC` (it keeps
 only the PostgreSQL 17 defaults: USAGE, not CREATE, on schema `public`, and EXECUTE on functions).
 New tables get **no** automatic grants: add the grant in the migration that creates the table.
 The test `test_every_table_and_view_is_readable_by_app_read` fails when a table was forgotten.
@@ -228,8 +231,13 @@ AGILESIM_MIGRATION_DATABASE_URL=... uv run alembic -c alembic.ini revision -m "d
 ```
 
 With Docker Compose the backend container runs the migrations before the API starts.
-A test compares the models with the migrated schema (`alembic` autogenerate diff must be empty), so
-the models and the migrations cannot drift apart.
+A test compares the models with the migrated schema (`test_models_match_the_migrated_schema`:
+the `alembic` autogenerate diff with `compare_type` must be empty). It covers tables, columns with
+their types and nullability, indexes, unique constraints and foreign keys. It does not compare
+CHECK constraints, server defaults, functions, triggers, views or grants, so the models and the
+migrations can still differ there. Some of these objects have tests of their own
+(`test_every_check_constraint_has_a_test`, `test_every_table_and_view_is_readable_by_app_read`),
+but those check the migrated database, not the models.
 
 ## Test data
 
@@ -241,7 +249,10 @@ the models and the migrations cannot drift apart.
   when the database has no scenario cards yet (`AGILESIM_LOAD_BACKLOG`, default `true`; the file
   is `AGILESIM_BACKLOG_FILE`, default `db/demo/backlog.sql` relative to the working directory).
   Running it again changes nothing. The all-in-one image (production on Render) contains the
-  file, so it loads it on the first start. The backend image of Docker Compose does not contain
+  file, so it loads it on the first start (the `compose` workflow checks this with demo data off).
+  Outside development (`AGILESIM_APP_ENV` other than `development`) a missing file while the
+  catalogue has no cards stops the start with an error instead of serving a site on which no game
+  can start. The backend image of Docker Compose does not contain
   `db/demo/`, so it prints "backlog skipped: … not found"; there the cards come from loading
   `backlog.sql` or `demo_data.sql` with `psql` (as the `e2e` and `compose` workflows do). Without
   Docker, run the migration from `backend/` with `AGILESIM_BACKLOG_FILE=../db/demo/backlog.sql`. The values of

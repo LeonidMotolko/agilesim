@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from agilesim.db.enums import AiDraftKind, AiDraftStatus
 from agilesim.schemas.game import EventOut
+from agilesim.schemas.text import CleanMultilineText, CleanText, OptionalMultilineText
 
 MAX_MESSAGE_LENGTH = 1000
 MAX_HISTORY = 12
@@ -50,7 +51,9 @@ class ChatReply(BaseModel):
 
 
 class EventProposalRequest(BaseModel):
-    hint: str = Field(default="", max_length=300, description="Optional wish of the facilitator")
+    hint: OptionalMultilineText = Field(
+        default="", max_length=300, description="Optional wish of the facilitator"
+    )
 
 
 class AffectedCards(BaseModel):
@@ -73,8 +76,8 @@ class EventProposalOut(BaseModel):
 
 
 class EventEffectRequest(BaseModel):
-    text: str = Field(
-        min_length=1, max_length=2000, description="The facilitator's own text of the event"
+    text: CleanMultilineText = Field(
+        max_length=2000, description="The facilitator's own text of the event"
     )
 
 
@@ -145,8 +148,8 @@ class DraftReview(BaseModel):
     content: RetroContent | None = Field(
         default=None, description="The retrospective text as the facilitator edited it"
     )
-    title: str | None = Field(default=None, min_length=1, max_length=120)
-    description: str | None = Field(default=None, min_length=1, max_length=2000)
+    title: CleanText | None = Field(default=None, max_length=120)
+    description: CleanMultilineText | None = Field(default=None, max_length=2000)
 
 
 class FeedbackOut(BaseModel):

@@ -75,7 +75,7 @@ class Problem:
     reason: str
 
 
-_WORDS = {
+_UNITS = {
     "zero": 0,
     "one": 1,
     "two": 2,
@@ -86,77 +86,191 @@ _WORDS = {
     "seven": 7,
     "eight": 8,
     "nine": 9,
+}
+_TEENS = {
     "ten": 10,
     "eleven": 11,
     "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
 }
-# A number in digits, or a number word that is not part of a longer number ("seventy",
-# "five hundred").
+_TENS = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+_WORDS = _UNITS | _TEENS | _TENS
+_ORDINALS = {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+}
+# "twenty-one" or "twenty one", a teen, or a unit. The tens come first, so that "seventy" is not
+# read as "seven".
+_WORD_NUMBER = (
+    "(?:"
+    + "|".join(_TENS)
+    + ")(?:[- ](?:"
+    + "|".join(word for word in _UNITS if word != "zero")
+    + "))?|"
+    + "|".join(_TEENS)
+    + "|"
+    + "|".join(_UNITS)
+)
+# A number in digits, or a number word that is not part of a longer number ("five hundred").
 _N = (
     r"(?P<n>\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|(?:"
-    + "|".join(_WORDS)
+    + _WORD_NUMBER
     + r")\b(?![- ](?:hundred|thousand|\w+ty\b)))"
 )
+# A rank: "2nd" or "second".
+_ORD = r"(?P<n>\d+(?:st|nd|rd|th)|" + "|".join(_ORDINALS) + r")\b"
 _STAGES = "analysis|development|testing|backlog|done"
 
 
 def _value(token: str) -> float:
     token = token.lower()
-    return float(_WORDS[token]) if token in _WORDS else float(token.replace(",", ""))
+    if token in _ORDINALS:
+        return float(_ORDINALS[token])
+    ordinal = re.fullmatch(r"(\d+)(?:st|nd|rd|th)", token)
+    if ordinal:
+        return float(ordinal.group(1))
+    parts = re.split(r"[- ]", token)
+    if all(part in _WORDS for part in parts):
+        return float(sum(_WORDS[part] for part in parts))
+    return float(token.replace(",", ""))
 
 
 def _pattern(text: str) -> re.Pattern[str]:
-    return re.compile(text.replace("N", _N), re.IGNORECASE)
+    return re.compile(text.replace("N", _N).replace("O", _ORD), re.IGNORECASE)
 
 
 # Claims about one field of the data: the number must equal that field, not just appear somewhere.
-# Text is checked after its whitespace is collapsed, so " " in a pattern means one space.
+# Text is checked after its whitespace is collapsed, so " " in a pattern means one space. In the
+# patterns "N" stands for a number and "O" for a rank ("2nd", "second"); no other capital letters.
 _CARDS_DONE = [
     _pattern(
-        r"\bN (?:cards? |of the cards )(?:are |were |is |was )?"
-        r"(?:done|finished|completed|delivered)\b"
+        r"\bN (?:cards? |of the cards )(?:are |were |is |was |have been |has been )?"
+        r"(?:now |all |already )?(?:done|finished|completed|delivered)\b"
     ),
-    _pattern(r"\b(?:finished|completed|delivered) N cards?\b"),
+    _pattern(r"\b(?:finished|completed|delivered) (?:only |just )?N cards?\b"),
     _pattern(r"\bcards? done ?[:=] ?N\b"),
     _pattern(r"\bN (?:finished|completed|done) cards?\b"),
+    # The template's own wording ("3 cards reached Done").
+    _pattern(r"\bN cards? (?:have |has )?(?:reached|moved to|got to|made it to|arrived in) done\b"),
 ]
 _MONEY = [
-    _pattern(r"\b(?:earned|made|earnings|income|revenue)(?: (?:of|is|was|were)| ?:)? \$?N"),
-    _pattern(r"\bmoney(?: earned)?(?: (?:of|is|was)| ?:)? \$?N"),
+    _pattern(
+        r"\b(?:earned|made|earnings|income|revenue|profits?|cash)"
+        r"(?: (?:of|is|was|were|reached|reaches|hit|totals?|totaled|totalled|came to|comes to"
+        r"|stood at|stands at|sits at|sat at))?(?: ?:)? \$?N"
+    ),
+    _pattern(
+        r"\bmoney(?: earned)?(?: (?:of|is|was|reached|totals?|came to|stood at|stands at))?"
+        r"(?: ?:)? \$?N"
+    ),
     _pattern(r"\$?\bN (?:money |dollars )?earned\b"),
+    _pattern(r"\$?\bN (?:dollars )?(?:in |of )?(?:revenue|profit|income|earnings)\b"),
 ]
 _AVG_LEAD_TIME = [
     _pattern(
-        r"\b(?:average|avg|mean) lead ?time(?: (?:of|is|was)| ?[:=])?"
-        r"(?: (?:about|around|roughly))? N"
+        r"\b(?:average|avg|mean) lead ?time"
+        r"(?: (?:of|is|was|sits at|stands at|stood at|sat at|came to|comes to|reached|equals)"
+        r"| ?[:=])?(?: (?:about|around|roughly|only|just))? N"
+    ),
+    # "The mean Lead Time for Alpha is 4.6", "... of the team sits at 4.6", "... for Team 1 is".
+    _pattern(
+        r"\b(?:average|avg|mean) lead ?time (?:for|of) (?:the )?[\w']+(?: \d+)?"
+        r" (?:is|was|sits at|stands at|stood at|sat at|came to|comes to|reached|equals)"
+        r"(?: (?:about|around|roughly|only|just))? N"
     ),
     _pattern(r"\blead ?time averaged(?: (?:about|around|roughly))? N"),
+    _pattern(
+        r"\bon average,? (?:the )?(?:[\w']+ )?cards? (?:took|needed|spent|waited)"
+        r"(?: (?:about|around|roughly))? N"
+    ),
+    _pattern(
+        r"\bcards? (?:took|needed|spent|waited)(?: (?:about|around|roughly))? N days? on average"
+    ),
 ]
 _LEAD_TIME = [
     _pattern(r"(?<!average )(?<!avg )(?<!mean )\blead ?time(?: (?:of|is|was)| ?[:=])? N"),
     _pattern(r"\bN[- ]days? lead ?time"),
+    # Both ends of a range must be Lead Times of the data ("ranged from 3 to 7 days").
+    _pattern(r"\blead ?times? (?:ranged|range|ranging|varied|vary|went|were) (?:from|between) N"),
+    _pattern(
+        r"\blead ?times? (?:ranged|range|ranging|varied|vary|went|were) (?:from|between) \S+"
+        r"(?: days?)? (?:to|and) N"
+    ),
 ]
-_RANK = [_pattern(r"\brank(?:ed)?(?: #| no\.?| number| ?:)? N")]
+_RANK = [
+    _pattern(r"\brank(?:ed|s)?(?: #| no\.?| number| ?:)? N"),
+    _pattern(r"\brank(?:ed|s)?(?: #| no\.?| number| ?:)? O"),
+    _pattern(
+        r"\b(?:in|took|takes|take|reached|holds?|held|is|was|finished|ended) (?:the )?O place\b"
+    ),
+]
 _IN_STAGE = [
     _pattern(
-        r"\bN cards? (?:are |were |is |sit |stuck |waiting )?in (?:the )?(?P<stage>"
+        r"\bN cards? (?:are |were |is |was )?(?:still |now |currently )?"
+        r"(?:sit |sits |sitting |stuck |waiting |wait |remain |remaining )?in (?:the )?(?P<stage>"
         + _STAGES
         + r")\b"
     ),
-    _pattern(r"\b(?P<stage>" + _STAGES + r") (?:holds|has|had|held|contains) N cards?"),
+    _pattern(
+        r"\b(?P<stage>"
+        + _STAGES
+        + r") (?:column )?(?:is |was )?(?:holds|holding|has|had|held|contains|contained)"
+        r" (?:only |just |still |now )?N cards?"
+    ),
+]
+_BLOCKED = [
+    _pattern(r"\bN (?:cards? |of the cards )(?:are |were |is |was )?(?:still |now )?blocked\b"),
+    _pattern(r"\bN blocked cards?\b"),
 ]
 _CARD_REFS = re.compile(
     r"\b(?:cards?|ID-) ?#?((?:\d+(?:, | and |/| ?, and ))*\d+)(?! ?days?\b)", re.IGNORECASE
 )
-# A count of finished cards for one day or a few days is not the team's total.
+# A count for one day or a few days ("two cards were finished on day 5") is not today's value.
+# It loosens only the claim it stands next to (see _near_a_day), never the whole sentence.
 _ABOUT_DAYS = re.compile(
     r"\b(?:on|by|in|from|during|until) (?:the )?(?:days?|last|first)\b|\bday \d", re.IGNORECASE
 )
-# Money of one card, or money the team could have earned, is not the team's total.
-_CARD_OR_WHAT_IF = re.compile(
-    r"\b(?:card|ID-) ?#?\d|\b(?:could|would|might|more|potential|if)\b", re.IGNORECASE
+# ...unless the clause speaks about the whole game: then the counts are the totals.
+_WHOLE_GAME = re.compile(
+    r"\bsince (?:the )?(?:day (?:1|one)|first day|start)\b"
+    r"|\bfrom (?:the )?(?:day (?:1|one)|first day|start) (?:to|until|through|till)\b"
+    r"|\bday (?:1|one) to day\b"
+    r"|\b(?:over|during|in|across) the (?:whole|entire|full) game\b"
+    r"|\bin total\b|\bso far\b",
+    re.IGNORECASE,
 )
+# How far a day phrase may stand from a count to be about that count.
+_DAY_REACH_BEFORE = 30
+_DAY_REACH_AFTER = 25
+# Money the team could have earned is not its total; only a word right next to the amount says
+# so ("could have earned $80", "$80 more"), never one elsewhere in the sentence.
+_WHAT_IF_BEFORE = re.compile(r"\b(?:could|would|might|potential(?:ly)?|if)\b", re.IGNORECASE)
+_MORE_AFTER = re.compile(r"(?: dollars)? more\b", re.IGNORECASE)
 _CLAUSE_END = re.compile(r"(?<=[.;!?])\s+|;\s*|\s+but\s+|\s+while\s+", re.IGNORECASE)
+_DAY_NUMBER = re.compile(r"\bdays? #?$", re.IGNORECASE)
 
 
 def _check(
@@ -168,9 +282,10 @@ def _check(
 
 
 def _preceded_by_reference(clause: str, start: int) -> bool:
-    """True for "card 105" or "day 5": the number names something, it is not a count."""
+    """True for "card 105", "day 5" or "Team 2": the number names something, it is not a
+    count."""
     before = clause[max(0, start - 6) : start].lower()
-    return bool(re.search(r"(?:card|id-|day|#) ?$", before))
+    return bool(re.search(r"(?:card|id-|day|team|#) ?$", before))
 
 
 def _claims(patterns: list[re.Pattern[str]], clause: str) -> Iterable[re.Match[str]]:
@@ -180,17 +295,39 @@ def _claims(patterns: list[re.Pattern[str]], clause: str) -> Iterable[re.Match[s
                 yield match
 
 
+def _near_a_day(clause: str, match: re.Match[str]) -> bool:
+    """True when a day phrase stands right before or after the claim ("on day 5 two cards were
+    finished", "two cards were finished on day 5") and the clause is not about the whole game."""
+    if _WHOLE_GAME.search(clause):
+        return False
+    around = clause[max(0, match.start() - _DAY_REACH_BEFORE) : match.end() + _DAY_REACH_AFTER]
+    return bool(_ABOUT_DAYS.search(around))
+
+
+def _what_if(clause: str, match: re.Match[str]) -> bool:
+    """True for money the team could have earned: a modal word among the three words before the
+    amount, or "more" right after it."""
+    words_before = clause[: match.start("n")].split()[-4:]
+    if _WHAT_IF_BEFORE.search(" ".join(words_before)):
+        return True
+    return bool(_MORE_AFTER.match(clause, match.end("n")))
+
+
 def check_claims(texts: Iterable[str], facts: Any) -> list[Problem]:
     """Numbers in ``texts`` that the data does not support.
 
-    Typed claims are checked against their own field: cards done (the total, or for one day at
-    most the total), money earned (the team's total, or a card's value when a card is named),
-    average Lead Time, a Lead Time (the named card's when the clause names one card, otherwise one
-    of the cards' Lead Times or the average), rank, cards in a stage and card numbers. Money and
-    stage counts in a clause about a day are not compared, as the data holds only today's values.
-    Only these phrasings are recognised. Every other number only has to appear in the data or
-    among the rule constants, which is a weaker check. Numbers written as words are checked only
-    inside the typed claims.
+    Typed claims are checked against their own field: cards done (the total, or at most the
+    total for a count that stands next to a day phrase), money earned (the team's total, or the
+    value of a card the clause names; any card's value only for money the team could have earned,
+    with "could", "would", "might", "if" or "potential" right before the amount or "more" right
+    after it), average Lead Time, a Lead Time (the named card's when the clause names one card,
+    otherwise one of the cards' Lead Times or the average; both ends of a range), rank (also
+    "second", "2nd place"), cards in a stage and blocked cards (today's board, unless the count
+    stands next to a day phrase) and card numbers. Money is always compared, as the data has no
+    money per day. "Since day 1", "over the whole game" and the like mark totals. Only these
+    phrasings are recognised. Every other number only has to appear in the data or among the
+    rule constants, which is a weaker check; the number of a day ("day 7") is skipped there.
+    Number words (up to the tens, "twenty-one") are read only inside the typed claims.
     """
     data = facts if isinstance(facts, dict) else {}
     metrics = data.get("metrics") or {}
@@ -207,39 +344,47 @@ def check_claims(texts: Iterable[str], facts: Any) -> list[Problem]:
         if c.get("card") is not None and c.get("lead_time_days") is not None
     }
     lead_times = list(lead_time_of.values())
+    value_of = {
+        float(c["card"]): c["value"]
+        for c in flow
+        if c.get("card") is not None and c.get("value") is not None
+    }
     card_values = [c["value"] for c in flow if c.get("value") is not None]
     average = metrics.get("avg_lead_time_days")
     per_stage = {str(k).lower(): v for k, v in (metrics.get("cards_per_stage") or {}).items()}
     done = metrics.get("cards_done") or 0
     money = metrics.get("money_earned") or 0
     rank = metrics.get("rank")
+    blocked = len(metrics.get("blocked_cards") or [])
 
     problems: list[Problem] = []
     texts = [re.sub(r"\s+", " ", text) for text in texts]
     for text in texts:
         for clause in _CLAUSE_END.split(text):
-            about_days = bool(_ABOUT_DAYS.search(clause))
-            card_or_what_if = bool(_CARD_OR_WHAT_IF.search(clause))
-
+            named = {
+                float(token)
+                for refs in _CARD_REFS.finditer(clause)
+                for token in re.findall(r"\d+", refs.group(1))
+            }
             for match in _claims(_CARDS_DONE, clause):
-                allowed = list(range(int(done) + 1)) if about_days else [done]
-                expected = f"at most {done}" if about_days else f"{done}"
+                if _near_a_day(clause, match):
+                    allowed, expected = list(range(int(done) + 1)), f"at most {done}"
+                else:
+                    allowed, expected = [done], f"{done}"
                 _check(problems, _value(match.group("n")), allowed, "cards done", expected)
-            # The data has no money per day, so a clause about a day is left out.
-            for match in [] if about_days else _claims(_MONEY, clause):
-                if card_or_what_if:
+            # The data has no money per day, so money is compared whatever day the clause names.
+            for match in _claims(_MONEY, clause):
+                if _what_if(clause, match):
                     allowed, expected = [money, *card_values], f"{money} or a card's value"
+                elif named & value_of.keys():
+                    allowed = [money, *(value_of[card] for card in named if card in value_of)]
+                    expected = f"{money} or the value of the card named"
                 else:
                     allowed, expected = [money], f"{money}"
                 _check(problems, _value(match.group("n")), allowed, "money earned", expected)
             for match in _claims(_AVG_LEAD_TIME, clause):
                 expected = "no average yet" if average is None else f"{average}"
                 _check(problems, _value(match.group("n")), [average], "average Lead Time", expected)
-            named = {
-                float(token)
-                for refs in _CARD_REFS.finditer(clause)
-                for token in re.findall(r"\d+", refs.group(1))
-            }
             for match in _claims(_LEAD_TIME, clause):
                 card = next(iter(named)) if len(named) == 1 else None
                 if card is not None and card in lead_time_of:
@@ -253,11 +398,17 @@ def check_claims(texts: Iterable[str], facts: Any) -> list[Problem]:
                 _check(problems, _value(match.group("n")), allowed, "days of Lead Time", expected)
             for match in _claims(_RANK, clause):
                 _check(problems, _value(match.group("n")), [rank], "as the rank", f"{rank}")
-            # Stage counts are compared with today's board; a clause about a day is left out.
-            for match in [] if about_days else _claims(_IN_STAGE, clause):
+            # Stage and blocked counts are compared with today's board, except a count that
+            # stands next to a day phrase (the data has no board of an earlier day).
+            for match in _claims(_IN_STAGE, clause):
+                if _near_a_day(clause, match):
+                    continue
                 stage = match.group("stage").lower()
                 count = per_stage.get(stage, 0)
                 _check(problems, _value(match.group("n")), [count], f"cards in {stage}", f"{count}")
+            for match in _claims(_BLOCKED, clause):
+                if not _near_a_day(clause, match):
+                    _check(problems, _value(match.group("n")), [blocked], "blocked", f"{blocked}")
             for match in _CARD_REFS.finditer(clause):
                 for token in re.findall(r"\d+", match.group(1)):
                     if known_cards and float(token) not in known_cards:
@@ -265,7 +416,12 @@ def check_claims(texts: Iterable[str], facts: Any) -> list[Problem]:
 
     allowed_loose = numbers_in(facts) | {float(n) for n in RULE_NUMBERS}
     for text in texts:
-        for value in numbers_in_text(text):
+        for found in _NUMBER.finditer(text):
+            value = float(found.group(0).replace(",", ""))
+            if value <= GAME_DAYS and _DAY_NUMBER.search(
+                text[max(0, found.start() - 6) : found.start()]
+            ):
+                continue  # the number of a day names it, it is not a count
             if not _matches(value, allowed_loose) and all(p.value != value for p in problems):
                 problems.append(Problem(value, f"{value:g} is not in the data"))
     return problems

@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+# One scan at a time; a second request waits instead of cancelling a scan whose report is
+# half written.
+concurrency:
+  group: zap-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   baseline:
     name: ZAP baseline scan

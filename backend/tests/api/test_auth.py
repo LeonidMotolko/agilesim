@@ -55,10 +55,19 @@ def test_registering_the_same_email_twice_is_a_conflict(client: TestClient) -> N
         {"email": "a@example.com", "display_name": "An\x00na", "password": PASSWORD},
         {"email": "a@example.com", "display_name": "Anna\nSmith", "password": PASSWORD},
         {"email": "a@example.com", "password": PASSWORD},
+        {"email": "a\x00@example.com", "display_name": "Anna", "password": PASSWORD},
     ],
 )
 def test_register_validates_input(client: TestClient, body: dict) -> None:
     response = client.post("/v1/auth/register", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_a_nul_byte_in_the_login_address_is_a_validation_error(client: TestClient) -> None:
+    """A NUL byte reached the database, which refuses it, and the login answered 500 (B4)."""
+    response = client.post("/v1/auth/login", json={"email": "a\x00@b.co", "password": PASSWORD})
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"

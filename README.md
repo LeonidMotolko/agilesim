@@ -112,7 +112,7 @@ It is deployed automatically from `main` after the CI checks pass ([deployment](
 | **Back-end** | `backend/agilesim/`: `api/routers/` (presentation), `services/` (business logic), `repositories/` (data access), `rules/` (game rules as pure functions, `startup_flow.py`), `schemas/`, `core/` (errors, logging, security). OpenAPI at `/api/docs`; error handling in `core/errors.py`; structured logging in `core/logging.py`; migrations in `backend/agilesim/db/`; database design in [docs/database.md](docs/database.md); deployment in [docs/deployment.md](docs/deployment.md) |
 | **Front-end** | `frontend/src/` (pages, components, hooks, services); architecture diagram, user flows and the stack justification in [docs/frontend.md](docs/frontend.md) |
 | **Automated tests** | Strategy, numbers and how to run: [docs/testing.md](docs/testing.md). Backend tests `backend/tests/`, frontend tests `frontend/src/**/*.test.ts(x)`, browser tests `backend/tests/e2e/`. Coverage report: step "Unit tests (pytest)" and artifact `backend-reports` (`coverage.xml`) of the `backend` workflow on GitHub Actions; `uv run pytest` prints it locally (backend 96.8 % on 4 December 2026, gate 80 %; current numbers in the latest CI run) |
-| **CI/CD** | `.github/workflows/` (backend, frontend, compose, e2e), `render.yaml` and `Dockerfile` (versioned image on ghcr.io and automatic deployment after the checks pass). Description, quality gates, the table "claimed -> where -> how to check" and links to successful and failed runs: [docs/ci-cd.md](docs/ci-cd.md) |
+| **CI/CD** | `.github/workflows/`: five workflows (backend, frontend, compose and e2e on pushes and pull requests; zap, the OWASP ZAP baseline scan of the live site, weekly and on demand), `render.yaml` and `Dockerfile` (versioned image on ghcr.io and automatic deployment after the checks pass). Description, quality gates, the table "claimed -> where -> how to check" and links to successful and failed runs: [docs/ci-cd.md](docs/ci-cd.md) |
 | **AI assistant** | `backend/agilesim/assistant/` (tools, rules retrieval, prompts, checks, service), `backend/agilesim/api/routers/assistant.py`, `frontend/src/components/AssistantPanel.tsx`. Description, architecture, models, prompts, API, limits, user guide, 16 real dialogues and the table "claimed -> where -> how to check": [docs/ai-assistant.md](docs/ai-assistant.md) |
 
 ## Quick start (Docker)
@@ -148,6 +148,7 @@ export AGILESIM_MIGRATION_DATABASE_URL=postgresql://owner:password@localhost:543
 export AGILESIM_DATABASE_URL=postgresql://agilesim_app:password@localhost:5432/agilesim
 export AGILESIM_BACKLOG_FILE=../db/demo/backlog.sql   # the path is relative to backend/
 uv run python -m agilesim.db.migrate            # create / update the schema, load the backlog once
+# first time only: create the role agilesim_app (see below the code block)
 uv run uvicorn agilesim.main:app --reload      # http://localhost:8000
 export AGILESIM_TEST_DATABASE_URL=postgresql://owner:password@localhost:5432/agilesim_test
 uv run pytest                                   # database tests are skipped without the test URL
@@ -159,3 +160,9 @@ pnpm install
 pnpm dev                                        # http://localhost:5173, /api is proxied to :8000
 pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
 ```
+
+Outside Docker nothing creates the limited role `agilesim_app` that `AGILESIM_DATABASE_URL` uses
+(in Compose `db/init/10-app-role.sh` does). Create it once after the first `migrate`, which creates
+its group role `app_write`: connect as a superuser (for example `postgres`) and
+run the SQL of [deployment.md](docs/deployment.md#setting-it-up-once), step 5 "Limited database
+role", with the password of your `AGILESIM_DATABASE_URL`.
