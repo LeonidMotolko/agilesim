@@ -1,6 +1,7 @@
 """Parts of the AI assistant that need no database: retrieval, checks and the HTTP client."""
 
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -157,7 +158,7 @@ def test_money_on_an_earlier_day_is_still_compared_with_the_total():
 
 # The facts the review of the number check used (V1-01): 3 cards done, 1,585 money, rank 2,
 # Development 3, Testing 1, one blocked card, card values 600/500/485, Lead Times 3/4/7.
-REVIEW_FACTS = {
+REVIEW_FACTS: dict[str, Any] = {
     "metrics": {
         "team": "Alpha",
         "cards_done": 3,
