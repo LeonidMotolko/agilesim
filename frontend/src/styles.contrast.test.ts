@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /*
@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
  */
 
 // Vitest runs from the frontend folder; import.meta.url is not a file: URL under jsdom.
-const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
 
 type Palette = Record<string, string>;
 
