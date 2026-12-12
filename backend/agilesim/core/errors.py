@@ -9,9 +9,14 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger(__name__)
+
+# PostgreSQL's codes for a deadlock and a serialization failure: the database rolled the
+# transaction back, so the client can simply try again.
+RETRYABLE_SQLSTATES = frozenset({"40P01", "40001"})
 
 
 class DomainError(Exception):
@@ -78,6 +83,16 @@ def error_body(code: str, message: str, details: object | None = None) -> dict[s
     return {"error": body}
 
 
+def internal_error(request: Request, exc: Exception) -> JSONResponse:
+    """Log an unexpected error with its traceback and answer 500 without any detail."""
+    logger.error(
+        "unhandled error",
+        exc_info=exc,
+        extra={"path": request.url.path, "method": request.method},
+    )
+    return JSONResponse(error_body("internal_error", "Internal server error"), status_code=500)
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
     async def handle_domain_error(_: Request, exc: DomainError) -> JSONResponse:
@@ -104,11 +119,31 @@ def register_error_handlers(app: FastAPI) -> None:
             headers=exc.headers,
         )
 
-    @app.exception_handler(Exception)
-    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.error(
-            "unhandled error",
-            exc_info=exc,
+    @app.exception_handler(OperationalError)
+    async def handle_operational_error(request: Request, exc: OperationalError) -> JSONResponse:
+        # A safety net: the services take their locks in one order, but a deadlock that slips
+        # through should read as "try again", not as a crash.
+        if getattr(exc.orig, "sqlstate", None) in RETRYABLE_SQLSTATES:
+            logger.warning(
+                "transaction aborted by the database, the client may retry",
+                extra={"path": request.url.path, "method": request.method},
+            )
+            return JSONResponse(
+                error_body("conflict", "The boards changed meanwhile, try again"),
+                status_code=409,
+            )
+        return internal_error(request, exc)
+
+    @app.exception_handler(DataError)
+    async def handle_data_error(request: Request, exc: DataError) -> JSONResponse:
+        # A safety net behind the request schemas: a value the database refuses (for example a
+        # NUL byte) is the client's mistake. No traceback: it would carry the bound parameters.
+        logger.warning(
+            "database refused a value",
             extra={"path": request.url.path, "method": request.method},
         )
-        return JSONResponse(error_body("internal_error", "Internal server error"), status_code=500)
+        return JSONResponse(error_body("validation_error", "Invalid request"), status_code=422)
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        return internal_error(request, exc)

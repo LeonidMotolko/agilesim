@@ -68,6 +68,42 @@ describe("DieTray", () => {
     expect(onRoll).not.toHaveBeenCalled();
   });
 
+  it("moves focus to the rolled face after a roll from this tray (WCAG 2.4.3)", async () => {
+    const onRoll = vi.fn().mockResolvedValue(true);
+    const rolled = { stage: "analysis" as const, day: 2, value: 4, points: 4, points_left: 4 };
+    const { rerender } = render(
+      <ul>
+        <DieTray stage="analysis" die={undefined} disabled={false} onRoll={onRoll} />
+      </ul>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Roll the Analysis die" }));
+    await waitFor(() => expect(onRoll).toHaveBeenCalled());
+    // The board reload brings the rolled die.
+    rerender(
+      <ul>
+        <DieTray stage="analysis" die={rolled} disabled={false} onRoll={onRoll} />
+      </ul>,
+    );
+
+    expect(screen.getByRole("img", { name: "Analysis die shows 4" })).toHaveFocus();
+  });
+
+  it("does not take the focus for a die that was already rolled", () => {
+    render(
+      <ul>
+        <DieTray
+          stage="analysis"
+          die={{ stage: "analysis", day: 2, value: 4, points: 4, points_left: 4 }}
+          disabled={false}
+          onRoll={vi.fn()}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByRole("img", { name: "Analysis die shows 4" })).not.toHaveFocus();
+  });
+
   it("shows the rolled value and the points that are left", () => {
     render(
       <ul>

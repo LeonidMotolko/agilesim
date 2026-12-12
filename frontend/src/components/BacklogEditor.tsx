@@ -4,6 +4,7 @@ import { useAction } from "../hooks/useAction";
 import { STORY_POINTS } from "../scrum";
 import { api } from "../services/api";
 import type { BacklogItem, ScrumTeam } from "../types/api";
+import { CommitSelect } from "./CommitSelect";
 import { ErrorBanner } from "./ErrorBanner";
 import { FormField } from "./FormField";
 
@@ -150,24 +151,28 @@ export function BacklogEditor({
                   <th scope="row">{item.title}</th>
                   <td>
                     {editable && item.status !== "accepted" ? (
-                      <select
-                        aria-label={`Story points of ${item.title}`}
-                        value={item.story_points}
-                        disabled={action.busy}
-                        onChange={(event) =>
-                          void run(() =>
+                      // Arrow keys only prepare a new estimate; Enter or "Save" sends it.
+                      <CommitSelect
+                        label={`Story points of ${item.title}`}
+                        value={String(item.story_points)}
+                        busy={action.busy}
+                        commitText="Save"
+                        commitLabel={`Save the story points of ${item.title}`}
+                        onCommit={async (value) => {
+                          const updated = await run(() =>
                             api.updateBacklogItem(sessionId, item.id, {
-                              story_points: Number(event.target.value),
+                              story_points: Number(value),
                             }),
-                          )
-                        }
+                          );
+                          return updated !== undefined;
+                        }}
                       >
                         {STORY_POINTS.map((value) => (
                           <option key={value} value={value}>
                             {value}
                           </option>
                         ))}
-                      </select>
+                      </CommitSelect>
                     ) : (
                       item.story_points
                     )}

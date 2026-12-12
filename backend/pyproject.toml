@@ -30,7 +30,9 @@ dev = [
 package = false
 # opentelemetry-api 1.46.0 (4 December 2026) changed get_logger(); FastAPI 0.165 calls it the old
 # way on every request, so the app fails with a TypeError. Remove the cap when FastAPI supports
-# it; a committed uv.lock (see backend.yml) would prevent such surprises.
+# it. Since then backend/uv.lock is committed and CI and the Dockerfiles install it with
+# `uv sync --locked`, so a new release no longer arrives unnoticed; the cap also guards `uv lock
+# --upgrade`.
 constraint-dependencies = ["opentelemetry-api<1.46"]
 
 [tool.pytest.ini_options]

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
@@ -90,6 +90,23 @@ function KanbanSession({
   const action = useAction();
   const [check, setCheck] = useState<OpenCheck | null>(null);
   const [timerMinutes, setTimerMinutes] = useState(10);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  // "Close day" is disabled while the day closes or the check is open, which drops the focus.
+  // Once that is over it gets the focus back (WCAG 2.4.3), if it is enabled at that moment: a
+  // later enabling (the event of the next day decided) must not pull the focus from elsewhere.
+  const refocusClose = useRef(false);
+  const closeAllowed = step.data?.close_allowed !== false;
+
+  useEffect(() => {
+    if (!refocusClose.current || check !== null || action.busy) {
+      return;
+    }
+    refocusClose.current = false;
+    const button = closeRef.current;
+    if (button !== null && !button.disabled) {
+      button.focus();
+    }
+  }, [check, action.busy]);
 
   const teamList = teams.data ?? [];
   const running = game.status === "running";
@@ -112,6 +129,7 @@ function KanbanSession({
 
   // Closing a day first looks for what is still open; if nothing is, the day closes at once.
   const handleClose = async () => {
+    refocusClose.current = true;
     const latest = await action.run(() => api.listEvents(game.id));
     if (latest === undefined) {
       return;
@@ -128,6 +146,7 @@ function KanbanSession({
   // Only the events shown in the dialog are dismissed (m6); one that appeared meanwhile stops
   // the closing with a message instead of being dismissed unseen.
   const confirmClose = async ({ switchOnWipLimits, dismissEventIds }: CloseChoice) => {
+    refocusClose.current = true;
     setCheck(null);
     await run(async () => {
       if (switchOnWipLimits) {
@@ -171,8 +190,9 @@ function KanbanSession({
         ) : null}
         {running ? (
           <button
+            ref={closeRef}
             type="button"
-            disabled={action.busy || check !== null || step.data?.close_allowed === false}
+            disabled={action.busy || check !== null || !closeAllowed}
             onClick={() => void handleClose()}
           >
             {finishing ? "Finish the game" : `Close day ${game.current_day}`}
@@ -206,7 +226,10 @@ function KanbanSession({
             offerWipLimits={check.offerWipLimits}
             busy={action.busy}
             onConfirm={(choice) => void confirmClose(choice)}
-            onCancel={() => setCheck(null)}
+            onCancel={() => {
+              refocusClose.current = true;
+              setCheck(null);
+            }}
           />
         ) : null}
         {running ? (

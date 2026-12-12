@@ -135,6 +135,22 @@ def test_the_backlog_is_ordered_by_priority(client: TestClient):
     assert len(state_of(client, headers, session["id"])["backlog"]) == 1
 
 
+@pytest.mark.parametrize("title", ["   ", "Roof\x00", "Roof\nWalls"])
+def test_a_blank_title_or_a_control_character_is_refused(client: TestClient, title: str):
+    """A blank title was stored as "" (C1); a NUL byte made the database fail with a 500 (B4)."""
+    headers, session = new_scrum(client)
+    url = f"/v1/sessions/{session['id']}/scrum/backlog"
+
+    added = client.post(url, json={"title": title, "story_points": 3}, headers=headers)
+    [item] = add_items(client, headers, session["id"], [3])["backlog"]
+    changed = client.patch(f"{url}/{item['id']}", json={"title": title}, headers=headers)
+
+    for response in (added, changed):
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "validation_error"
+    assert [i["title"] for i in state_of(client, headers, session["id"])["backlog"]] == ["Item 1"]
+
+
 def test_planning_stops_at_the_team_capacity(client: TestClient):
     """US-29: 10 items, capacity 4: four go into the sprint, a fifth is refused."""
     headers, session, team = started(client, capacity=4)

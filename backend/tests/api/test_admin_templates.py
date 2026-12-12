@@ -231,13 +231,40 @@ def test_an_edit_of_something_outside_the_template_is_refused(
         {"number": 1, "title": "x", "value": -1},
         {"number": 1, "title": "x", "value": 10001},
         {"number": 1, "title": "x" * 201, "value": 1},
+        {"number": 1, "title": "   ", "value": 1},  # was stored as "" (C1)
+        {"number": 1, "title": "Card\x00", "value": 1},  # was a 500 (B4)
     ],
-    ids=["empty-title", "negative", "too-much", "long-title"],
+    ids=["empty-title", "negative", "too-much", "long-title", "blank-title", "nul-title"],
 )
 def test_invalid_card_values_are_refused(
     client: TestClient, admin: dict[str, str], game: Game, card: dict
 ):
     assert edit(client, admin, {"version": 1, "cards": [card]}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "   "},
+        {"events": [{"code": "marketing_push", "title": "  ", "description": "Text."}]},
+        {"events": [{"code": "marketing_push", "title": "Push", "description": "\x00"}]},
+    ],
+    ids=["blank-name", "blank-event-title", "nul-event-description"],
+)
+def test_blank_or_control_texts_of_a_template_are_refused(
+    client: TestClient, admin: dict[str, str], game: Game, body: dict
+):
+    refused = edit(client, admin, {"version": 1, **body})
+
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "validation_error"
+    assert template(client, admin)["version"] == 1
+
+
+def test_a_template_code_with_a_control_character_is_a_validation_error(
+    client: TestClient, admin: dict[str, str]
+):
+    assert client.get(f"{URL}/startup%00flow", headers=admin).status_code == 422
 
 
 def test_the_scrum_template_can_be_renamed(client: TestClient, admin: dict[str, str]):

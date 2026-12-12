@@ -1,12 +1,22 @@
-import { type DragEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { STAGES, WORK_STAGES, nextStage, stageLabel } from "../constants";
 import type { Board, Card, WipCounter } from "../types/api";
 
+/** Moves a card; may resolve to false when the move failed (then focus stays where it is). */
+type MoveHandler = (card: Card, target: string) => void | Promise<boolean>;
+
 interface BoardViewProps {
   board: Board;
   /** Cards get action buttons when these are given (players only). */
-  onMove?: (card: Card, target: string) => void;
+  onMove?: MoveHandler;
   onSelect?: (card: Card) => void;
   selectedCardId?: string | null;
   busy?: boolean;
@@ -65,6 +75,46 @@ function useLandingAnimation(board: Board) {
   return boardRef;
 }
 
+/**
+ * A moved card is a new element in the next column, so the pressed "Move to …" button is gone
+ * and focus would fall back to the page. Once the board shows the card in its target column,
+ * the card takes the focus (WCAG 2.4.3; the card <li> has tabIndex -1 for this); a failed move
+ * clears the request.
+ */
+function useFocusAfterMove(board: Board, boardRef: RefObject<HTMLDivElement | null>) {
+  const pending = useRef<{ id: string; stage: string } | null>(null);
+
+  useEffect(() => {
+    const wanted = pending.current;
+    if (wanted === null) {
+      return;
+    }
+    const card = board.cards.find((item) => item.id === wanted.id);
+    if (card === undefined || card.stage !== wanted.stage) {
+      return;
+    }
+    pending.current = null;
+    boardRef.current?.querySelectorAll<HTMLElement>("[data-card-id]").forEach((element) => {
+      if (element.dataset.cardId === wanted.id) {
+        element.focus();
+      }
+    });
+  }, [board.cards, boardRef]);
+
+  return (onMove: MoveHandler, card: Card, target: string) => {
+    const request = { id: card.id, stage: target };
+    pending.current = request;
+    const result = onMove(card, target);
+    if (result instanceof Promise) {
+      void result.then((moved) => {
+        if (!moved && pending.current === request) {
+          pending.current = null;
+        }
+      });
+    }
+  };
+}
+
 function squaresOf(card: Card, stage: string) {
   const left = card.squares_left[stage];
   return left === undefined ? null : left;
@@ -117,7 +167,7 @@ function CardTile({
   onDragEnd,
 }: {
   card: Card;
-  onMove?: (card: Card, target: string) => void;
+  onMove?: MoveHandler;
   onSelect?: (card: Card) => void;
   selected: boolean;
   busy: boolean;
@@ -149,6 +199,7 @@ function CardTile({
     <li
       className={classes.join(" ")}
       data-card-id={card.id}
+      tabIndex={onMove !== undefined ? -1 : undefined}
       draggable={draggable}
       onDragStart={draggable ? (event) => onDragStart(card, event) : undefined}
       onDragEnd={draggable ? onDragEnd : undefined}
@@ -226,6 +277,9 @@ export function BoardView({
   busy = false,
 }: BoardViewProps) {
   const boardRef = useLandingAnimation(board);
+  const moveWithFocus = useFocusAfterMove(board, boardRef);
+  const move: MoveHandler | undefined =
+    onMove === undefined ? undefined : (card, target) => moveWithFocus(onMove, card, target);
   // The card being dragged and the column under the pointer. A card moves one column forward,
   // so only that column accepts the drop; the server still checks the rules (WIP, work left).
   const [dragState, setDragged] = useState<Card | null>(null);
@@ -293,9 +347,9 @@ export function BoardView({
               }
             }}
             onDrop={(event) => {
-              if (dragged !== null && onMove !== undefined && accepts(stage.code, event)) {
+              if (dragged !== null && move !== undefined && accepts(stage.code, event)) {
                 event.preventDefault();
-                onMove(dragged, stage.code);
+                move(dragged, stage.code);
               }
               endDrag();
             }}
@@ -323,7 +377,7 @@ export function BoardView({
                 <CardTile
                   key={card.id}
                   card={card}
-                  onMove={onMove}
+                  onMove={move}
                   onSelect={onSelect}
                   selected={selectedCardId === card.id}
                   busy={busy}

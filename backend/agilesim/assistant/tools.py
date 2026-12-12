@@ -2,10 +2,12 @@
 
 Every tool reads through the same services and repositories as the API, with the facilitator's
 own rights, and returns plain JSON. Personal data never leaves here: tools know team names,
-cards and numbers, not the people who play.
+cards and numbers, not the people who play. In neutral mode (the facilitator's AI opt-in is off,
+US-23 AC1) nothing she typed leaves either: see ``SessionTools``.
 """
 
 import json
+import re
 import uuid
 from decimal import Decimal
 from typing import Any
@@ -14,8 +16,8 @@ from sqlalchemy.orm import Session
 
 from agilesim.assistant.knowledge import KnowledgeBase, default_knowledge_base
 from agilesim.core.constants import GAME_DAYS, ROLE_FACILITATOR, STAGE_BACKLOG, STAGE_DONE
-from agilesim.db.enums import CardColumnState, EventStatus
-from agilesim.db.models import GameEvent, GameSession, Team
+from agilesim.db.enums import CardColumnState, EventSource, EventStatus
+from agilesim.db.models import GameEvent, GameSession, ScenarioEvent, Team
 from agilesim.repositories.events import EventRepository
 from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import TeamRepository
@@ -90,8 +92,39 @@ def number(value: Any) -> int | float | None:
     return int(as_float) if as_float.is_integer() else round(as_float, 2)
 
 
+def neutral_team_labels(teams: list[Team]) -> dict[uuid.UUID, str]:
+    """Labels "Team 1", "Team 2"... in the session's stable team order (creation, then name)."""
+    return {team.id: f"Team {position}" for position, team in enumerate(teams, start=1)}
+
+
+_TEAM_LABEL = re.compile(r"\bTeam \d+\b")
+
+
+def restore_team_names(text: str, names: dict[str, str]) -> str:
+    """Put the real team names back where the model wrote a neutral label ("Team 1")."""
+    if not names:
+        return text
+    return _TEAM_LABEL.sub(lambda match: names.get(match.group(0), match.group(0)), text)
+
+
+def own_event_label(event: GameEvent) -> str:
+    """An event of the facilitator's own told by its effect only, without the text she typed:
+    "custom event: skip_roll testing"."""
+    parts = ["custom event:", event.effect.value if event.effect else "none"]
+    if event.effect_stage:
+        parts.append(event.effect_stage)
+    return " ".join(parts)
+
+
 class SessionTools:
-    """The tools, bound to one session and the facilitator who runs it."""
+    """The tools, bound to one session and the facilitator who runs it.
+
+    ``neutral`` is for the facilitator's AI opt-in switched off (US-23 AC1): nothing she typed
+    goes to the model. Teams are "Team 1", "Team 2"... (``team_labels``), the session has no
+    name, her own events (source manual or ai) are told by their effect only, and a scheduled
+    event keeps the scenario's title, not a wording she edited. The chat never runs in this mode
+    (it needs the opt-in).
+    """
 
     def __init__(
         self,
@@ -99,10 +132,14 @@ class SessionTools:
         game: GameSession,
         facilitator_id: uuid.UUID,
         knowledge: KnowledgeBase | None = None,
+        *,
+        neutral: bool = False,
     ) -> None:
         self._session = session
         self._game = game
         self._facilitator_id = facilitator_id
+        self.neutral = neutral
+        self._labels: dict[uuid.UUID, str] | None = None
         self._knowledge = knowledge or default_knowledge_base()
         self._games = GameService(session)
         self._repo = GameRepository(session)
@@ -136,7 +173,7 @@ class SessionTools:
         game = self._game
         layout = build_layout(self._repo, game)
         return {
-            "session": game.name,
+            "session": None if self.neutral else game.name,
             "status": game.status.value,
             "day": game.current_day,
             "days": GAME_DAYS,
@@ -144,11 +181,11 @@ class SessionTools:
             "lead_time_convention": game.lead_time_convention.value,
             "cycle_time_definition": game.cycle_time_definition.value,
             "wip_limits": {s.code: layout.limits.get(s.id) for s in layout.work_stages()},
-            "teams": [team.name for team in self._team_list()],
+            "teams": [self.team_label(team) for team in self._team_list()],
             "events": [
                 {
                     "day": event.day,
-                    "title": event.title,
+                    "title": self.event_title(event, template),
                     "status": event.status.value,
                     "source": event.source.value,
                     # What the server does when the event is applied (the same sentence the
@@ -171,7 +208,7 @@ class SessionTools:
         for card in board.cards:
             by_stage[card.stage] = by_stage.get(card.stage, 0) + 1
         return {
-            "team": team.name,
+            "team": self.team_label(team),
             "day": board.day,
             "cards_done": int(result["done_cards"]) if result else 0,
             "money_earned": number(result["money_earned"]) if result else 0,
@@ -207,7 +244,7 @@ class SessionTools:
     def card_flow(self, team: Team) -> dict[str, Any]:
         flow = self._games.flow(team.id, self._facilitator_id, ROLE_FACILITATOR)
         return {
-            "team": team.name,
+            "team": self.team_label(team),
             "cards": [
                 {
                     "card": row.card_number,
@@ -237,6 +274,38 @@ class SessionTools:
 
     def _team_list(self) -> list[Team]:
         return self._teams.list_for_session(self._game.id)
+
+    def team_labels(self) -> dict[uuid.UUID, str]:
+        """The name the model sees for every team: its own, or "Team N" in neutral mode (read
+        once per use case, so the labels stay the same within one prompt)."""
+        if self._labels is None:
+            teams = self._team_list()
+            self._labels = (
+                neutral_team_labels(teams)
+                if self.neutral
+                else {team.id: team.name for team in teams}
+            )
+        return self._labels
+
+    def team_label(self, team: Team) -> str:
+        return self.team_labels().get(team.id, team.name)
+
+    def label_names(self) -> dict[str, str]:
+        """Neutral label -> real team name, to put the names back into the model's answer for
+        the facilitator; empty outside neutral mode."""
+        if not self.neutral:
+            return {}
+        labels = self.team_labels()
+        return {labels[team.id]: team.name for team in self._team_list() if team.id in labels}
+
+    def event_title(self, event: GameEvent, template: ScenarioEvent | None) -> str:
+        """The title the model sees: the stored one, or in neutral mode the scenario's own
+        title of a scheduled event and the effect of an own event."""
+        if not self.neutral:
+            return event.title
+        if event.source is EventSource.TEMPLATE and template is not None:
+            return template.title
+        return own_event_label(event)
 
     def team(self, name: Any) -> Team:
         """A team of this session by name: exact (any case) or a unique partial match."""

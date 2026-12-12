@@ -5,13 +5,16 @@ import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
 import type { Participant, Team } from "../types/api";
+import { CommitSelect } from "./CommitSelect";
 import { ErrorBanner } from "./ErrorBanner";
 
 /**
  * Who joined and in which team (US-03). In the lobby the facilitator puts a participant into a
  * team or moves them; the game starts only when nobody is left without a team. While the game
  * runs only a player without a team can be put into one (M1): the server refuses to move a
- * player between teams with 409 "Players change teams only in the lobby".
+ * player between teams with 409 "Players change teams only in the lobby". Because that choice
+ * is final, a team is chosen with `CommitSelect`: arrow keys only prepare it, Enter or "Assign"
+ * saves it.
  */
 export function ParticipantsPanel({
   sessionId,
@@ -37,11 +40,12 @@ export function ParticipantsPanel({
   const list = participants.data ?? [];
   const withoutTeam = list.filter((participant) => participant.team_id === null).length;
 
-  const assign = async (participant: Participant, teamId: string) => {
-    await action.run(() =>
+  const assign = async (participant: Participant, teamId: string): Promise<boolean> => {
+    const result = await action.run(() =>
       api.assignTeam(sessionId, participant.id, teamId === "" ? null : teamId),
     );
-    participants.reload();
+    await participants.reload();
+    return result !== undefined;
   };
 
   return (
@@ -70,11 +74,14 @@ export function ParticipantsPanel({
               {fixed ? (
                 <span className="participant-team">{team?.name ?? "In a team"}</span>
               ) : (
-                <select
-                  aria-label={`Team of ${participant.display_name}`}
+                <CommitSelect
+                  label={`Team of ${participant.display_name}`}
                   value={participant.team_id ?? ""}
-                  disabled={!canAssign || action.busy}
-                  onChange={(event) => void assign(participant, event.target.value)}
+                  disabled={!canAssign}
+                  busy={action.busy}
+                  commitText="Assign"
+                  commitLabel={`Assign ${participant.display_name}`}
+                  onCommit={(teamId) => assign(participant, teamId)}
                 >
                   <option value="">No team</option>
                   {teams.map((item) => (
@@ -82,7 +89,7 @@ export function ParticipantsPanel({
                       {item.name}
                     </option>
                   ))}
-                </select>
+                </CommitSelect>
               )}
             </li>
           );

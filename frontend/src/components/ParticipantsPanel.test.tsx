@@ -71,4 +71,46 @@ describe("ParticipantsPanel", () => {
     rerender(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign={false} />);
     expect(screen.getByRole("combobox", { name: "Team of Anna" })).toBeDisabled();
   });
+
+  it("does not assign while the facilitator browses the teams with the arrow keys (V2-05)", async () => {
+    vi.mocked(api.listParticipants).mockResolvedValue([person("p2", "Boris", null)]);
+    vi.mocked(api.assignTeam).mockResolvedValue(person("p2", "Boris", "t2"));
+    render(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign lobby={false} />);
+
+    const select = await screen.findByRole("combobox", { name: "Team of Boris" });
+    // On Windows every arrow key on a closed select changes the value and fires "change".
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "t1" } });
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "t2" } });
+
+    expect(api.assignTeam).not.toHaveBeenCalled();
+    expect(select).toHaveValue("t2");
+    expect(select).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Assign Boris" }));
+    await waitFor(() => expect(api.assignTeam).toHaveBeenCalledTimes(1));
+    expect(api.assignTeam).toHaveBeenCalledWith("s1", "p2", "t2");
+    expect(select).toHaveFocus();
+  });
+
+  it("assigns the keyboard choice with Enter and drops it with Escape", async () => {
+    vi.mocked(api.listParticipants).mockResolvedValue([person("p2", "Boris", null)]);
+    vi.mocked(api.assignTeam).mockResolvedValue(person("p2", "Boris", "t1"));
+    render(<ParticipantsPanel sessionId="s1" teams={TEAMS} canAssign />);
+
+    const select = await screen.findByRole("combobox", { name: "Team of Boris" });
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "t2" } });
+    fireEvent.keyDown(select, { key: "Escape" });
+    expect(select).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Assign Boris" })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "t1" } });
+    fireEvent.keyDown(select, { key: "Enter" });
+
+    await waitFor(() => expect(api.assignTeam).toHaveBeenCalledWith("s1", "p2", "t1"));
+    expect(api.assignTeam).toHaveBeenCalledTimes(1);
+  });
 });

@@ -7,8 +7,9 @@ from typing import LiteralString, cast
 import psycopg
 from alembic import command
 from alembic.config import Config
+from psycopg.rows import TupleRow
 
-from agilesim.config import get_settings
+from agilesim.config import ENV_DEVELOPMENT, get_settings
 
 _MIGRATIONS = Path(__file__).parent / "migrations"
 
@@ -44,13 +45,26 @@ def load_demo_data(url: str, script: Path) -> bool:
     False when the cards are already there (nothing is changed), True after loading. The script
     has its own transaction, so the connection must not start one.
     """
-    conninfo = url.replace("postgresql+psycopg://", "postgresql://", 1)
-    with psycopg.connect(conninfo, autocommit=True) as connection:
-        row = connection.execute(_PLAYABLE_CARDS).fetchone()
-        if row is not None and row[0] > 0:
+    with psycopg.connect(_conninfo(url), autocommit=True) as connection:
+        if _has_playable_cards(connection):
             return False
         connection.execute(cast("LiteralString", script.read_text(encoding="utf-8")))
     return True
+
+
+def has_playable_cards(url: str) -> bool:
+    """Whether the catalogue already holds the scenario's backlog cards."""
+    with psycopg.connect(_conninfo(url), autocommit=True) as connection:
+        return _has_playable_cards(connection)
+
+
+def _conninfo(url: str) -> str:
+    return url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+def _has_playable_cards(connection: psycopg.Connection[TupleRow]) -> bool:
+    row = connection.execute(_PLAYABLE_CARDS).fetchone()
+    return row is not None and row[0] > 0
 
 
 def load_reference_data() -> None:
@@ -73,6 +87,18 @@ def load_reference_data() -> None:
         candidates = [settings.backlog_file, *(p / settings.backlog_file for p in here.parents)]
         backlog = next((path for path in candidates if path.is_file()), None)
         if backlog is None:
+            # Outside development (Render runs the all-in-one image, which ships the file) the
+            # backlog is the only source of cards: starting without it would give a site on
+            # which no game can start, so the start fails instead and the old version keeps
+            # serving. The backend image of Docker Compose has no db/demo/ and runs in
+            # development; there the cards are loaded with psql, so a message is enough.
+            if settings.app_env != ENV_DEVELOPMENT and not has_playable_cards(owner_url):
+                msg = (
+                    f"backlog not found: {settings.backlog_file}, and the catalogue has no cards,"
+                    " so no game could start. Ship the file (AGILESIM_BACKLOG_FILE), load"
+                    " db/demo/backlog.sql by hand, or set AGILESIM_LOAD_BACKLOG=false"
+                )
+                raise SystemExit(msg)
             print(f"backlog skipped: {settings.backlog_file} not found")
             return
         loaded = load_demo_data(owner_url, backlog)

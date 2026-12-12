@@ -160,6 +160,32 @@ def test_a_missing_backlog_file_is_skipped(
     assert "backlog skipped" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("has_cards", "stops"), [(False, True), (True, False)], ids=["no-cards", "cards-exist"]
+)
+def test_a_missing_backlog_stops_a_production_start_only_without_cards(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    has_cards: bool,
+    stops: bool,
+) -> None:
+    """Render starts with demo data off: without the file and without cards nobody could play."""
+    settings = reference_settings(tmp_path, backlog_file=tmp_path / "missing.sql").model_copy(
+        update={"app_env": "production"}
+    )
+    calls = record_loads(monkeypatch, settings)
+    monkeypatch.setattr(migrate, "has_playable_cards", lambda url: has_cards)
+
+    if stops:
+        with pytest.raises(SystemExit, match="backlog not found"):
+            migrate.load_reference_data()
+    else:
+        migrate.load_reference_data()
+        assert "backlog skipped" in capsys.readouterr().out
+    assert calls == []
+
+
 def test_nothing_is_loaded_when_both_are_switched_off(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

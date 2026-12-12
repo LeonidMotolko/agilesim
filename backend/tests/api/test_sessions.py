@@ -369,3 +369,14 @@ def test_teams_can_be_listed_with_only_the_join_code(client: TestClient) -> None
 
     assert sorted(t["name"] for t in response.json()) == ["Alpha", "Beta"]
     assert client.get("/v1/join/NOSUCH/teams").status_code == 404
+
+
+@pytest.mark.parametrize("code", ["%00", "ABC%00EF", "AB%20CDE", "TOOLONG"])
+def test_a_join_code_that_is_not_six_letters_or_digits_is_a_validation_error(
+    client: TestClient, code: str
+) -> None:
+    """A NUL byte in the path reached the database, which refuses it: 500 instead of 404 (B4)."""
+    response = client.get(f"/v1/join/{code}/teams")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"

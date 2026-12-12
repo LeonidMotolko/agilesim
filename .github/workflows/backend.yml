@@ -1,11 +1,23 @@
 name: backend
 
+# docs/schema.sql and docs/database.md are checked here too (the schema diff step and
+# tests/db/test_data_dictionary.py), so a change of either runs the gates.
 on:
   push:
     branches: [main, dev]
-    paths: ["backend/**", "db/demo/**", ".github/workflows/backend.yml"]
+    paths:
+      - "backend/**"
+      - "db/demo/**"
+      - "docs/schema.sql"
+      - "docs/database.md"
+      - ".github/workflows/backend.yml"
   pull_request:
-    paths: ["backend/**", "db/demo/**", ".github/workflows/backend.yml"]
+    paths:
+      - "backend/**"
+      - "db/demo/**"
+      - "docs/schema.sql"
+      - "docs/database.md"
+      - ".github/workflows/backend.yml"
   workflow_dispatch:
 
 permissions:

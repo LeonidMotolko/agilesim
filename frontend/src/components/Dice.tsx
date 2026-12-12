@@ -52,21 +52,38 @@ interface DieTrayProps {
   onRoll: (stage: WorkStage) => Promise<boolean>;
 }
 
-/** The die of one stage: a dashed die to press until it is rolled, then the rolled face. */
+/**
+ * The die of one stage: a dashed die to press until it is rolled, then the rolled face.
+ *
+ * The pressed button turns into the face, so after a roll from this tray the face takes the
+ * focus (WCAG 2.4.3): the player hears the result and stays where she was.
+ */
 export function DieTray({ stage, die, disabled, noRoll, onRoll }: DieTrayProps) {
   const [rolling, setRolling] = useState(false);
   const settleTimer = useRef<number | undefined>(undefined);
+  const faceRef = useRef<HTMLSpanElement>(null);
+  const focusFace = useRef(false);
   const label = stageLabel(stage);
   const hintId = `die-hint-${stage}`;
 
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
 
+  // The rolled die arrives with the board reload, before or after the roll's promise settles.
+  useEffect(() => {
+    if (die !== undefined && focusFace.current) {
+      focusFace.current = false;
+      faceRef.current?.focus();
+    }
+  }, [die]);
+
   const roll = () => {
     setRolling(true);
+    focusFace.current = true;
     void onRoll(stage).then((rolled) => {
       if (rolled) {
         settleTimer.current = window.setTimeout(() => setRolling(false), ROLL_SETTLE_MS);
       } else {
+        focusFace.current = false;
         setRolling(false);
       }
     });
@@ -77,6 +94,8 @@ export function DieTray({ stage, die, disabled, noRoll, onRoll }: DieTrayProps) 
       {die !== undefined ? (
         <span
           key={die.value}
+          ref={faceRef}
+          tabIndex={-1}
           className={`die${rolling ? " die-land" : ""}`}
           role="img"
           aria-label={`${label} die shows ${die.value}`}

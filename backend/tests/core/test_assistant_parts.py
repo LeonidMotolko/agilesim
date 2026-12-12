@@ -111,7 +111,7 @@ def test_correct_claims_and_numbers_from_the_data_or_the_rules_pass():
         "Two cards were finished on day 5.",  # a count for one day, not the total
         "Alpha has 5 cards done, 2 cards in Analysis and 3 cards in Development.",
         "Revenue: $405 from 5 cards.",
-        "The team earned seventy dollars from card 105.",  # "seventy" is not "seven"
+        "The team earned eighty dollars from card 105.",  # "eighty" is not "eight"
         "Pulled cards 5 days before the WIP limits began.",  # 5 days, not card 5
         "Card 105 had a Lead Time of 4 days.",
     ],
@@ -148,11 +148,118 @@ def test_other_invented_numbers_are_reported_once():
     assert unverified_numbers(["2 cards, 40% faster", "again 40"], TEAM_FACTS) == [40.0]
 
 
-def test_money_on_an_earlier_day_is_not_compared_with_the_final_total():
-    # The data has no money per day, so the number is only reported as not in the data.
+def test_money_on_an_earlier_day_is_still_compared_with_the_total():
+    # The data has no money per day, so a day clause cannot make a money claim unverifiable.
     [problem] = check_claims(["By day 4, Alpha had earned $210."], TEAM_FACTS)
     assert problem.value == 210
-    assert problem.reason == "210 is not in the data"
+    assert problem.reason == "210 money earned, but the data says 405"
+
+
+# The facts the review of the number check used (V1-01): 3 cards done, 1,585 money, rank 2,
+# Development 3, Testing 1, one blocked card, card values 600/500/485, Lead Times 3/4/7.
+REVIEW_FACTS = {
+    "metrics": {
+        "team": "Alpha",
+        "cards_done": 3,
+        "money_earned": 1585,
+        "avg_lead_time_days": 4.67,
+        "rank": 2,
+        "cards_per_stage": {"backlog": 10, "development": 3, "testing": 1, "done": 3},
+        "in_progress": [
+            {"card": 104, "stage": "development", "squares_left": 2},
+            {"card": 108, "stage": "development", "squares_left": 1},
+            {"card": 109, "stage": "development", "squares_left": 3},
+            {"card": 110, "stage": "testing", "squares_left": 0},
+        ],
+        "in_progress_count": 4,
+        "ready_to_move": [{"card": 110, "stage": "testing"}],
+        "blocked_cards": [104],
+    },
+    "card_flow": [
+        {"card": 115, "value": 600, "pulled_day": 1, "done_day": 4, "lead_time_days": 3},
+        {"card": 105, "value": 500, "pulled_day": 1, "done_day": 5, "lead_time_days": 4},
+        {"card": 101, "value": 485, "pulled_day": 1, "done_day": 8, "lead_time_days": 7},
+        {"card": 104, "value": 300, "pulled_day": 2, "done_day": None, "lead_time_days": None},
+    ],
+    "overview": {"day": 8, "days": 8, "wip_limits": {"analysis": 2, "development": 3}},
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        # A day word no longer switches off the money check or the total of cards done.
+        ("Since day 1 the team finished 2 cards and earned 600.", {2, 600}),
+        ("Over the whole game (day 1 to day 6) the team earned 500 and finished 1 card.", {1, 500}),
+        ("In the first round the team earned 600.", {600}),
+        ("By the last day the team earned 500.", {500}),
+        # "more" or "if" elsewhere in the sentence does not make the amount a what-if.
+        ("The team earned 600, more than the other teams.", {600}),
+        ("The team earned 485 in the first round, 600 more than expected.", {485}),
+        # The template's own wording and other common phrasings are typed claims now.
+        ("4 cards reached Done.", {4}),
+        ("Fifteen cards are done.", {15}),
+        ("The team finished twenty cards.", {20}),
+        ("The team finished twenty-one cards.", {21}),
+        ("Revenue reached 600.", {600}),
+        ("Profit was 600.", {600}),
+        ("Cash: 600.", {600}),
+        ("The mean Lead Time sits at 6 days.", {6}),
+        ("On average, cards took 6 days from pull to Done.", {6}),
+        ("Development is holding 5 cards.", {5}),
+        ("Testing has only 6 cards.", {6}),
+        ("Two cards are blocked.", {2}),
+        # The review listed "ranked second" with rank 2, which is right; these are wrong.
+        ("The team is ranked first.", {1}),
+        ("The team ranks 1st.", {1}),
+        ("Alpha took first place.", {1}),
+        ("Lead Times ranged from 1 to 8 days.", {1, 8}),
+        # Without the opt-in the model writes "Team 1"; the label's number is not a claim.
+        ("The mean Lead Time for Team 1 is 6 days.", {6}),
+    ],
+)
+def test_wrong_numbers_in_common_wordings_are_caught(text: str, wrong: set[int]):
+    assert {problem.value for problem in check_claims([text], REVIEW_FACTS)} == wrong
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Since day 1 the team finished 3 cards and earned 1,585.",
+        "Over the whole game the team earned $1,585 and finished 3 cards.",
+        "3 cards reached Done.",
+        "Three cards are done.",
+        "Revenue reached 1,585.",
+        "Profit was $1,585.",
+        "The mean Lead Time sits at 4.7 days.",
+        "On average, cards took 4.67 days from pull to Done.",
+        "Development is holding 3 cards.",
+        "Testing has only 1 card.",
+        "One card is blocked.",
+        "The team is ranked second.",
+        "Alpha took second place with $1,585 earned.",
+        "Lead Times ranged from 3 to 7 days.",
+        "Card 115 earned $600 on day 4.",  # a named card's value
+        "Two cards were finished on day 5.",  # a count of one day, at most the total
+        "On day 1, five cards were in Analysis.",  # a board of an earlier day
+        "On day 3 two cards were blocked by the integration error.",
+        "Finishing card 104 could have earned $500 more.",  # money the team could have earned
+        "Card 101 waited until day 8 and had a Lead Time of 7 days.",
+        "Days 5-8 were played with WIP limits; on day 7 the emergency card arrived.",
+        "The mean Lead Time for Team 1 is 4.67 days.",
+        "Team 1 has 3 cards done and 1 blocked card.",
+    ],
+)
+def test_correct_numbers_in_those_wordings_pass(text: str):
+    assert check_claims([text], REVIEW_FACTS) == []
+
+
+def test_the_template_text_passes_its_own_check():
+    content = template_retro(REVIEW_FACTS["metrics"])
+    texts = [content.summary, *content.went_well, *content.to_improve, *content.experiments]
+
+    assert content.went_well == ["3 cards reached Done."]
+    assert check_claims(texts, REVIEW_FACTS) == []
 
 
 def test_an_average_that_does_not_exist_yet_cannot_be_cited():
@@ -329,7 +436,7 @@ def test_the_template_retro_uses_only_the_metrics():
     content = template_retro(metrics)
 
     assert content.summary == (
-        "Team Alpha has 5 cards done and earned 405. The average Lead Time is 4.6 days."
+        "Alpha has 5 cards done and earned 405. The average Lead Time is 4.6 days."
     )
     assert content.went_well == ["5 cards reached Done."]
     assert content.to_improve == [
@@ -346,5 +453,23 @@ def test_the_template_retro_uses_only_the_metrics():
 def test_the_template_retro_of_a_team_without_results_is_short():
     content = template_retro({"team": "Beta", "cards_done": 0, "money_earned": 0})
 
-    assert content.summary == "Team Beta has 0 cards done and earned 0."
+    assert content.summary == "Beta has 0 cards done and earned 0."
     assert (content.went_well, content.to_improve) == ([], [])
+
+
+def test_the_template_retro_names_the_team_once_and_counts_one_card_as_one():
+    metrics = {
+        "team": "Team B",
+        "cards_done": 1,
+        "money_earned": 80,
+        "in_progress": [{"card": 104}],
+    }
+
+    content = template_retro(metrics)
+
+    assert content.summary == "Team B has 1 card done and earned 80."
+    assert content.went_well == ["1 card reached Done."]
+    assert content.to_improve == ["1 card is still in progress on the board."]
+    facts = {"metrics": metrics, "card_flow": [], "overview": {}}
+    texts = [content.summary, *content.went_well, *content.to_improve, *content.experiments]
+    assert check_claims(texts, facts) == []

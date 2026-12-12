@@ -23,17 +23,29 @@ interface ToastApi {
 
 const MAX_TOASTS = 4;
 const INFO_MS = 4000;
-const ERROR_MS = 8000;
 
 // Without a provider (in small component tests) notifying does nothing.
 const ToastContext = createContext<ToastApi>({ notify: () => undefined });
 
+/** The text for a live region: a repeated message gets a trailing space so it is read again. */
+function nextAnnouncement(current: string, message: string): string {
+  return current === message ? `${message}\u00a0` : message;
+}
+
 /**
  * Short messages that float over the page. They never take part in the layout, so showing
  * one cannot push the board around.
+ *
+ * Screen readers hear them through two live regions that exist from the first render (a region
+ * inserted together with its text is often not read): info politely, errors assertively. The
+ * regions carry aria-live but no role, so they never add a second "alert" or "status" next to
+ * the page's own banners. Info toasts close after a few seconds; error toasts stay until they
+ * are dismissed or replaced, so nobody has to read a refusal against the clock (WCAG 2.2.1).
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [polite, setPolite] = useState("");
+  const [assertive, setAssertive] = useState("");
   const nextId = useRef(1);
   const timers = useRef<number[]>([]);
 
@@ -50,9 +62,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         ...current.filter((toast) => toast.message !== message).slice(-(MAX_TOASTS - 1)),
         { id, kind, message },
       ]);
-      timers.current.push(
-        window.setTimeout(() => dismiss(id), kind === "error" ? ERROR_MS : INFO_MS),
-      );
+      if (kind === "error") {
+        setAssertive((current) => nextAnnouncement(current, message));
+      } else {
+        setPolite((current) => nextAnnouncement(current, message));
+        timers.current.push(window.setTimeout(() => dismiss(id), INFO_MS));
+      }
     },
     [dismiss],
   );
@@ -67,13 +82,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {polite}
+      </div>
+      <div className="visually-hidden" aria-live="assertive" aria-atomic="true">
+        {assertive}
+      </div>
       <div className="toasts">
         {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={`toast toast-${toast.kind}`}
-            role={toast.kind === "error" ? "alert" : "status"}
-          >
+          <div key={toast.id} className={`toast toast-${toast.kind}`}>
             <span>{toast.message}</span>
             <button
               type="button"

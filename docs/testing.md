@@ -83,6 +83,21 @@ Tests run on every push to `main` and `dev` and on every pull request that chang
 workflow watches (each workflow has a `paths` filter). Nothing is merged with a red check: this is
 a team rule followed by hand, because branch protection is not switched on in GitHub.
 
+## KPI evidence
+
+Where each KPI of the business analysis (Table 6, Table 20) and the testable non-functional
+requirements are measured. K1, K2 and K4 run in every CI run of the `backend` workflow.
+
+| KPI / NFR | BA target | Evidence | When |
+| --- | --- | --- | --- |
+| **K1** Logging completeness | 100 % of Done cards have a complete state trail; replaying the log reproduces the final board | `backend/tests/api/test_kpis.py` plays a scripted 8-day Startup Flow game through the API (chosen dice, four scenario events applied and one dismissed, WIP limits in Round 2, six cards Done on four different days): `test_k1_every_change_of_a_card_is_logged_once_in_the_order_of_play`, `test_k1_every_done_card_has_a_state_for_every_day_from_its_pull_to_done` (US-17 AC2, `card_daily_state`, the K1 share asserted as 1.0), `test_k1_the_movement_chain_has_no_gap_and_replaying_it_gives_the_final_board`, `test_k1_the_csv_export_has_one_row_per_logged_movement` (US-18). Supporting: `tests/db/test_logic.py::test_daily_state_has_no_gap_between_the_pull_and_done`; in the browser `tests/e2e/test_game.py::test_the_end_of_the_game_is_shown_to_the_player` (eight days, both exports downloaded) | every `backend` run; e2e in the `e2e` workflow |
+| **K2** Metric correctness | (a) 100 % of Done cards have Lead and Cycle Time; (b) 100 % agreement with the reference set; (c) money = sum of the Done card values | (a) and (c) on the scripted game: `test_kpis.py::test_k2_lead_and_cycle_time_of_every_done_card_match_the_log` (every card's pull day, Done day, Lead and Cycle Time recomputed from its own movements, the expected values of the script, the averages on Results) and `test_k2_the_team_money_is_the_sum_of_the_done_card_values_only`. (b) the reference set (cards 102, 104, 105, 115: mean Lead Time 3.5, money 330): `tests/db/test_logic.py::test_money_counts_only_cards_in_done`; the conventions: `test_lead_time_is_done_day_minus_pull_day_by_default`, `test_lead_time_can_count_the_pull_day_too`, `test_cycle_time_leaves_out_the_days_a_card_waited_in_ready` | every `backend` run |
+| **K3** Metric latency | p95 ≤ 2 s from a card move to the dashboard, 36 users | `backend/scripts/load_test.py` (6 teams of 6 against a deployment; prints p50/p95/max, exits with 1 above 2 s). Measured separately, not in CI | by hand, before the pilot |
+| **K4** Rule enforcement | 100 % of a scripted illegal-action set rejected | `backend/tests/api/test_k4_illegal_actions.py::test_k4_every_illegal_action_is_refused_and_changes_nothing`: one parametrized row per rule (67 rows: moves, WIP limits on move and pull, dice and points, blocks, emergency, events, pause, roles and other teams, the end of the game, Kanban actions on a LegoScrum session, LegoScrum planning and review); each row asserts the status code, the message and that the logs and the board did not change. The pure rules: `tests/rules/test_startup_flow.py`, `tests/rules/test_events.py` | every `backend` run |
+| **NFR-05** Security | Argon2 passwords; HTTPS; 403 on cross-team access; no high finding in the OWASP baseline scan; 0 of 20 prompt-injection inputs change an AI draft | Argon2: `tests/core/test_security.py::test_password_hash_is_argon2_and_verifies`. Cross-team 403: the K4 rows `roll-on-another-teams-board` and `move-on-another-teams-board`, `tests/api/test_game.py::test_board_is_private_to_the_team_and_its_facilitator`. Headers: `tests/core/test_site.py`. OWASP baseline: `.github/workflows/zap.yml` against the deployed site (report in the `zap-report` artifact). HTTPS is a property of the deployment ([deployment.md](deployment.md)). The prompt-injection set has no automated test yet (see Known gaps) | every `backend` run; ZAP weekly and on demand |
+| **NFR-07** Accessibility | 0 serious or critical axe-core violations on the join, board and dashboard screens; WCAG 2.2 AA | `backend/tests/e2e/test_accessibility.py` (axe-core); the theme colour pairs: `frontend/src/styles.contrast.test.ts` | `e2e` and `frontend` runs |
+| **NFR-08** Maintainability | Backend coverage ≥ 70 %; rule engine ≥ 90 % | The coverage gate `fail_under = 80` in `backend/pyproject.toml` fails the `backend` run below 80 %; the rule engine (`agilesim/rules`) is read from the same coverage table (100 % at the last count, no separate gate) | every `backend` run |
+
 ## LegoScrum tests (phase 2)
 
 | Layer | File | What it checks |
@@ -114,12 +129,15 @@ a team rule followed by hand, because branch protection is not switched on in Gi
 | Database | `backend/tests/db/test_logic.py`, `test_migrations.py` | `app_write` may insert a template version but not update it; undoing 0016 removes the INSERT right |
 | Core | `backend/tests/core/test_site.py` | Pages get the Content Security Policy and HSTS, the API does not; `nosniff`, `X-Frame-Options` and `Referrer-Policy` on every response, each header once |
 | Frontend | `src/utils/templates.test.ts`, `src/pages/AdminPage.test.tsx` | Only changed cards and events are sent, spaces ignored; the template editor saves the changed card value and event title as the next version |
-| End-to-end | `backend/tests/e2e/test_accessibility.py` | axe-core 4.10 (WCAG 2.0/2.1/2.2 A and AA tags) finds no serious or critical problem on the home, join, sign-in and registration pages, a form with errors, the sessions page, the lobby, the facilitator dashboard and the player board before and after a roll (NFR-07) |
+| End-to-end | `backend/tests/e2e/test_accessibility.py` | axe-core 4.10 (WCAG 2.0/2.1/2.2 A and AA tags) finds no serious or critical problem, in the light and the dark theme, on the home, join, sign-in and registration pages, a form with errors, the join page after a wrong code (error banner), the sessions page, the lobby, the facilitator dashboard, the player board before and after a roll (the audit waits for the die result) and the paused game on both pages (NFR-07) |
 | Security scan | `.github/workflows/zap.yml` | OWASP ZAP baseline (passive) scan of the deployed site every Monday and on demand; missing clickjacking, `nosniff` or CSP headers fail it (`.zap/rules.tsv`), other findings are warnings in the report (NFR-05) |
 
 ## Principles
 
-**FIRST.** Tests are *fast* (the backend suite takes about 20 s), *isolated* (every database
+**FIRST.** Tests are *fast* (the unit and rule tests take seconds; the whole backend suite with
+the database and API tests takes a minute or two, see the duration in the step "Unit tests
+(pytest)" of the latest `backend` run; for reference, 647 tests took 98.8 s on 94d8342, before
+the KPI tests were added), *isolated* (every database
 test runs in a transaction that is rolled back; e2e tests create their own accounts and
 sessions with random names), *repeatable* (the die is injected into the game service, so API
 tests choose the roll; e2e tests read the rolled value from the page instead of assuming one),
@@ -134,7 +152,8 @@ start, names that differ only in case, a password that is too short.
 **Authorization and errors are tested as features.** The API tests assert more than 60
 error answers: 401 (no or wrong credentials), 403 (wrong role or someone else's session), 404,
 409 (conflict) and 422 (invalid input or a rule of the game), and the error body has the same
-shape everywhere (`{"error": {"code", "message"}}`).
+shape everywhere (`{"error": {"code", "message"}}`). The refusals of the game rules are also
+gathered in one table, the K4 set (`tests/api/test_k4_illegal_actions.py`, see KPI evidence).
 
 **The API runs with production privileges.** API tests switch to the limited role
 `app_write`, so a statement the production role may not run fails in the test, not only in
@@ -156,10 +175,11 @@ behaviour (`test_a_team_name_can_be_used_only_once`). Folders mirror the layers 
 | --- | --- |
 | Frontend line coverage is not measured; component and e2e tests cover the screens | Frontend logic is thin (state is local to pages). Measuring it with Vitest coverage is a planned addition |
 | E2E tests cover the main journeys, not every rule in the browser | Rules are tested at the API level, where each case is cheap and exact |
-| Two browser tests share one stack and database | They use unique names, so they do not collide; the data of earlier runs stays |
+| All browser tests share one stack and database | They use unique names, so they do not collide; the data of earlier runs stays |
 | No load test in CI, no mutation or property-based tests, no contract tests | Out of scope for the minimum; `backend/scripts/load_test.py` measures the live-update delay with 36 users (6 teams of 6) against a deployment, run by hand |
-| Event days 2–7 are tested through the API; the browser test only plays day 1 | Events are applied by the facilitator and covered by `tests/api/test_events.py` |
-| No browser test covers drag and drop, export, pause and correction, refactoring, the timer, the dashboard, the survey or the administration screen | They are covered by API tests (for example `tests/api/test_export.py`, `test_pause_and_correction.py`, `test_refactoring.py`) and component tests (`BoardView.test.tsx`); a browser test for each is a planned addition |
+| The browser test of a whole game (`tests/e2e/test_game.py`) plays all eight days but dismisses every scenario event; only an own event with an effect is applied in the browser | Applying the scenario events is covered by `tests/api/test_events.py` and by the scripted K1 game in `tests/api/test_kpis.py`, which applies four of the five |
+| No browser test covers drag and drop, a manual correction, refactoring, the day timer or the administration screen; the pause is pressed only by the accessibility test | They are covered by API tests (`tests/api/test_pause_and_correction.py`, `test_refactoring.py`, `test_assignment_and_timer.py`, `test_admin.py`, `test_admin_templates.py`) and component tests (`DayTimer.test.tsx` for the timer and its pause, `PlayPage.test.tsx` for the paused board, `AdminPage.test.tsx`); a browser test for each is a planned addition |
+| The 20 prompt-injection inputs of NFR-05 (OWASP LLM01) are not an automated test | The assistant only drafts; retrospective drafts are checked against the game's numbers (`tests/api/test_assistant.py`, `tests/core/test_assistant_parts.py`) and published by the facilitator; writing the injection set as a test is open |
 | Live updates within 2 s (US-04, US-21) are not measured in CI | The version endpoints and their triggers are tested through the API; `backend/scripts/load_test.py` measures p50/p95 with 36 users and exits with 1 above 2 s (`uv run python scripts/load_test.py --base-url https://agilesim.onrender.com/api/v1`) |
 | LegoScrum (simplified phase 2) has one browser test, from the facilitator's side only; no browser test of the player's sprint page or of a whole three-sprint game | The rules (capacity, phases, review, velocity, access) are tested through the API in `tests/api/test_scrum.py`; the player's page and every panel have component tests; the end of the game is covered by `test_the_game_ends_after_the_last_retrospective` |
 | The tone at the end of a LegoScrum phase (US-31) is not heard by any test | Browsers allow sound only after a user gesture, so the tone is optional; the tests check the visual "Time is up" and the `aria-live` message, and that a refused `AudioContext` does not break the page |

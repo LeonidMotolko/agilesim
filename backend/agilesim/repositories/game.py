@@ -329,10 +329,16 @@ class GameRepository:
     # ------------------------------------------------------------------ live updates
 
     def session_version(self, session_id: uuid.UUID) -> str:
-        """The session's own version and the newest version of its teams (0013 triggers)."""
+        """The session's own version and the sum of its teams' versions (0013 triggers).
+
+        A sum, not the newest: two teams take numbers from one sequence, and the one that took
+        the lower number may commit later; max() would not change then, and the dashboard would
+        miss that commit until the safety poll. Every team's number only grows, so the sum
+        changes on every commit. Clients only compare the string for equality.
+        """
         row = self._session.execute(
             sa.text(
-                "SELECT g.state_version, COALESCE(max(t.state_version), 0) "
+                "SELECT g.state_version, COALESCE(sum(t.state_version), 0) "
                 "FROM game_sessions g LEFT JOIN teams t ON t.session_id = g.id "
                 "WHERE g.id = :session_id GROUP BY g.state_version"
             ),
@@ -434,39 +440,65 @@ class GameRepository:
     # ------------------------------------------------------------------ events and blocks
 
     def backlog_cards(
-        self, team_id: uuid.UUID, backlog_stage_id: uuid.UUID
+        self, team_id: uuid.UUID, backlog_stage_id: uuid.UUID, *, lock: bool = False
     ) -> list[tuple[Card, ScenarioCard]]:
-        """The team's cards still in the backlog, most valuable first (no emergency card)."""
-        rows = self._session.execute(
-            sa.select(Card, ScenarioCard)
-            .join(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
-            .where(
-                Card.team_id == team_id,
-                Card.stage_id == backlog_stage_id,
-                ScenarioCard.is_emergency.is_(False),
-            )
-            .order_by(ScenarioCard.value.desc(), ScenarioCard.number)
+        """The team's cards still in the backlog, most valuable first (no emergency card);
+        ``lock`` holds them until the commit (see ``_ranked``)."""
+        return self._ranked(
+            Card.team_id == team_id,
+            Card.stage_id == backlog_stage_id,
+            ScenarioCard.is_emergency.is_(False),
+            lock=lock,
         )
-        return [(card, scenario_card) for card, scenario_card in rows]
 
     def top_cards_in_stage(
-        self, team_id: uuid.UUID, stage_id: uuid.UUID, limit: int
+        self, team_id: uuid.UUID, stage_id: uuid.UUID, limit: int, *, lock: bool = False
     ) -> list[tuple[Card, ScenarioCard]]:
         """The most valuable cards of a column (in progress or ready, as in BA US-12) that are not
-        blocked yet and not the emergency card: the cards a blocking event blocks."""
-        rows = self._session.execute(
+        blocked yet and not the emergency card: the cards a blocking event blocks; ``lock``
+        holds the candidates until the commit (see ``_ranked``)."""
+        return self._ranked(
+            Card.team_id == team_id,
+            Card.stage_id == stage_id,
+            Card.is_blocked.is_(False),
+            ScenarioCard.is_emergency.is_(False),
+            lock=lock,
+        )[:limit]
+
+    def _ranked(
+        self, *conditions: sa.ColumnElement[bool], lock: bool
+    ) -> list[tuple[Card, ScenarioCard]]:
+        """The cards that meet ``conditions``, most valuable first.
+
+        Without ``lock`` this is a plain read (the AI preview of an event). With ``lock`` every
+        candidate row is locked first, in card-id order, and only then ranked: an event that
+        changes several cards of a team must hold all of them before its first UPDATE locks the
+        team row (trigger ``cards_team_version``), because players lock a card first and the team
+        second (``lock_team``); taking the cards one by one deadlocked with a player's spend or
+        move. Locking all candidates in one fixed order, not just the top ones, keeps the order
+        the same for every caller. Under READ COMMITTED, PostgreSQL re-checks the WHERE clause on
+        the newest version of a row it had to wait for, so a card a player moved out of the
+        column or that got blocked meanwhile drops out instead of being changed where it no
+        longer is; ``populate_existing`` refreshes rows the session had loaded before.
+        """
+        query = (
             sa.select(Card, ScenarioCard)
             .join(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
-            .where(
-                Card.team_id == team_id,
-                Card.stage_id == stage_id,
-                Card.is_blocked.is_(False),
-                ScenarioCard.is_emergency.is_(False),
-            )
-            .order_by(ScenarioCard.value.desc(), ScenarioCard.number)
-            .limit(limit)
+            .where(*conditions)
         )
-        return [(card, scenario_card) for card, scenario_card in rows]
+        if not lock:
+            rows = self._session.execute(
+                query.order_by(ScenarioCard.value.desc(), ScenarioCard.number)
+            )
+            return [(card, scenario_card) for card, scenario_card in rows]
+        rows = self._session.execute(
+            query.order_by(Card.id)
+            .with_for_update(of=Card)
+            .execution_options(populate_existing=True)
+        )
+        found = [(card, scenario_card) for card, scenario_card in rows]
+        found.sort(key=lambda row: (-row[1].value, row[1].number))
+        return found
 
     def emergency_scenario_card(self, scenario_id: uuid.UUID) -> ScenarioCard | None:
         return self._session.scalars(

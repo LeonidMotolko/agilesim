@@ -188,6 +188,46 @@ def test_an_effect_outside_the_catalogue_is_invalid(client: TestClient, db: Sess
     assert refused.json()["error"]["code"] == "validation_error"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        {"title": "   "},
+        {"title": "Power\x00cut"},
+        {"description": "  \n "},
+        {"description": "Offline\x00"},
+    ],
+    ids=["blank-title", "nul-title", "blank-description", "nul-description"],
+)
+def test_a_blank_text_or_a_control_character_is_invalid(
+    client: TestClient, db: Session, text: dict
+):
+    """A blank title was stored as ""; a NUL byte made the database fail with a 500 (B4, C1)."""
+    game = new_game(client, db)
+    body = {"title": "Own event", "description": "Read aloud.", **text}
+
+    refused = game.client.post(
+        f"/v1/sessions/{game.session_id}/events", json=body, headers=game.facilitator
+    )
+
+    assert refused.status_code == 422
+    assert refused.json()["error"]["code"] == "validation_error"
+    assert events(client, game) == []
+
+
+def test_the_text_of_an_event_is_stored_without_surrounding_space_and_keeps_its_lines(
+    client: TestClient, db: Session
+):
+    game = new_game(client, db)
+
+    created = add_event(game, "  Fire drill  ", description="Line one.\nLine two.\t")
+
+    assert created.status_code == 201, created.text
+    assert (created.json()["title"], created.json()["description"]) == (
+        "Fire drill",
+        "Line one.\nLine two.",
+    )
+
+
 def test_defaults_are_filled_and_unused_parameters_dropped(client: TestClient, db: Session):
     game = new_game(client, db)
 
@@ -285,6 +325,32 @@ def test_a_block_takes_ready_cards_too_but_not_blocked_ones(
     assert blocked(game) == [6]
     add_and_apply(game, "Second outage", effect="block_top_card")
     assert blocked(game) == [5, 6]  # the second event takes the next card
+
+
+def test_a_block_skips_cards_that_left_the_stage_or_are_blocked_already(
+    client: TestClient, db: Session, dice: list[int]
+):
+    """The cards an event blocks are locked in card-id order and only then picked (V1-02: no
+    deadlock with a player's spend or move, no block on a card that has just left the stage).
+
+    A real race needs two transactions on two connections at the same time; the API tests run
+    every request on the one rolled-back connection of the test, so they cannot show it. This
+    test checks that the pick under the lock still chooses the right cards.
+    """
+    game = new_game(client, db)
+    to_development(game, dice, (6, 5, 4))
+    add_and_apply(game, "Outage", effect="block_top_card")
+    assert blocked(game) == [6]
+    dice.append(3)
+    assert game.roll("development").status_code == 200
+    assert game.spend(5, "development", 3).status_code == 200
+    assert game.move(5, "testing").status_code == 200
+
+    add_and_apply(game, "Bigger outage", effect="block_top_card", amount=3)
+
+    # Card 6 was blocked already and card 5 has left Development: only card 4 is left to block.
+    assert blocked(game) == [4, 6]
+    assert game.card(5)["stage"] == "testing"
 
 
 def test_a_correction_removes_the_block_and_its_points(
@@ -474,3 +540,22 @@ def test_pull_cards_takes_the_most_valuable_backlog_cards_of_every_team(
         assert [stages[n] for n in (4, 3)] == ["analysis", "analysis"]
         assert [stages[n] for n in (2, 1)] == ["backlog", "backlog"]
         assert team.card(4)["state"] == "in_progress"
+
+
+def test_pull_cards_skips_a_card_a_player_has_pulled_already(client: TestClient, db: Session):
+    """Like the block, the backlog cards are locked first and picked under the lock (V1-02);
+    see the block test above for why the race itself cannot be shown here."""
+    alpha, beta = two_teams(client, db, cards=BIG_BACKLOG)
+    assert alpha.move(4, "analysis").status_code == 200  # Anna pulls card 4 herself
+
+    add_and_apply(alpha, "Investor visit", effect="pull_cards", amount=2)
+
+    alpha_stages = {card["number"]: card["stage"] for card in alpha.board()["cards"]}
+    beta_stages = {card["number"]: card["stage"] for card in beta.board()["cards"]}
+    assert [alpha_stages[n] for n in (4, 3, 2, 1)] == [
+        "analysis",
+        "analysis",
+        "analysis",
+        "backlog",
+    ]
+    assert [beta_stages[n] for n in (4, 3, 2, 1)] == ["analysis", "analysis", "backlog", "backlog"]

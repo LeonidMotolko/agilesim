@@ -19,7 +19,7 @@ Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 | Choice | Why |
 | --- | --- |
 | **React 19** with function components and hooks | Component model fits the board (columns, cards, dice, panels). Hooks give reusable behaviour (`useAsync`, `useAction`) without a class hierarchy. The author knows it best, which lowers risk in a one-person project. |
-| **TypeScript** (strict) | The API has 70 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
+| **TypeScript** (strict) | The API has 73 endpoints (plus 2 health checks) and many response shapes. Types in `src/types/api.ts` make a mismatch with the backend a compile error, not a bug found in a demo. |
 | **Vite 7** | Fast dev server with a built-in proxy for `/api` (no CORS in development), production build in seconds. |
 | **React Router 7** | Declarative routes, nested layouts and route guards (`RequireAuth`) with the standard library of the React ecosystem. |
 | **Context + hooks, no Redux** | The only global state is "who is signed in". Everything else is data of one page and is loaded where it is shown. Redux would add code without removing any. See [State](#state-management). |
@@ -37,7 +37,7 @@ flowchart TD
     subgraph Pages["pages/ — containers: one per route"]
       HomePage --- LoginPage --- RegisterPage --- JoinPage
       SessionsPage --- SessionPage --- PlayPage --- NotFoundPage
-      ScrumSessionView --- ScrumPlay
+      AdminPage --- ScrumSessionView --- ScrumPlay
     end
     subgraph Components["components/ — reusable, mostly presentational"]
       Layout --- RequireAuth --- ErrorBoundary --- Toasts
@@ -45,6 +45,7 @@ flowchart TD
       TeamsPanel --- ParticipantsPanel --- EventsPanel --- ResultsPanel --- RoundsPanel
       TeamBoardViewer --- AssistantPanel --- StepBar --- CloseDayCheck --- DayTimer
       FormField --- ErrorBanner --- LoadingState --- ApiStatus
+      ConfirmButton --- CommitSelect
       ScrumPhaseBar --- PhaseTimer --- BacklogEditor --- ScrumTeamsPanel
       SprintPlanningPanel --- SprintReviewPanel --- VelocityPanel --- BoardLinkPanel
     end
@@ -161,8 +162,12 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | `adminTemplates`, `adminTemplate`, `editTemplate` | `GET /admin/templates`, `GET /admin/templates/{code}`, `PUT /admin/templates/{code}` (US-28: an edit is saved as the next template version) |
 
 - Responses are typed in `src/types/api.ts` (mirrors the backend schemas).
-- Moves and spends carry a client-made `request_id` (`newRequestId()`); the server ignores a
-  repeated id, so a double click or a retry cannot play a turn twice.
+- Moves and spends carry a client-made `request_id` (`newRequestId()`), and the server answers
+  a request with an id it has already seen by replaying the stored result. The UI makes a new id
+  for every press, so this protects against a request the network repeats, not against a second
+  press: a double click is stopped by the busy flag (`useAction`), which disables the buttons
+  until the board has been reloaded. A press repeated by hand after a lost answer is a new
+  request and is checked against the rules again.
 - The full, always current API description is the backend's OpenAPI page: `/api/docs` on the
   live site and in the all-in-one image, `http://localhost:8000/docs` when the backend runs on
   its own.
@@ -221,6 +226,12 @@ own events ("The Testing die is not rolled today", "Testing rolls give 1 point f
 `rules_today`) are listed above the dice; the die of a stage in `no_roll_stages` is disabled and
 says "No roll today: <event title>". A roll toast shows the points when they differ from the face
 ("Testing die: 4 → 3 points").
+
+A player who joined without a team waits on the play page until the facilitator assigns one. The
+confidence question there names the method of the session's game ("How confident are you in
+Scrum?" in a LegoScrum session, "… in Kanban?" otherwise), and it appears only once the session
+has been read: the server stores just the phase and the answer, so the question before and the
+question after the game must be the same.
 
 The server enforces all game rules (WIP limits, one roll per stage per day, help gives half
 points). The UI only disables controls that cannot work and shows the server's reason as a
@@ -294,11 +305,11 @@ flowchart LR
 | A form field is wrong | Message under the field, before any request | `validation.ts`, `FormField` |
 | The server rejects a form (422) | The same message under the field | `fieldErrors()` |
 | Unreachable server | "Cannot reach the server. Check your connection and try again." | `describeError()` |
-| 401 | Signed out, "Your session has expired. Please sign in again." | `UNAUTHORIZED_EVENT` |
+| 401 | The stored sign-in is cleared and the route guard sends the person to `/login` or `/join`. Only a failed player action (roll, spend, move) also leaves the toast "Your session has expired. Please sign in again."; a 401 from polling or on a facilitator page shows no message | `UNAUTHORIZED_EVENT`, `describeError()` |
 | 403 | "You do not have access to this." / the role guard | `describeError()`, `RequireAuth` |
 | 404 | "Not found. It may have been removed, or the link is wrong." / `NotFoundPage` | `describeError()` |
 | 5xx | "Something went wrong on the server. Please try again in a moment." | `describeError()` |
-| A game action fails (rule, WIP limit, …) | A toast with the server's reason | `Toasts`, `useAction` |
+| A game action fails (rule, WIP limit, …) | A toast with the server's reason; it stays until it is dismissed or replaced | `Toasts`, `useAction` |
 | A bug in the UI code | "Something went wrong" page with a Reload button, error logged to the console | `ErrorBoundary` |
 
 ## Interface quality
@@ -306,8 +317,25 @@ flowchart LR
 - **Responsive:** the board scrolls and wraps on narrow screens; forms and tables adapt
   (CSS grid with `minmax`, media queries).
 - **Themes:** light and dark from CSS custom properties, chosen by the system setting (`prefers-color-scheme`).
+  Every text colour pair of both themes reaches WCAG AA (4.5:1); `styles.contrast.test.ts`
+  recomputes the ratios from `styles.css`, including the striped blocked card that axe cannot
+  judge.
 - **Accessibility:** form labels linked to inputs, `role="alert"` on errors, visible focus,
-  `prefers-reduced-motion` respected.
+  `prefers-reduced-motion` respected, and one browser tab title per route (`pageTitle` in
+  `Layout`).
+- **Focus after an action:** when the pressed control disappears, focus is moved on purpose
+  instead of falling back to the page: a moved card takes the focus in its new column, the
+  rolled die face takes it after a roll, `ConfirmButton` moves it to "Cancel" when it asks and
+  back to the trigger afterwards, `CloseDayCheck` takes it when it opens and "Close day" gets it
+  back.
+- **Announcements:** toasts are read out through two live regions that are in the page from the
+  first render (polite for info, assertive for errors). They have `aria-live` but no role, so
+  they never add a second `alert` or `status` next to the page's own banners. Info toasts close
+  after 4 s; error toasts stay until they are dismissed.
+- **Selects with lasting effects:** the team of a participant and the story points of a backlog
+  item use `CommitSelect`. A choice with the mouse or by touch is saved at once; with the
+  keyboard the arrow keys only prepare it (on Windows they fire `change` on every press), and
+  Enter or the "Assign" / "Save" button beside the select saves it, Escape drops it.
 - **Drag and drop:** a player drags a card onto the next column to move it (native HTML5
   drag and drop, no library). Only the next column accepts the drop and is outlined while the
   card is dragged; the server still checks the rules and the toast shows its reason when a move
@@ -334,7 +362,9 @@ unhandled UI errors).
 
 Unit and component tests (Vitest + Testing Library) sit next to the code, `*.test.ts(x)`:
 HTTP client (`http.test.ts`), error texts, validation, table sort and filter, `useAsync`,
-`Toasts`, `Dice`, `BoardView`, `SortableTable`, `LoginPage`, `PlayPage` helpers, `ApiStatus`,
+`Toasts` (live regions), `Dice` and `BoardView` (focus after a roll and a move), `ConfirmButton`,
+`Layout` (page titles), the theme contrast (`styles.contrast.test.ts`), `SortableTable`,
+`LoginPage`, `PlayPage` helpers, `ApiStatus`,
 `AssistantPanel`, `CloseDayCheck`, `DayTimer`, `EventsPanel` (effect fields per effect, the
 server's messages, the AI fill and the opt-in hint, `effect_text`), `ParticipantsPanel`,
 `RoundsPanel`, `StepBar`, `TeamBoardViewer` and `App`; `PlayPage` and `Dice` also cover today's

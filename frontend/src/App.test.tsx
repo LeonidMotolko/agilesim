@@ -83,4 +83,14 @@ describe("routes", () => {
 
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
   });
+
+  it("gives every page its own browser tab title (WCAG 2.4.2)", () => {
+    renderAt("/join");
+    expect(document.title).toBe("Join a game – AgileSim");
+  });
+
+  it("titles the sign-in page after a redirect from a facilitator page", () => {
+    renderAt("/sessions");
+    expect(document.title).toBe("Facilitator sign in – AgileSim");
+  });
 });

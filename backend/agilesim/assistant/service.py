@@ -24,6 +24,7 @@ from agilesim.assistant.tools import (
     TOOL_DEFINITIONS,
     TOOL_NAMES,
     SessionTools,
+    restore_team_names,
 )
 from agilesim.config import Settings
 from agilesim.core.constants import GAME_DAYS
@@ -101,6 +102,10 @@ class _EffectAnswer(BaseModel):
     reason: str
 
 
+def _cards(count: int) -> str:
+    return f"{count} card" if count == 1 else f"{count} cards"
+
+
 def template_retro(metrics: dict[str, Any]) -> RetroContent:
     """Retrospective feedback filled only from the metrics (US-23): offered when the AI is off,
     too slow, failed, or wrote numbers that do not match the data. Every number is a metric."""
@@ -110,13 +115,15 @@ def template_retro(metrics: dict[str, Any]) -> RetroContent:
     blocked = metrics.get("blocked_cards") or []
     waiting = metrics.get("ready_to_move") or []
     in_progress = metrics.get("in_progress") or []
-    summary = f"Team {metrics.get('team')} has {done} cards done and earned {money}."
+    # The team name as it is ("Team B", "Alpha"): no "Team" in front of it.
+    summary = f"{metrics.get('team')} has {_cards(done)} done and earned {money}."
     if lead is not None:
         summary += f" The average Lead Time is {lead} days."
-    went_well = [f"{done} cards reached Done."] if done else []
+    went_well = [f"{_cards(done)} reached Done."] if done else []
     to_improve = []
     if in_progress:
-        to_improve.append(f"{len(in_progress)} cards are still in progress on the board.")
+        verb = "is" if len(in_progress) == 1 else "are"
+        to_improve.append(f"{_cards(len(in_progress))} {verb} still in progress on the board.")
     if waiting:
         cards = ", ".join(str(item["card"]) for item in waiting)
         to_improve.append(f"Cards waiting in a ready column: {cards}.")
@@ -302,7 +309,13 @@ class AssistantService:
             raise ConflictError("Events can be proposed only while the game is running")
         event, template = self._scheduled_event_today(game)
         client = self._ready(facilitator_id)
-        tools = SessionTools(self._session, game, facilitator_id)
+        # Without the opt-in nothing the facilitator typed goes to the model (US-23 AC1): team
+        # labels instead of names, no session name, own events by their effect only, and the
+        # scenario's text of the event instead of a wording she edited (SessionTools).
+        neutral = not game.ai_free_text
+        tools = SessionTools(self._session, game, facilitator_id, neutral=neutral)
+        labels = tools.team_labels()
+        names = tools.label_names()
         affected = EventService(self._session).affected_cards(game, template)
         allowed_cards = {number for _, numbers in affected for number in numbers}
         facts = {
@@ -311,20 +324,20 @@ class AssistantService:
         }
         allowed = [template.effect.value]
         hint = body.hint.strip() if game.ai_free_text else ""
+        title, description = (
+            (template.title, template.description) if neutral else (event.title, event.description)
+        )
         prompt = prompts.EVENT_PROPOSAL_TEMPLATE.format(
             day=game.current_day,
             days=GAME_DAYS,
             event=json.dumps(
-                {
-                    "title": event.title,
-                    "description": event.description,
-                    "effect": template.effect.value,
-                },
+                {"title": title, "description": description, "effect": template.effect.value},
                 ensure_ascii=False,
             ),
             allowed=", ".join(allowed),
             affected=json.dumps(
-                {team.name: numbers for team, numbers in affected}, ensure_ascii=False
+                {labels.get(team.id, team.name): numbers for team, numbers in affected},
+                ensure_ascii=False,
             ),
             facts=json.dumps(facts, ensure_ascii=False),
             hint=hint or "(none)",
@@ -360,6 +373,15 @@ class AssistantService:
                     "The AI proposed an action outside the allowed list; the draft was discarded"
                 ) from exc
             raise
+        if names:
+            # The facilitator reads the real team names where the model wrote "Team 1".
+            answer = answer.model_copy(
+                update={
+                    "title": restore_team_names(answer.title, names),
+                    "description": restore_team_names(answer.description, names),
+                    "reason": restore_team_names(answer.reason, names),
+                }
+            )
         content = {**answer.model_dump(), "event_id": str(event.id)}
         draft = AiDraft(
             session_id=game.id,
@@ -488,10 +510,13 @@ class AssistantService:
     ) -> RetroDraftOut:
         """A retrospective draft for one team (US-23), never published before approval.
 
-        The AI gets only metrics, card numbers, states and rule names. When it does not answer
-        within ``assistant_retro_timeout_seconds``, fails, is not configured, or still writes a
-        number that does not match the data after one repair, the draft is a template text
-        filled from the metrics instead, and the reason is reported.
+        The AI gets the team's metrics, card flow (card numbers, scenario titles, values, days)
+        and the session overview. Without the opt-in the team is "Team N" and the facilitator's
+        own events are told by their effect only (SessionTools, neutral mode); the real name is
+        put back into the draft. When the AI does not answer within
+        ``assistant_retro_timeout_seconds``, fails, is not configured, or still writes a number
+        that does not match the data after one repair, the draft is a template text filled from
+        the metrics instead, and the reason is reported.
         """
         game = self._owned(session_id, facilitator_id)
         if game.status is SessionStatus.LOBBY:
@@ -499,10 +524,11 @@ class AssistantService:
         team = self._teams.get(team_id)
         if team is None or team.session_id != game.id:
             raise NotFoundError("Team not found in this session")
-        tools = SessionTools(self._session, game, facilitator_id)
+        tools = SessionTools(self._session, game, facilitator_id, neutral=not game.ai_free_text)
         facts = self._retro_facts(tools, team)
+        names = tools.label_names()
         prompt = prompts.RETRO_FEEDBACK_TEMPLATE.format(
-            team=team.name,
+            team=tools.team_label(team),
             day=game.current_day,
             days=GAME_DAYS,
             facts=json.dumps(facts, ensure_ascii=False),
@@ -564,6 +590,7 @@ class AssistantService:
         if content is None:
             content = template_retro(facts["metrics"])
             model = TEMPLATE_MODEL
+        content = _restore_retro(content, names)
         draft = AiDraft(
             session_id=game.id,
             team_id=team.id,
@@ -804,6 +831,20 @@ def _unquote_lists(arguments: dict[str, Any]) -> dict[str, Any]:
             if isinstance(parsed, list):
                 fixed[key] = parsed
     return fixed
+
+
+def _restore_retro(content: RetroContent, names: dict[str, str]) -> RetroContent:
+    """The draft with the real team names where the model or the template wrote "Team 1"."""
+    if not names:
+        return content
+    return content.model_copy(
+        update={
+            "summary": restore_team_names(content.summary, names)[:600],
+            "went_well": [restore_team_names(text, names) for text in content.went_well],
+            "to_improve": [restore_team_names(text, names) for text in content.to_improve],
+            "experiments": [restore_team_names(text, names) for text in content.experiments],
+        }
+    )
 
 
 def _retro_texts(content: RetroContent) -> list[str]:

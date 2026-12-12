@@ -26,6 +26,7 @@ import type {
   Card,
   Dice,
   GameEvent,
+  GameSession,
   MySurvey,
   SpendResult,
   StageCode,
@@ -46,7 +47,9 @@ export function PlayPage() {
     );
   }
   if (participant.team_id === null) {
-    return <WaitingForTeam playerName={participant.display_name} />;
+    return (
+      <WaitingForTeam playerName={participant.display_name} sessionId={participant.session_id} />
+    );
   }
   return (
     <GamePlay
@@ -75,16 +78,43 @@ function GamePlay(props: TeamPlayProps) {
     return <LoadingState label="Loading your game…" />;
   }
   if (session.data?.kind === "scrum") {
-    return <ScrumPlay {...props} survey={(key) => <SurveyCard refreshKey={key} topic="Scrum" />} />;
+    return (
+      <ScrumPlay
+        {...props}
+        survey={(key) => <SurveyCard refreshKey={key} topic={surveyTopic("scrum")} />}
+      />
+    );
   }
   return <TeamPlay {...props} />;
 }
 
+/**
+ * What the confidence question asks about. The server stores only the phase and the answer,
+ * paired per participant, so the "pre" and the "post" question of a session must name the same
+ * method: the one of the session's game.
+ */
+export function surveyTopic(kind: GameSession["kind"]): string {
+  return kind === "scrum" ? "Scrum" : "Kanban";
+}
+
 /** A player who joined without a team waits here until the facilitator assigns one (US-03). */
-export function WaitingForTeam({ playerName }: { playerName: string }) {
+export function WaitingForTeam({
+  playerName,
+  sessionId,
+}: {
+  playerName: string;
+  sessionId: string;
+}) {
   const { updateParticipant } = useAuth();
   const load = useCallback((signal: AbortSignal) => api.me(signal), []);
   const me = useAsync(load, { pollMs: POLL_MS });
+  // The survey waits for the game kind, so a LegoScrum player is never asked about Kanban.
+  // Without it (the read failed) the question is asked later, on the board or sprint page.
+  const loadSession = useCallback(
+    (signal: AbortSignal) => api.getSession(sessionId, signal),
+    [sessionId],
+  );
+  const session = useAsync(loadSession);
 
   useEffect(() => {
     if (me.data !== null && me.data.team_id !== null) {
@@ -98,7 +128,7 @@ export function WaitingForTeam({ playerName }: { playerName: string }) {
       <p>Your facilitator is putting the players into teams. Your board opens here by itself.</p>
       <LoadingState label="Waiting for your team…" />
       <ErrorBanner error={me.error} />
-      <SurveyCard />
+      {session.data !== null ? <SurveyCard topic={surveyTopic(session.data.kind)} /> : null}
     </section>
   );
 }
@@ -370,11 +400,12 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
   );
   const locked = finished ? null : lockReason(data);
 
-  const handleMove = (card: Card, target: string) => {
+  // Resolves to false when the move failed, so the board leaves the focus where it is.
+  const handleMove = (card: Card, target: string): Promise<boolean> => {
     if (finished || locked !== null) {
-      return;
+      return Promise.resolve(false);
     }
-    void act(async () => {
+    return act(async () => {
       await api.moveCard(teamId, card.id, {
         to_stage: target as StageCode,
         request_id: newRequestId(),
@@ -484,7 +515,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
           }
         />
 
-        <SurveyCard refreshKey={live.version} />
+        <SurveyCard refreshKey={live.version} topic={surveyTopic("kanban")} />
         <FeedbackCard feedback={feedback.data ?? []} />
 
         {rejoinToken !== null ? (
