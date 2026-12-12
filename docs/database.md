@@ -17,9 +17,11 @@ The diagram shows the key columns only; the full list of columns is in the
 The tables fall into four blocks; the diagram shows each block in its own colour:
 
 * **Scenario catalogue** (blue) (reference data): `scenarios`, `scenario_stages`, `scenario_cards`,
-  `scenario_card_work`, `scenario_events`. Changed only by migrations and the data script
-  `db/demo/backlog.sql` (the DB role `app_admin`); the administration pages (US-28) do not edit
-  the catalogue: managing scenario templates is not built.
+  `scenario_card_work`, `scenario_events`. Changed by migrations and the data script
+  `db/demo/backlog.sql` (the DB role `app_admin`). The administration page (US-28) never changes a
+  stored template: an edit of card titles, values or event texts is inserted as the next
+  `version` (0016, INSERT only), new sessions take the latest version and existing sessions keep
+  theirs.
 * **Accounts and sessions** (green): `facilitators`, `game_sessions`, `session_stage_limits`, `teams`,
   `participants`.
 * **Game state** (yellow): `cards`, `card_work`, `game_events`, `survey_responses`, `ai_drafts`,
@@ -149,7 +151,7 @@ or running game, `pre`) and once after it (`post`) through `POST /participants/m
 | Role | Login | Rights |
 | --- | --- | --- |
 | `app_read` | no | SELECT on all tables and views, except the personal columns: `facilitators.email`, `facilitators.password_hash`, `facilitators.display_name`, `participants.display_name`, `participants.token_hash` (column-level grants). Sees names and e-mails only masked, through `facilitators_masked` and `participants_masked`. |
-| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); no write access to the scenario catalogue. |
+| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`). |
 | `app_admin` | no | All privileges on the schema's tables and views, plus CREATE in the schema: catalogue changes and maintenance. |
 | `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md), step 4), and until then the API uses the database owner. |
 | migration role (`POSTGRES_USER`) | yes | Runs the migrations only (`AGILESIM_MIGRATION_DATABASE_URL`) and owns the objects they create. In the Docker setup this is the bootstrap superuser of the official PostgreSQL image; the API never uses it. |
@@ -167,8 +169,8 @@ may act on all of its teams; a *participant* is bound to one team of one session
 `GameService._play_context` and `_authorize_view`), and the API tests check the 403 answers.
 An *administrator* is a facilitator whose e-mail is in `AGILESIM_ADMIN_EMAILS` (US-28). She can
 switch accounts off (`facilitators.is_active`), delete a participant (the survey answers are
-deleted by cascade; the logs keep the moves and set the actor to NULL) and delete a finished
-session with everything in it.
+deleted by cascade; the logs keep the moves and set the actor to NULL), delete a finished
+session with everything in it, and save edited scenario templates as new versions.
 
 ## Indexes (and why)
 
@@ -216,6 +218,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0013` | Start board (`scenario_cards.start_stage_code`, `start_state`; Q20); session settings `emergency_penalty` (US-13), `dev_bonus_capped` (US-14), `ai_free_text` (US-23), `wip_switched_on_day` (US-15); `state_version` on `game_sessions` and `teams` with the sequence `state_version_seq` and its triggers (live updates within 2 s, US-04/US-21); known card values of the logging table; demo sessions removed from databases that got them with the old catalogue loader |
 | `0014` | LegoScrum, simplified phase 2: the `legoscrum` scenario; `game_sessions.sprint_count`, `current_sprint`, `sprint_phase`, `board_url`; `teams.capacity`; tables `backlog_items` and `sprint_items` with version triggers (US-26, US-29 to US-31) |
 | `0015` | Extension after the supervisor's feedback (not a BA story): enforceable effects of the facilitator's own events (`game_events.effect`, `effect_stage`, `effect_amount`, `effect_points` with their CHECK constraints), `cards.unblock_points` (points that remove a block), per-team whiteboard links (`teams.board_url` with the trigger `teams_board_url_version`) |
+| `0016` | Template management (US-28): `GRANT INSERT` on `scenarios`, `scenario_stages`, `scenario_cards`, `scenario_card_work` and `scenario_events` to `app_write`. An edit of card titles, values or event texts is copied into the next `version`; new sessions take the latest version, existing sessions keep theirs |
 
 ```bash
 cd backend

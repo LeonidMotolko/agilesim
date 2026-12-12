@@ -454,6 +454,53 @@ export interface ParticipantAdmin {
   survey_answers: number;
 }
 
+export interface TemplateSummary {
+  code: string;
+  name: string;
+  kind: "kanban" | "scrum";
+  /** The latest version: new sessions start from it. */
+  version: number;
+  cards: number;
+  events: number;
+  /** Sessions of every version of the template. */
+  sessions: number;
+}
+
+export interface TemplateCard {
+  number: number;
+  title: string;
+  value: number;
+  is_emergency: boolean;
+  start_stage: string | null;
+  /** Work squares by stage code. */
+  work: Record<string, number>;
+}
+
+export interface TemplateEvent {
+  code: string;
+  day: number;
+  title: string;
+  description: string;
+  effect: string;
+}
+
+export interface Template {
+  code: string;
+  name: string;
+  kind: "kanban" | "scrum";
+  version: number;
+  stages: string[];
+  cards: TemplateCard[];
+  events: TemplateEvent[];
+}
+
+export interface TemplateEdit {
+  version: number;
+  name?: string;
+  cards?: { number: number; title: string; value: number }[];
+  events?: { code: string; title: string; description: string }[];
+}
+
 // ---------------------------------------------------------------- LegoScrum (US-26, US-29-31)
 
 export type SprintPhase = "planning" | "sprinting" | "review" | "retrospective";

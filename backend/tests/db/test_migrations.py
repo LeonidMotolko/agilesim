@@ -92,3 +92,19 @@ def test_revision_0015_can_be_undone(engine: Engine, database_url: str) -> None:
         engine, "game_events"
     )
     assert "board_url" in columns(engine, "teams")
+
+
+def test_revision_0016_can_be_undone(engine: Engine, database_url: str) -> None:
+    privilege = sa.text("SELECT has_table_privilege('app_write', 'scenario_cards', 'INSERT')")
+    with engine.connect() as connection:
+        assert connection.scalar(privilege) is True
+
+    migrate.downgrade("0015", url=database_url)
+
+    with engine.connect() as connection:
+        assert connection.scalar(privilege) is False
+
+    migrate.upgrade("head", url=database_url)
+
+    with engine.connect() as connection:
+        assert connection.scalar(privilege) is True

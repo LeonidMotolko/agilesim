@@ -261,7 +261,9 @@ export function BoardView({
   }
 
   return (
-    <div className="board" aria-label="Board" ref={boardRef}>
+    // The board scrolls sideways on narrow screens; tabIndex lets a keyboard user focus it and
+    // scroll with the arrow keys even when no column holds a card yet (WCAG 2.1.1, NFR-07).
+    <div className="board" role="region" aria-label="Board" tabIndex={0} ref={boardRef}>
       {STAGES.map((stage) => {
         const cards = board.cards.filter((card) => card.stage === stage.code);
         const counter = board.wip.find((item) => item.stage === stage.code);
@@ -306,7 +308,9 @@ export function BoardView({
                 enforced={board.wip_limits_enabled}
               />
             </div>
-            <ul className="column-body">
+            {/* A long column scrolls; tabIndex lets the keyboard reach and scroll it also on
+                a read-only board, where the cards hold no buttons (NFR-07). */}
+            <ul className="column-body" tabIndex={0} aria-label={`${stage.label} cards`}>
               {dropTarget === stage.code ? (
                 <li className="column-drop-hint" aria-hidden="true">
                   Drop ID-{dragged?.number} here

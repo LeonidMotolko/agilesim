@@ -31,8 +31,9 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   the delay with 36 users against a deployment (p95 target 2 s).
 - **Confidence survey** before and after the game (US-25), with a CSV for the facilitator.
 - **Administration** (US-28) for the facilitators listed in `AGILESIM_ADMIN_EMAILS`: switch
-  accounts off, delete a participant's data, delete finished sessions. Managing scenario
-  templates is not built.
+  accounts off, delete a participant's data, delete finished sessions, and edit scenario templates
+  (card titles and values, event texts). An edit is saved as the next template version: new
+  sessions use it, existing sessions keep theirs.
 - **AI assistant** for the facilitator ([docs](docs/ai-assistant.md)): chat with 4 read-only
   tools (it needs the opt-in "Send my typed text to the AI"), the wording of today's scheduled
   event within the allowed list, and retrospective drafts with a 10 s timeout and a template

@@ -10,6 +10,7 @@ from agilesim.config import DEFAULT_JWT_SECRET, ENV_DEVELOPMENT, get_settings
 from agilesim.core.constants import API_PREFIX
 from agilesim.core.errors import register_error_handlers
 from agilesim.core.logging import configure_logging, install_request_logging
+from agilesim.core.security_headers import SecurityHeaders
 from agilesim.db.session import get_engine
 
 
@@ -21,6 +22,7 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_level)
     app = FastAPI(title="AgileSim API", version="0.1.0", debug=settings.app_env == ENV_DEVELOPMENT)
     install_request_logging(app)
+    app.add_middleware(SecurityHeaders)
     register_error_handlers(app)
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(sessions.router, prefix=API_PREFIX)

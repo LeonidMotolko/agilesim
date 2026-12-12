@@ -106,6 +106,17 @@ a team rule followed by hand, because branch protection is not switched on in Gi
 | Frontend | `src/pages/PlayPage.test.tsx`, `src/components/Dice.test.tsx` | `noRollReason` names the event, `describeRoll` shows face and points; the play page lists today's rules and locks only the skipped die with its reason; the blocked-card hint names the card's stage; a die with `noRoll` cannot be rolled and says why |
 | End-to-end | `backend/tests/e2e/test_game.py::test_an_own_event_with_an_effect_is_enforced_on_the_player_board` | The facilitator adds "no Testing roll today" in the form and applies it; the player sees the rule near the dice, the Testing die is locked with "No roll today: <title>", the Analysis die stays free |
 
+## Template management, accessibility and security headers (NFR work of 10 December)
+
+| Layer | File | What it checks |
+| --- | --- | --- |
+| API | `backend/tests/api/test_admin_templates.py` | Only an administrator lists, opens and edits templates (403/401); the list with version, cards, events and sessions; a template's cards with work squares and its events; an edit saves version 2 with the same stages, work rows and event effects, the running session keeps version 1 ($60 card stays $60) and a new session plays on version 2; no new version without a difference; a stale edit gets 409; unknown or repeated cards and events get 422; invalid values get 422; the LegoScrum template can be renamed |
+| Database | `backend/tests/db/test_logic.py`, `test_migrations.py` | `app_write` may insert a template version but not update it; undoing 0016 removes the INSERT right |
+| Core | `backend/tests/core/test_site.py` | Pages get the Content Security Policy and HSTS, the API does not; `nosniff`, `X-Frame-Options` and `Referrer-Policy` on every response, each header once |
+| Frontend | `src/utils/templates.test.ts`, `src/pages/AdminPage.test.tsx` | Only changed cards and events are sent, spaces ignored; the template editor saves the changed card value and event title as the next version |
+| End-to-end | `backend/tests/e2e/test_accessibility.py` | axe-core 4.10 (WCAG 2.0/2.1/2.2 A and AA tags) finds no serious or critical problem on the home, join, sign-in and registration pages, a form with errors, the sessions page, the lobby, the facilitator dashboard and the player board before and after a roll (NFR-07) |
+| Security scan | `.github/workflows/zap.yml` | OWASP ZAP baseline (passive) scan of the deployed site every Monday and on demand; missing clickjacking, `nosniff` or CSP headers fail it (`.zap/rules.tsv`), other findings are warnings in the report (NFR-05) |
+
 ## Principles
 
 **FIRST.** Tests are *fast* (the backend suite takes about 20 s), *isolated* (every database

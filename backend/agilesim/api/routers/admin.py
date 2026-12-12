@@ -18,6 +18,9 @@ from agilesim.schemas.admin import (
     SessionAdminOut,
     SurveyAnswer,
     SurveyResultsOut,
+    TemplateEdit,
+    TemplateOut,
+    TemplateSummaryOut,
 )
 
 router = APIRouter(tags=["admin and survey"])
@@ -74,6 +77,33 @@ def delete_session(
     """Delete a finished session with everything in it."""
     service.delete_session(facilitator.id, session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/admin/templates")
+def list_templates(
+    facilitator: CurrentFacilitator, service: AdminServiceDep
+) -> list[TemplateSummaryOut]:
+    """The latest version of every scenario template (administrators only)."""
+    return service.templates(facilitator.id)
+
+
+@router.get("/admin/templates/{code}")
+def get_template(
+    code: str, facilitator: CurrentFacilitator, service: AdminServiceDep
+) -> TemplateOut:
+    """The cards and event cards of the latest version of a template."""
+    return service.template(facilitator.id, code)
+
+
+@router.put("/admin/templates/{code}")
+def edit_template(
+    code: str, body: TemplateEdit, facilitator: CurrentFacilitator, service: AdminServiceDep
+) -> TemplateOut:
+    """Save edited card titles and values or event texts as the next version of the template.
+
+    New sessions start from the new version; existing sessions keep the version they began with.
+    """
+    return service.edit_template(facilitator.id, code, body)
 
 
 # --------------------------------------------------------------------------- survey (US-25)
