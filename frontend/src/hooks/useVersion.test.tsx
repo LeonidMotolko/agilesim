@@ -275,7 +275,9 @@ describe("useVersion with the live stream", () => {
       .fn<(signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>>()
       .mockResolvedValueOnce(first.body)
       .mockImplementation(() => Promise.resolve(serverStream().body));
-    const { result } = renderHook(() => useVersion(versions("1"), 1000, { stream: open }));
+    // The loader is made once: a new one on every render would restart the effect and the stream.
+    const load = versions("1");
+    const { result } = renderHook(() => useVersion(load, 1000, { stream: open }));
     await settle();
     first.send(READY);
     await settle();
