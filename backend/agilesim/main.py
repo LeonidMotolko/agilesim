@@ -5,13 +5,24 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from agilesim.api.routers import admin, assistant, auth, cards, events, game, scrum, sessions
+from agilesim.api.routers import (
+    admin,
+    assistant,
+    auth,
+    cards,
+    events,
+    game,
+    live,
+    scrum,
+    sessions,
+)
 from agilesim.config import DEFAULT_JWT_SECRET, ENV_DEVELOPMENT, get_settings
 from agilesim.core.constants import API_PREFIX
 from agilesim.core.errors import register_error_handlers
 from agilesim.core.logging import configure_logging, install_request_logging
 from agilesim.core.security_headers import SecurityHeaders
 from agilesim.db.session import get_engine
+from agilesim.live.listener import live_lifespan
 
 
 def create_app() -> FastAPI:
@@ -20,7 +31,14 @@ def create_app() -> FastAPI:
         msg = "AGILESIM_JWT_SECRET must be set outside the development environment"
         raise RuntimeError(msg)
     configure_logging(settings.log_level)
-    app = FastAPI(title="AgileSim API", version="0.1.0", debug=settings.app_env == ENV_DEVELOPMENT)
+    # The lifespan runs the live listener (agilesim.live). Mounted in the site, this app's
+    # lifespan does not run; the site starts the listener in its own (agilesim.site).
+    app = FastAPI(
+        title="AgileSim API",
+        version="0.1.0",
+        debug=settings.app_env == ENV_DEVELOPMENT,
+        lifespan=live_lifespan,
+    )
     install_request_logging(app)
     app.add_middleware(SecurityHeaders)
     register_error_handlers(app)
@@ -32,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(assistant.router, prefix=API_PREFIX)
     app.include_router(admin.router, prefix=API_PREFIX)
     app.include_router(scrum.router, prefix=API_PREFIX)
+    app.include_router(live.router, prefix=API_PREFIX)
 
     @app.get("/health", tags=["system"])
     def health() -> dict[str, str]:

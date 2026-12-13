@@ -3,6 +3,7 @@ import { useCallback, useEffect, type ReactNode } from "react";
 import { BoardLink, teamBoardUrl } from "../components/BoardLinkPanel";
 import { itemStatus } from "../components/BacklogEditor";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { LiveIndicator } from "../components/LiveIndicator";
 import { LoadingState } from "../components/LoadingState";
 import { ScrumPhaseBar } from "../components/ScrumPhaseBar";
 import { SectionLayout, useSection, type SectionItem } from "../components/SectionLayout";
@@ -76,8 +77,14 @@ export function ScrumPlay({
     (signal: AbortSignal) => api.scrumState(sessionId, signal),
     [sessionId],
   );
-  // Live updates: the team's version (it includes the session's) every second, data on change.
-  const live = useVersion(loadVersion, VERSION_POLL_MS);
+  const openLive = useCallback(
+    (signal: AbortSignal) => api.sessionLive(sessionId, signal),
+    [sessionId],
+  );
+  // Live updates: the server pushes the team's and the session's changes over one stream and
+  // the team's version (it includes the session's) is checked at once, every second while the
+  // stream is down; the data is fetched again on a change.
+  const live = useVersion(loadVersion, VERSION_POLL_MS, { stream: openLive });
   const scrum = useAsync(loadScrum, { pollMs: SAFETY_POLL_MS, refreshKey: live.version });
   const section = useSection(SCRUM_PLAYER_SECTIONS, "sprint");
 
@@ -125,6 +132,7 @@ export function ScrumPlay({
           Playing as {playerName}
           {team !== undefined ? ` in ${team.team_name}` : ""}
         </p>
+        <LiveIndicator status={live.live} />
       </div>
       <ScrumPhaseBar state={state} />
       <div className="status-bar-alerts" aria-live="polite">

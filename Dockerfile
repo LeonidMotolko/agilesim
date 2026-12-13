@@ -42,4 +42,4 @@ USER app
 EXPOSE 8000
 # Apply pending migrations (as the schema owner), then start the site (as the limited role when
 # the two URLs differ). The web process does not inherit the schema owner's URL.
-CMD ["sh", "-c", "python -m agilesim.db.migrate && exec env -u AGILESIM_MIGRATION_DATABASE_URL uvicorn --factory agilesim.site:create_site --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "python -m agilesim.db.migrate && exec env -u AGILESIM_MIGRATION_DATABASE_URL uvicorn --factory agilesim.site:create_site --host 0.0.0.0 --port ${PORT:-8000} --timeout-graceful-shutdown 5"]

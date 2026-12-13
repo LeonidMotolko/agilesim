@@ -39,6 +39,21 @@ class Settings(BaseSettings):
     # in AGILESIM_ADMIN_EMAILS. Nobody is an administrator by default.
     admin_emails: str = ""
 
+    # Live updates (agilesim.live, docs/deployment.md): one LISTEN connection per process pushes
+    # every committed version change to the open event streams. Off: no listener, the streams
+    # send only "ready" and pings, and the browsers keep polling the version.
+    live_enabled: bool = True
+    # A comment line on every stream this often, so proxies keep an idle stream open and a
+    # client that left is noticed.
+    live_ping_seconds: float = Field(default=15.0, gt=0)
+    # A stream ends after this time and the browser opens a new one: no stream lives for ever,
+    # and a reconnect checks the access token again.
+    live_max_seconds: float = Field(default=1800.0, gt=0)
+    # The browser's wait before it reconnects, sent in the "ready" event.
+    live_retry_ms: int = Field(default=3000, ge=0)
+    # Changes a stream may have waiting; a slower client gets "resync" instead.
+    live_queue_size: int = Field(default=100, ge=1)
+
     # AI assistant (docs/ai-assistant.md). Without a key the assistant is switched off and the
     # game works as before. The key lives only in the environment (Render), never in the code.
     anthropic_api_key: SecretStr | None = None

@@ -18,6 +18,7 @@ from starlette.types import Scope
 
 from agilesim.config import get_settings
 from agilesim.core.security_headers import HSTS, PAGE_CSP, SecurityHeaders
+from agilesim.live.listener import live_lifespan
 from agilesim.main import app as api_app
 
 ASSETS = "assets/"
@@ -46,8 +47,12 @@ class SinglePageFiles(StaticFiles):
 
 
 def build_site(api: FastAPI, directory: Path) -> FastAPI:
-    """The API mounted at ``/api`` and the frontend files served from ``directory`` at ``/``."""
-    site = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    """The API mounted at ``/api`` and the frontend files served from ``directory`` at ``/``.
+
+    Starlette runs the lifespan of the outer app only, never of a mounted one, so the site
+    starts the live listener of the process itself (the API's lifespan would do it otherwise).
+    """
+    site = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=live_lifespan)
     site.add_middleware(
         SecurityHeaders,
         page_headers={"Content-Security-Policy": PAGE_CSP, "Strict-Transport-Security": HSTS},

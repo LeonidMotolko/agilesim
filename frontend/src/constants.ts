@@ -21,6 +21,18 @@ export const POLL_MS = 3000;
 export const VERSION_POLL_MS = 1000;
 /** ...and the data is fetched again on a change, plus this slow safety reload. */
 export const SAFETY_POLL_MS = 15000;
+/**
+ * While the live stream (Server-Sent Events) is connected the server pushes every change, so the
+ * version is asked for only this often, as a safety net; without the stream it is VERSION_POLL_MS.
+ */
+export const LIVE_VERSION_POLL_MS = SAFETY_POLL_MS;
+/** The waits before the live stream is opened again after it failed: 1, 2, 5, 10, then 30 s. */
+export const LIVE_RECONNECT_MS = [1000, 2000, 5000, 10000, 30000] as const;
+/**
+ * The server sends a comment every 15 s; a stream that stays silent three times as long is
+ * treated as dead (a proxy may drop it without closing it) and opened again.
+ */
+export const LIVE_STALL_MS = 45000;
 /** Points one spend can use: a 6 counts as 7 after refactoring (US-14). */
 export const SPEND_MAX = 7;
 /** Help from another stage counts half, so it needs at least 2 points (US-09). */

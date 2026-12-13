@@ -50,7 +50,7 @@ import type {
   Version,
   WorkStage,
 } from "../types/api";
-import { download, request } from "./http";
+import { download, openStream, request } from "./http";
 
 const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, { signal });
 const post = <T>(path: string, body?: unknown, auth = true) =>
@@ -85,6 +85,12 @@ export const api = {
   /** Changes with every change of the session or its boards: poll it, reload on change. */
   sessionVersion: (sessionId: string, signal?: AbortSignal) =>
     get<Version>(`/sessions/${sessionId}/version`, signal),
+  /**
+   * The live stream of the session (Server-Sent Events): "ready", then a "change" for every
+   * change the caller may see. The pages read it through useVersion.
+   */
+  sessionLive: (sessionId: string, signal: AbortSignal) =>
+    openStream(`/sessions/${sessionId}/live`, signal),
   /** US-21: all teams at a glance. */
   dashboard: (sessionId: string, signal?: AbortSignal) =>
     get<DashboardTeam[]>(`/sessions/${sessionId}/dashboard`, signal),

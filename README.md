@@ -48,10 +48,14 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   corrections with a comment (they also clear a block), Retrospective 1 rounds side by side,
   results with money per point, dashboard of all teams (US-21), XLSX and CSV export of the log
   (CSV: the facilitator's name on manual rows, times in UTC, formula cells escaped).
-- **Live updates.** The pages ask small version endpoints every second and reload only on a
-  change (database triggers, migration 0013). This meets the 2 s target in principle; it is a
-  stated deviation from the BA, which planned a WebSocket. `backend/scripts/load_test.py` measures
-  the delay with 36 users against a deployment (p95 target 2 s).
+- **Live updates.** Every change raises a version number (database triggers, migration 0013),
+  and the database announces it with `NOTIFY` (migration 0019). The server pushes it to the open
+  pages as Server-Sent Events (`GET /v1/sessions/{id}/live`), and a page reloads only the data
+  that changed. While the stream is up a page checks its version only every 15 s as a safety
+  net; when it drops, the page falls back to a check every second and reconnects. SSE replaces
+  the WebSocket the BA planned (one-way push is all the game needs, and it passes the same
+  proxies as plain HTTP). `backend/scripts/load_test.py` measures the delay with 36 users
+  against a deployment (p95 target 2 s).
 - **Confidence survey** before and after the game (US-25), with a CSV for the facilitator.
 - **Administration** (US-28) for the facilitators listed in `AGILESIM_ADMIN_EMAILS`: switch
   accounts off, delete a participant's data, delete finished sessions, and edit scenario templates

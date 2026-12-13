@@ -1,10 +1,14 @@
 """The all-in-one site: the API under /api, the frontend everywhere else."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from agilesim.config import get_settings
+from agilesim.live import listener as live_listener
+from agilesim.live.listener import LiveListener
 from agilesim.main import create_app
 from agilesim.site import build_site
 
@@ -89,3 +93,42 @@ def test_the_api_alone_sends_the_common_security_headers() -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
     assert "content-security-policy" not in response.headers
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[LiveListener]:
+    """Listeners started by a lifespan; they wait instead of connecting to a database."""
+    listeners: list[LiveListener] = []
+
+    async def run_until_cancelled(self: LiveListener) -> None:
+        listeners.append(self)
+        await asyncio.Event().wait()
+
+    settings = get_settings().model_copy(
+        update={"database_url": "postgresql://app@db/agilesim", "live_enabled": True}
+    )
+    monkeypatch.setattr(LiveListener, "run", run_until_cancelled)
+    monkeypatch.setattr(live_listener, "get_settings", lambda: settings)
+    return listeners
+
+
+def test_the_site_starts_the_live_listener_of_the_mounted_api_once(
+    tmp_path: Path, started: list[LiveListener]
+) -> None:
+    (tmp_path / "index.html").write_text('<div id="root"></div>')
+
+    with TestClient(build_site(create_app(), tmp_path)) as client:
+        assert client.get("/api/health").status_code == 200
+        assert live_listener.control.running
+
+    assert len(started) == 1
+    assert not live_listener.control.running  # stopped with the site
+
+
+def test_the_api_alone_starts_the_live_listener(started: list[LiveListener]) -> None:
+    with TestClient(create_app()) as client:
+        assert client.get("/health").status_code == 200
+        assert live_listener.control.running
+
+    assert len(started) == 1
+    assert not live_listener.control.running

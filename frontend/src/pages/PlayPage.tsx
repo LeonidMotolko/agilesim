@@ -6,6 +6,7 @@ import { DieTray } from "../components/Dice";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { FeedbackBlocks } from "../components/FeedbackList";
 import { GameTimer } from "../components/GameTimer";
+import { LiveIndicator } from "../components/LiveIndicator";
 import { LoadingState } from "../components/LoadingState";
 import {
   SectionLayout,
@@ -654,9 +655,15 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   );
   // Only for the badge of the Survey section; the question itself loads in SurveyCard.
   const loadSurvey = useCallback((signal: AbortSignal) => api.mySurvey(signal), []);
+  const openLive = useCallback(
+    (signal: AbortSignal) => api.sessionLive(sessionId, signal),
+    [sessionId],
+  );
   const { notify } = useToast();
-  // Live updates (US-04): a small version is asked for every second, the data only on change.
-  const live = useVersion(loadVersion, VERSION_POLL_MS);
+  // Live updates (US-04): the server pushes the changes of the team and the session over one
+  // stream and the team's small version is checked at once (every second while the stream is
+  // down); the data is fetched again only when the version changed.
+  const live = useVersion(loadVersion, VERSION_POLL_MS, { stream: openLive });
   const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: live.version };
   const board = useAsync(loadBoard, refresh);
   const events = useAsync(loadEvents, refresh);
@@ -817,6 +824,7 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
           Playing as {playerName}
           {team !== null ? ` in ${team.name}` : ""}
         </p>
+        <LiveIndicator status={live.live} />
       </div>
       <DayStrip
         day={data.day}

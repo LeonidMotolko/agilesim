@@ -8,6 +8,7 @@ import { DayStrip } from "../components/DayStrip";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
 import { FormField } from "../components/FormField";
+import { LiveIndicator } from "../components/LiveIndicator";
 import { LoadingState } from "../components/LoadingState";
 import { FeedbackHistory } from "../components/FeedbackList";
 import { GameTimer } from "../components/GameTimer";
@@ -35,7 +36,7 @@ import {
 } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
-import { useVersion } from "../hooks/useVersion";
+import { useVersion, type LiveStatus } from "../hooks/useVersion";
 import { api } from "../services/api";
 import type { GameEvent, GameSession, Participant } from "../types/api";
 import { validateDays } from "../utils/validation";
@@ -51,9 +52,14 @@ export function SessionPage() {
     (signal: AbortSignal) => api.sessionVersion(sessionId, signal),
     [sessionId],
   );
-  // Live updates (US-21: within 2 s): the version of the session and its boards is asked for
-  // every second; the panels fetch their data again only when it changes.
-  const live = useVersion(loadVersion, VERSION_POLL_MS);
+  const openLive = useCallback(
+    (signal: AbortSignal) => api.sessionLive(sessionId, signal),
+    [sessionId],
+  );
+  // Live updates (US-21: within 2 s): the server pushes every change of the session and its
+  // boards over one stream, and the version is checked at once (every second while the stream
+  // is down); the panels fetch their data again only when it changes.
+  const live = useVersion(loadVersion, VERSION_POLL_MS, { stream: openLive });
   const version = live.version;
   const session = useAsync(loadSession, { pollMs: SAFETY_POLL_MS, refreshKey: version });
 
@@ -70,9 +76,18 @@ export function SessionPage() {
   };
   // A LegoScrum session (US-26) has its own page: sprints and phases instead of days and boards.
   if (game.kind === "scrum") {
-    return <ScrumSessionView game={game} version={version} onSessionChanged={reloadSession} />;
+    return (
+      <ScrumSessionView
+        game={game}
+        version={version}
+        live={live.live}
+        onSessionChanged={reloadSession}
+      />
+    );
   }
-  return <KanbanSession game={game} version={version} reloadSession={reloadSession} />;
+  return (
+    <KanbanSession game={game} version={version} live={live.live} reloadSession={reloadSession} />
+  );
 }
 
 /**
@@ -275,10 +290,13 @@ function countBadge(count: number, label: (count: number) => string): SectionBad
 function KanbanSession({
   game,
   version,
+  live,
   reloadSession,
 }: {
   game: GameSession;
   version: string | null;
+  /** The state of the page's live stream, for the indicator in the status bar. */
+  live: LiveStatus;
   reloadSession: () => void;
 }) {
   const sessionId = game.id;
@@ -350,6 +368,7 @@ function KanbanSession({
           {game.wip_limits_enabled ? <span className="chip">WIP limits on</span> : null}
           {game.paused ? <span className="chip chip-paused">Paused</span> : null}
         </p>
+        <LiveIndicator status={live} />
       </div>
       {finished ? null : (
         <GameTimer

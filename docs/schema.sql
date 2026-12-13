@@ -1218,5 +1218,27 @@ CREATE TRIGGER survey_responses_version AFTER INSERT OR UPDATE ON survey_respons
 
 UPDATE alembic_version SET version_num='0018' WHERE alembic_version.version_num = '0017';
 
+-- Running upgrade 0018 -> 0019
+
+CREATE FUNCTION notify_live_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'teams' THEN
+        PERFORM pg_notify('agilesim_live', CAST(json_build_object(
+            'scope', 'team', 'id', NEW.id, 'session_id', NEW.session_id) AS text));
+    ELSE
+        PERFORM pg_notify('agilesim_live', CAST(json_build_object(
+            'scope', 'session', 'id', NEW.id, 'session_id', NEW.id) AS text));
+    END IF;
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER teams_live_notify AFTER UPDATE ON teams FOR EACH ROW WHEN (OLD.state_version IS DISTINCT FROM NEW.state_version) EXECUTE FUNCTION notify_live_change();
+
+CREATE TRIGGER game_sessions_live_notify AFTER UPDATE ON game_sessions FOR EACH ROW WHEN (OLD.state_version IS DISTINCT FROM NEW.state_version) EXECUTE FUNCTION notify_live_change();
+
+UPDATE alembic_version SET version_num='0019' WHERE alembic_version.version_num = '0018';
+
 COMMIT;
 

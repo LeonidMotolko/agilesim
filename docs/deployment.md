@@ -85,6 +85,54 @@ web process, which does not inherit the owner's connection string (see the last 
   `E2E_BASE_URL=https://… uv run pytest tests/e2e --no-cov` (they create accounts with random
   names in the live database).
 
+## Live updates (Server-Sent Events)
+
+A page learns about a change through one event stream, `GET /api/v1/sessions/{id}/live`
+(`text/event-stream`), instead of checking the version every second. On a check every second,
+36 players needed more requests than the free instance serves: in the live stress test of
+13 December a move reached the team mates after 6.8 s (p50) and 9.8 s (p95), against a target of
+2 s (K3).
+
+* **From the database to the browser.** Migration 0019 makes PostgreSQL announce every
+  committed version change on the channel `agilesim_live` ([database.md](database.md)). Each
+  web process keeps one extra database connection with `LISTEN agilesim_live`
+  (`backend/agilesim/live/listener.py`, a plain psycopg connection outside the SQLAlchemy pool)
+  and passes every change to the open streams of its session. A stream checks access once, with
+  a database session that it closes before streaming, so an open stream holds no pooled
+  connection. The browser answers each event with its usual version check and reloads as
+  before; while the stream is open it checks every 15 s anyway, and without a stream it goes
+  back to checking every second.
+* **Start and stop.** The listener starts with the application (the lifespan of
+  `agilesim.main`; in the all-in-one image the site starts it, because Starlette does not run
+  the lifespan of a mounted app) and runs once per process. When the database connection
+  breaks, it reconnects after 1, 2, 4 … 30 s, logs it (`live: …`) and tells every open stream to
+  resync. On a stop uvicorn waits for open responses; the backend image of Docker Compose gives
+  the streams 5 s (`--timeout-graceful-shutdown 5`), after which they are cancelled and the
+  browsers reconnect to the new container.
+* **Settings** (environment, all optional): `AGILESIM_LIVE_ENABLED` (default `true`; `false`
+  starts no listener, the streams then carry only `ready` and pings),
+  `AGILESIM_LIVE_PING_SECONDS` (15), `AGILESIM_LIVE_MAX_SECONDS` (1800: a stream ends after
+  30 minutes and the browser opens a new one, which checks the token again),
+  `AGILESIM_LIVE_RETRY_MS` (3000, sent to the browser), `AGILESIM_LIVE_QUEUE_SIZE` (100 changes
+  waiting per stream; a slower client gets `resync`).
+* **Proxies.** Nothing may buffer or compress the stream. The API sends
+  `Cache-Control: no-cache` and `X-Accel-Buffering: no` on it, and none of its middlewares
+  compresses or buffers a response. nginx of Docker Compose has its own location for the
+  stream (`frontend/nginx.conf`: `proxy_buffering off`, `gzip off`, `proxy_read_timeout 1h`).
+  On Render the stream goes through Render's HTTPS proxy to uvicorn; the ping every 15 s keeps
+  an idle stream open.
+* **Measuring it.** `backend/scripts/load_test.py` creates a session with 6 teams of 6 players,
+  opens a stream for each player (`--mode sse`, the default; `--mode poll` measures the old
+  polling) and prints p50, p95 and the maximum of the time until the team mates' version check
+  sees a change and until the `change` event arrives; it exits with 1 when the p95 is above
+  2 s. It creates real data, so run it against a test deployment or locally:
+
+  ```bash
+  cd backend
+  uv run python scripts/load_test.py --base-url https://agilesim.onrender.com/api/v1
+  uv run python scripts/load_test.py --base-url http://localhost:8080/api/v1   # Compose, via nginx
+  ```
+
 ## Limits of the free plan
 
 * The service **sleeps after 15 minutes without requests**; the first request afterwards takes

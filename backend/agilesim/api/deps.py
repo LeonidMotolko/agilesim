@@ -1,6 +1,8 @@
 """FastAPI dependencies: database session, services and the authenticated caller."""
 
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated
@@ -18,6 +20,7 @@ from agilesim.core.errors import ForbiddenError, UnauthorizedError
 from agilesim.core.security import decode_access_token
 from agilesim.db.models import Facilitator
 from agilesim.db.session import get_session
+from agilesim.live.hub import LiveHub, get_live_hub
 from agilesim.services.admin import AdminService
 from agilesim.services.auth import AuthService
 from agilesim.services.events import EventService
@@ -34,6 +37,17 @@ bearer_scheme = HTTPBearer(
 
 DbSession = Annotated[Session, Depends(get_session)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
+
+SessionOpener = Callable[[], AbstractContextManager[Session]]
+
+
+def get_session_opener() -> SessionOpener:
+    """Opens a short database session on demand (``with open_session() as session``).
+
+    For the event stream: a ``DbSession`` lives as long as the request, and a stream's request
+    lasts up to 30 minutes, so it would hold a pooled connection all that time.
+    """
+    return contextmanager(get_session)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,3 +170,5 @@ AssistantServiceDep = Annotated[AssistantService, Depends(get_assistant_service)
 AdminServiceDep = Annotated[AdminService, Depends(get_admin_service)]
 SurveyServiceDep = Annotated[SurveyService, Depends(get_survey_service)]
 ScrumServiceDep = Annotated[ScrumService, Depends(get_scrum_service)]
+SessionOpenerDep = Annotated[SessionOpener, Depends(get_session_opener)]
+LiveHubDep = Annotated[LiveHub, Depends(get_live_hub)]

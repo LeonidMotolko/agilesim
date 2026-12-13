@@ -17,6 +17,18 @@ def normalize_url(url: str) -> str:
     return url
 
 
+def libpq_url(url: str) -> str:
+    """The same URL as psycopg (libpq) reads it: ``postgresql://``, without a SQLAlchemy driver.
+
+    ``AGILESIM_DATABASE_URL`` may name the driver (``postgresql+psycopg://``), which only
+    SQLAlchemy understands; a plain psycopg connection (the live listener) needs the bare form.
+    """
+    scheme, separator, rest = url.partition("://")
+    if separator and scheme.split("+", 1)[0] in ("postgresql", "postgres"):
+        return "postgresql://" + rest
+    return url
+
+
 def make_engine(url: str) -> Engine:
     return create_engine(normalize_url(url), pool_pre_ping=True)
 
