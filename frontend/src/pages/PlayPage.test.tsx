@@ -42,6 +42,8 @@ vi.mock("../services/api", () => ({
     captainVote: vi.fn(),
     closeTeamDay: vi.fn(),
     teamVersion: vi.fn(),
+    // The live stream never opens here: the pages poll the version every second, as without it.
+    sessionLive: vi.fn(() => new Promise<never>(() => undefined)),
     listEvents: vi.fn(),
     getSession: vi.fn(),
     teamFeedback: vi.fn(),

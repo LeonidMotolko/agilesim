@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setAuth } from "./authStorage";
-import { ApiError, UNAUTHORIZED_EVENT, download, request } from "./http";
+import { ApiError, UNAUTHORIZED_EVENT, download, openStream, request } from "./http";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -146,5 +146,79 @@ describe("download", () => {
       status: 403,
       message: "Not yours",
     });
+  });
+});
+
+describe("openStream", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setAuth(null);
+  });
+
+  it("sends the token in the header, never in the address, and returns the body", async () => {
+    setAuth({ token: "secret", role: "participant", participant: null, rejoinToken: null });
+    const body = new ReadableStream<Uint8Array>();
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    const stream = await openStream("/sessions/s1/live", controller.signal);
+
+    expect(typeof stream.getReader).toBe("function");
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/v1/sessions/s1/live");
+    expect(url).not.toContain("secret");
+    expect(init).toMatchObject({
+      method: "GET",
+      headers: { Accept: "text/event-stream", Authorization: "Bearer secret" },
+      signal: controller.signal,
+    });
+  });
+
+  it("refuses an answer that is not an event stream, e.g. a proxy's page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }),
+        ),
+    );
+
+    await expect(
+      openStream("/sessions/s1/live", new AbortController().signal),
+    ).rejects.toMatchObject({ code: "not_a_stream" });
+  });
+
+  it("turns an error answer into an ApiError and announces a rejected token", async () => {
+    setAuth({ token: "old", role: "participant", participant: null, rejoinToken: null });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ error: { code: "unauthorized", message: "x" } }, 401))
+        .mockResolvedValueOnce(jsonResponse({ error: { code: "forbidden", message: "No" } }, 403))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch")),
+    );
+    const listener = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    const signal = new AbortController().signal;
+
+    await expect(openStream("/sessions/s1/live", signal)).rejects.toMatchObject({ status: 401 });
+    await expect(openStream("/sessions/s1/live", signal)).rejects.toMatchObject({
+      status: 403,
+      message: "No",
+    });
+    await expect(openStream("/sessions/s1/live", signal)).rejects.toMatchObject({
+      status: 0,
+      code: "network_error",
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener(UNAUTHORIZED_EVENT, listener);
   });
 });

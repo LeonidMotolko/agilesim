@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { BacklogEditor } from "../components/BacklogEditor";
 import { BoardLinkPanel } from "../components/BoardLinkPanel";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { LiveIndicator } from "../components/LiveIndicator";
 import { LoadingState } from "../components/LoadingState";
 import { ParticipantsPanel } from "../components/ParticipantsPanel";
 import { ScrumPhaseBar } from "../components/ScrumPhaseBar";
@@ -21,6 +22,7 @@ import { VelocityPanel } from "../components/VelocityPanel";
 import { SAFETY_POLL_MS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
+import type { LiveStatus } from "../hooks/useVersion";
 import { nextStepLabel } from "../scrum";
 import { api } from "../services/api";
 import type { GameSession, ScrumState, Team } from "../types/api";
@@ -61,10 +63,14 @@ const SECTION_LABELS: Record<ScrumSection, string> = {
 export function ScrumSessionView({
   game,
   version,
+  live = "off",
   onSessionChanged,
 }: {
   game: GameSession;
+  /** The session's version from SessionPage, which follows the live stream (no polling here). */
   version: string | null;
+  /** The state of SessionPage's live stream, for the indicator in the status bar. */
+  live?: LiveStatus;
   onSessionChanged: () => void;
 }) {
   const loadScrum = useCallback(
@@ -136,6 +142,7 @@ export function ScrumSessionView({
           <span className="chip">LegoScrum</span>
           {state.paused ? <span className="chip chip-paused">Paused</span> : null}
         </p>
+        <LiveIndicator status={live} />
       </div>
       <ScrumPhaseBar state={state} />
       <div className="join-ticket">

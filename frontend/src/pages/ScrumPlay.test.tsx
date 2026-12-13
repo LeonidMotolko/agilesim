@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { backlogItem, scrumState, scrumTeam, sprintItem } from "../testing/scrum
 import { ScrumPlay, phaseHint } from "./ScrumPlay";
 
 vi.mock("../services/api", () => ({
-  api: { teamVersion: vi.fn(), scrumState: vi.fn(), me: vi.fn() },
+  api: { teamVersion: vi.fn(), scrumState: vi.fn(), me: vi.fn(), sessionLive: vi.fn() },
 }));
 
 const STATE = scrumState({
@@ -40,6 +40,10 @@ describe("ScrumPlay", () => {
   beforeEach(() => {
     vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
     vi.mocked(api.scrumState).mockReset().mockResolvedValue(STATE);
+    // The live stream never opens unless a test says so: the page polls every second meanwhile.
+    vi.mocked(api.sessionLive)
+      .mockReset()
+      .mockReturnValue(new Promise<never>(() => undefined));
     setAuth({
       token: "t",
       role: "participant",
@@ -109,6 +113,35 @@ describe("ScrumPlay", () => {
       "href",
       "https://miro.com/builders",
     );
+  });
+
+  it("follows the session's live stream, says so in the status bar and closes it on unmount", async () => {
+    const cancel = vi.fn();
+    vi.mocked(api.sessionLive).mockResolvedValue(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              'event: ready\ndata: {"session_id": "s1", "retry_ms": 3000}\n\n',
+            ),
+          );
+        },
+        cancel,
+      }),
+    );
+    const { unmount } = render(
+      withRouter(<ScrumPlay sessionId="s1" teamId="t1" playerName="Anna" rejoinToken={null} />),
+    );
+
+    expect(await screen.findByText("Live")).toHaveTextContent(
+      "Live: changes appear as they happen",
+    );
+    // One stream for the whole page, the session's.
+    expect(api.sessionLive).toHaveBeenCalledTimes(1);
+    expect(api.sessionLive).toHaveBeenCalledWith("s1", expect.anything());
+
+    unmount();
+    await waitFor(() => expect(cancel).toHaveBeenCalled());
   });
 
   it("tells the team what to do in each phase", () => {

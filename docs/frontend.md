@@ -56,11 +56,12 @@ flowchart TD
     end
     subgraph Hooks["hooks/ and state/ — behaviour"]
       useAsync["useAsync (load + reload on change)"] --- useAction["useAction (busy + error)"]
-      useVersion["useVersion (asks for the version every 1 s)"]
+      useVersion["useVersion (live stream + version check)"]
       AuthContext["AuthContext (who is signed in)"]
     end
     subgraph Services["services/ and utils/ — no React"]
       api["api.ts (one function per endpoint)"] --> http["http.ts (fetch, errors, token)"]
+      sse["sse.ts (Server-Sent Events parser)"]
       http --> storage["authStorage.ts (localStorage)"]
       validation["validation.ts"] --- errors["errors.ts"] --- table["table.ts"]
     end
@@ -109,22 +110,53 @@ role it shows "You do not have access to this page." (the client side of HTTP 40
 | **Local** | `useState` in the component | Form fields, which table column is sorted, the search text |
 
 **Why no Redux or Zustand:** the data of one screen is not needed by another. Two screens never
-edit the same object at once, and polling keeps each screen fresh. A store would only copy
+edit the same object at once, and the live stream (with polling as its fallback) keeps each
+screen fresh. A store would only copy
 server data into a second place and then need synchronising. The one thing every screen needs,
 the signed-in user, is a few lines of Context.
 
-**Live updates (US-04, US-21):** the board is shared by a team's players and watched by the
-facilitator. `useVersion` asks `GET /teams/{id}/version` (player page) or
-`GET /sessions/{id}/version` (facilitator page) every second (`VERSION_POLL_MS`). The answer is a
-short string that database triggers change whenever something visible changes (migration 0013).
-The page passes it to `useAsync` as `refreshKey`, so the data is fetched again only after a
-change, plus a slow safety reload every 15 s (`SAFETY_POLL_MS`). A change therefore appears
-within about one second plus one request, which meets the BA target of 2 s in principle; there
-is no load test in CI; `backend/scripts/load_test.py` measures it with 36 users against a
-deployment. This is a stated deviation from the BA
-architecture, which planned a WebSocket channel: polling a version needs no extra server
-process and works through the free host's proxy. Polling is silent: it does not flash a
-loading state. Requests are cancelled with `AbortController` when the page closes.
+**Live updates (US-04, US-21), pushed since 13 December:** the board is shared by a team's
+players and watched by the facilitator. Each page keeps a short version string of its data:
+`GET /teams/{id}/version` (player page) or `GET /sessions/{id}/version` (facilitator page), a
+number that database triggers change whenever something visible changes (migration 0013). The
+page passes it to `useAsync` as `refreshKey`, so the data is fetched again only after a change,
+plus a slow safety reload every 15 s (`SAFETY_POLL_MS`). Polling is silent: it does not flash a
+loading state.
+
+Until 13 December the version was polled every second. The live stress test showed that the
+free host serves about 17 requests per second, so 36 players polling every second waited
+6.8 s (p50) and 9.8 s (p95) for a teammate's move. Now the server pushes the changes:
+
+- `useVersion(load, VERSION_POLL_MS, { stream })` opens **one** stream of Server-Sent Events per
+  page, `GET /sessions/{id}/live` (`api.sessionLive`; the player pages pass their session too,
+  the server sends a player only her own team's and the session's changes). It is a `fetch`
+  whose body is read as it arrives (`openStream` in `http.ts`), not an `EventSource`, because
+  `EventSource` cannot send the `Authorization` header and the token must never go into the
+  address. `sse.ts` parses the lines by the WHATWG rules (chunks split anywhere, CRLF, comments,
+  several `data:` lines).
+- Every `ready` (a new stream), `change` and `resync` (the server dropped events for a slow
+  client) triggers a version check at once; the data follows through `refreshKey` as before. A
+  check asked for while one runs is made again when it is done, since the running one may have
+  read the version just before the change was committed.
+- While the stream is connected the version is still asked for every 15 s
+  (`LIVE_VERSION_POLL_MS`) as a safety net. It counts as connected only after its `ready` event,
+  so a proxy that buffers the stream is noticed.
+- When the stream fails, ends (the server closes it after 30 minutes) or stays silent for 45 s
+  (`LIVE_STALL_MS`; the server pings every 15 s), the page polls every second again
+  (`VERSION_POLL_MS`, as before) and opens the stream again after 1, 2, 5, 10, then every 30 s
+  (`LIVE_RECONNECT_MS`). After a 401 it is not opened again (the app signs out). An answer that
+  is not `text/event-stream` counts as a failure.
+- The stream is aborted when the page unmounts, which also happens on sign-out.
+- `LiveIndicator` shows "Live" or "Reconnecting" in the status bar of the four live pages
+  (nothing while the stream opens). Visually hidden text completes it for screen readers
+  ("Live: changes appear as they happen"); it is not a live region, so a flapping connection
+  does not keep interrupting.
+
+The BA architecture planned a WebSocket channel; Server-Sent Events are one-way like the need
+(the server tells, the client fetches), run over plain HTTP through the free host's proxy and
+the nginx `/api/` location, and fall back to the old polling by themselves. Requests are
+cancelled with `AbortController` when the page closes. `backend/scripts/load_test.py` measures
+the delay with 36 users against a deployment; there is no load test in CI.
 
 ## API client
 
@@ -134,14 +166,18 @@ loading state. Requests are cancelled with `AbortController` when the page close
   sends JSON, parses the answer, and turns every failure into an `ApiError`
   (`status`, `code`, `message`, `details`). A refused connection becomes status `0`,
   code `network_error`. A `401` with a token fires the `agilesim:unauthorized` event, and
-  `AuthContext` signs the user out.
+  `AuthContext` signs the user out. `openStream(path, signal)` opens a stream of Server-Sent
+  Events the same way (token in the header, the same errors) and returns its body; an answer
+  that is not `text/event-stream` is refused with code `not_a_stream`.
+- `sse.ts` — `SseParser` (event stream text in chunks of any size to events) and
+  `readEvents(body, signal, onEvent, onChunk)` (reads a body to its end, UTF-8 across chunks).
 - `api.ts` — one typed function per endpoint, so a page never builds a URL:
 
 | Function | Endpoint |
 | --- | --- |
 | `register`, `login`, `authMe` | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (`is_admin`) |
 | `listSessions`, `createSession`, `getSession`, `updateSettings` | `GET/POST /sessions` (`total_days`), `GET /sessions/{id}`, `PATCH /sessions/{id}/settings` (the AI opt-in; `total_days` in the lobby) |
-| `sessionVersion`, `teamVersion`, `dashboard` | `GET /sessions/{id}/version`, `GET /teams/{id}/version` (live updates), `GET /sessions/{id}/dashboard` (all teams, US-21) |
+| `sessionVersion`, `teamVersion`, `sessionLive`, `dashboard` | `GET /sessions/{id}/version`, `GET /teams/{id}/version` (live updates), `GET /sessions/{id}/live` (`text/event-stream`: `ready`, `change`, `resync`, a ping comment every 15 s), `GET /sessions/{id}/dashboard` (all teams, US-21) |
 | `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams` (`TeamState`: each team's `current_day`, `finished`, captain and `votes`; players read it for the vote), `GET /join/{code}/teams` |
 | `closeTeamDay`, `captainVote`, `setCaptain`, `finishSession` | `POST /teams/{tid}/next-day` (`expected_day`, `force`: the captain or the facilitator; 422 names an unmet condition, 409 a day closed meanwhile), `POST /teams/{tid}/captain-vote`, `PUT /sessions/{id}/teams/{tid}/captain` (`participant_id`, null: back to the vote), `POST /sessions/{id}/finish` |
 | `listCards`, `addCard`, `addCards`, `updateCard`, `deleteCard`, `proposeCards` | `GET/POST /sessions/{id}/cards` (during the game with `team_ids` and `column`), `POST …/cards/bulk` (accepted AI cards), `PUT/DELETE …/cards/{card}` (lobby only), `POST /sessions/{id}/assistant/cards` (`instruction`, `count`: proposals only, a template set without the AI) |
@@ -310,8 +346,8 @@ place. LegoScrum pages use the same sidebar with their own sections and keep the
 | Part | What it does |
 | --- | --- |
 | `SectionLayout` | The status bar (`top`), a sidebar `<nav aria-label="Session sections">` of links and the open section. The section is in the address (`?view=teams`, read by `useSection(ids, fallback)`), so reload and Back keep it; an unknown value opens the fallback. The active link has `aria-current="page"`. When another section opens, its first `h1`/`h2` takes the focus (or the section itself when it has none); the first render leaves the focus alone. A badge (`SectionBadge`: a short mark and a sentence) is drawn `aria-hidden` and read as ", 2 events wait for you" after the section's name. Under 900 px the list folds behind a "Sections: <open section>" button (`aria-expanded`); a choice or Escape closes it. `SectionPlaceholder` fills a section that has nothing yet (Boards, Dashboard and Results in the lobby) with a heading and one sentence |
-| Facilitator sections (`SessionPage`) | Overview, Teams, Boards, Dashboard, Events, Cards, Assistant, Results, Participants, Settings. Badges: Events (events that wait for a decision, `waitingEvents()`), Participants (participants without a team). The status bar (`.session-head`): name, status, days, "WIP limits on", "Paused" (an `aria-live` line), the game timer, the join code |
-| Player sections (`PlayPage`) | Board, Team, Feedback, Survey, Help. Badges: Team ("Close" when the captain can close the day, else "Vote" until the player has voted, `teamBadge()`), Feedback (feedback the player has not opened; the newest opened number is kept in `localStorage` per team, and a toast says when one arrives on another section), Survey (a question is open). The status bar: "Your board", "Playing as Ann in Rockets", the day strip, the game timer and the paused, emergency and game-over messages in a live region |
+| Facilitator sections (`SessionPage`) | Overview, Teams, Boards, Dashboard, Events, Cards, Assistant, Results, Participants, Settings. Badges: Events (events that wait for a decision, `waitingEvents()`), Participants (participants without a team). The status bar (`.session-head`): name, status, days, "WIP limits on", "Paused" (an `aria-live` line), "Live" / "Reconnecting" (`LiveIndicator`), the game timer, the join code |
+| Player sections (`PlayPage`) | Board, Team, Feedback, Survey, Help. Badges: Team ("Close" when the captain can close the day, else "Vote" until the player has voted, `teamBadge()`), Feedback (feedback the player has not opened; the newest opened number is kept in `localStorage` per team, and a toast says when one arrives on another section), Survey (a question is open). The status bar: "Your board", "Playing as Ann in Rockets", "Live" / "Reconnecting" (`LiveIndicator`), the day strip, the game timer and the paused, emergency and game-over messages in a live region |
 | LegoScrum sections | Facilitator (`ScrumSessionView`): Overview, Teams, Sprint (planning or review, velocity), Backlog, Participants; badges for teams without a capacity and an empty backlog in the lobby; the phase bar with its timer in the status bar. Player (`ScrumPlay`): Sprint, Velocity, Backlog, Survey, Help |
 | `GameTimer` | "Game time 1:23:45" (hours only when there are any), "Time is up" at zero with a polite announcement, "(paused)" while the game is paused; it counts from the server's `timer_seconds_left`. A timer set in the lobby (`timer_minutes`, no seconds yet) shows "Game time 1:30:00 (starts with the game)" on the facilitator's page. It replaced `DayTimer`; `formatSeconds` moved here and `PhaseTimer` uses it |
 | `GameTimerControl` (Overview) | "Length in minutes" (1 to 240, checked before the request), "Set game timer" / "Change game timer" in the lobby, "Start game timer" / "Restart game timer" during the game, "Stop game timer" (sends 0); hidden after the game |
@@ -341,9 +377,11 @@ when a sprint's velocity is shown (from its review on).
 | `VelocityPanel` | Table per team and sprint (planned points, velocity, accepted items, review notes) and CSS bars (velocity against planned points), no chart library |
 | `ScrumPlay` (player) | Sprint and phase with the countdown and a one-line hint per phase, the team's sprint backlog with review results, the velocities of all teams, the product backlog, the team's own whiteboard link (else the shared one), the survey ("How confident are you in Scrum?") |
 
-Live updates work as for Startup Flow: the facilitator's page polls `GET /sessions/{id}/version`,
+Live updates work as for Startup Flow: both pages follow the session's live stream
+(`GET /sessions/{id}/live`); the facilitator's page then checks `GET /sessions/{id}/version`,
 the player's page `GET /teams/{id}/version` (it includes the session's version), and
-`GET /sessions/{id}/scrum` is fetched again on a change.
+`GET /sessions/{id}/scrum` is fetched again on a change. `ScrumSessionView` does not poll by
+itself: it gets the version and the stream's state from `SessionPage`.
 
 ```mermaid
 flowchart LR
@@ -459,7 +497,7 @@ frontend/
 │   ├── components/   reusable UI (+ component tests)
 │   ├── hooks/        useAsync, useAction, useVersion
 │   ├── state/        AuthContext (global state)
-│   ├── services/     http.ts, api.ts, authStorage.ts (no React)
+│   ├── services/     http.ts, api.ts, sse.ts, authStorage.ts (no React)
 │   ├── types/        API types
 │   ├── utils/        validation, errors, table helpers (pure functions)
 │   ├── testing/      shared test data (LegoScrum fixtures)

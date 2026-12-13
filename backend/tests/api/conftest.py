@@ -1,6 +1,7 @@
 """API tests run the real application against the rolled-back database session of the tests."""
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 
 import pytest
 import sqlalchemy as sa
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from agilesim.api.deps import DbSession, get_game_service
+from agilesim.api.deps import DbSession, get_game_service, get_session_opener
 from agilesim.db.session import get_session
 from agilesim.main import create_app
 from agilesim.services.game import GameService
@@ -38,7 +39,7 @@ def client(db: Session, dice: list[int]) -> Iterator[TestClient]:
     owner's rights, so it can still seed the catalogue.
     """
 
-    def app_session() -> Iterator[Session]:
+    def app_session() -> Generator[Session]:
         db.flush()  # rows the test added are written as the owner, not as the application
         db.execute(sa.text("SET LOCAL ROLE app_write"))
         try:
@@ -54,6 +55,8 @@ def client(db: Session, dice: list[int]) -> Iterator[TestClient]:
 
     app = create_app()
     app.dependency_overrides[get_session] = app_session
+    # The event stream opens its short sessions itself (agilesim.api.routers.live).
+    app.dependency_overrides[get_session_opener] = lambda: contextmanager(app_session)
     app.dependency_overrides[get_game_service] = game_service
     with TestClient(app) as test_client:
         yield test_client

@@ -2752,6 +2752,33 @@ section[aria-labelledby="add-card-title"] > .hint {
   margin: 0;
 }
 
+/* the live stream's state (Server-Sent Events): "Live" or "Reconnecting" */
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.status-bar-title .live-indicator {
+  margin-top: 0.25rem;
+}
+
+.live-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--done);
+}
+
+.live-off .live-dot {
+  background: transparent;
+  border: 2px solid var(--testing);
+}
+
 .status-bar .day-strip {
   flex: 1 1 260px;
   max-width: 440px;

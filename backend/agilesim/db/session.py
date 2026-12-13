@@ -1,6 +1,6 @@
 """Engine and session helpers (SQLAlchemy 2.0, psycopg 3)."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
@@ -14,6 +14,18 @@ def normalize_url(url: str) -> str:
     for prefix in ("postgresql://", "postgres://"):
         if url.startswith(prefix):
             return "postgresql+psycopg://" + url.removeprefix(prefix)
+    return url
+
+
+def libpq_url(url: str) -> str:
+    """The same URL as psycopg (libpq) reads it: ``postgresql://``, without a SQLAlchemy driver.
+
+    ``AGILESIM_DATABASE_URL`` may name the driver (``postgresql+psycopg://``), which only
+    SQLAlchemy understands; a plain psycopg connection (the live listener) needs the bare form.
+    """
+    scheme, separator, rest = url.partition("://")
+    if separator and scheme.split("+", 1)[0] in ("postgresql", "postgres"):
+        return "postgresql://" + rest
     return url
 
 
@@ -36,7 +48,7 @@ def get_session_factory() -> sessionmaker[Session]:
     return sessionmaker(bind=get_engine(), expire_on_commit=False)
 
 
-def get_session() -> Iterator[Session]:
+def get_session() -> Generator[Session]:
     """FastAPI dependency: one session per request, closed afterwards."""
     with get_session_factory()() as session:
         yield session

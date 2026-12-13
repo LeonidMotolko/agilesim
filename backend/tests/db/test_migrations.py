@@ -159,3 +159,25 @@ def test_revision_0018_can_be_undone(engine: Engine, database_url: str) -> None:
 
     assert "timer_minutes" in columns(engine, "game_sessions")
     assert "team_day" in columns(engine, "ai_drafts")
+
+
+def test_revision_0019_can_be_undone(engine: Engine, database_url: str) -> None:
+    live_objects = sa.text(
+        "SELECT tgname FROM pg_trigger WHERE tgname IN "
+        "('teams_live_notify', 'game_sessions_live_notify') "
+        "UNION ALL SELECT proname FROM pg_proc WHERE proname = 'notify_live_change'"
+    )
+
+    migrate.downgrade("0018", url=database_url)
+
+    with engine.connect() as connection:
+        assert connection.scalars(live_objects).all() == []
+
+    migrate.upgrade("head", url=database_url)
+
+    with engine.connect() as connection:
+        assert sorted(connection.scalars(live_objects).all()) == [
+            "game_sessions_live_notify",
+            "notify_live_change",
+            "teams_live_notify",
+        ]

@@ -80,6 +80,47 @@ export async function request<T>(
   return payload as T;
 }
 
+/**
+ * Opens a stream of Server-Sent Events (live updates) and resolves to its body once the server
+ * has answered. EventSource cannot send the Authorization header, and the token must never go
+ * into the address (it would end up in proxy logs), so this is a plain fetch whose body the
+ * caller reads as it arrives (`readEvents` in sse.ts). Fails with an ApiError like `request`; an
+ * answer that is not an event stream (a proxy's page, say) fails too, so the caller falls back
+ * to polling instead of waiting for events that never come.
+ */
+export async function openStream(
+  path: string,
+  signal: AbortSignal,
+): Promise<ReadableStream<Uint8Array>> {
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  const token = getAuth()?.token ?? null;
+  if (token !== null) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { method: "GET", headers, signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    throw new ApiError(0, "network_error", "Cannot reach the server");
+  }
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.status === 401 && token !== null) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    }
+    throw toApiError(response.status, payload);
+  }
+  const type = response.headers.get("Content-Type") ?? "";
+  if (response.body === null || !type.startsWith("text/event-stream")) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ApiError(response.status, "not_a_stream", "The server did not open a live stream");
+  }
+  return response.body;
+}
+
 /** A file from the API (the log export), with the name the server gave it. */
 export interface DownloadedFile {
   blob: Blob;
