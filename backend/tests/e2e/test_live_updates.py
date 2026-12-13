@@ -37,7 +37,8 @@ def test_a_captain_vote_reaches_the_teammates_page_within_two_seconds(
     # so, which also shows that the proxy passes the stream through without buffering it) ---
     open_section(ben, "Team")
     expect(ben.get_by_text(LIVE)).to_be_visible(timeout=SLOW)
-    expect(ben.get_by_text("No captain yet: vote for one of your team below.")).to_be_visible()
+    # Without votes the member who joined first leads the team.
+    expect(ben.get_by_text("Your captain is Ann (chosen by vote).")).to_be_visible()
     ben_votes = ben.get_by_role("group", name="Vote for your captain")
     expect(ben_votes.get_by_role("radio", name="Ben (you): 0 votes")).to_be_visible()
     # A mark in Ben's page: it is gone if the page loads again.

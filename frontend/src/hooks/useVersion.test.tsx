@@ -277,7 +277,10 @@ describe("useVersion with the live stream", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useVersion(versions("1"), 1000, { stream: openLive }));
     first.send(READY);
+    // The response and the first read go through several promise turns.
     await settle();
+    await settle();
+    await advance(10);
     expect(result.current.live).toBe("live");
 
     // Silence for 45 s: the stream is given up and opened again a second later.
