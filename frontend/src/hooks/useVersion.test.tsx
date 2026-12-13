@@ -269,23 +269,20 @@ describe("useVersion with the live stream", () => {
 
   it("drops a stream that stays silent and opens a new one", async () => {
     const first = serverStream();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(streamResponse(first.body))
-      // Every later connection gets a stream of its own that stays open.
-      .mockImplementation(() => Promise.resolve(streamResponse(serverStream().body)));
+    // The same answer every time, as in the tests above; a second read of its spent body fails,
+    // which is just another failed reconnect.
+    const fetchMock = vi.fn().mockResolvedValue(streamResponse(first.body));
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useVersion(versions("1"), 1000, { stream: openLive }));
+    await settle();
     first.send(READY);
-    // The response and the first read go through several promise turns.
     await settle();
-    await settle();
-    await advance(10);
     expect(result.current.live).toBe("live");
 
     // Silence for 45 s: the stream is given up and opened again a second later.
     await advance(LIVE_STALL_MS);
     expect(result.current.live).toBe("reconnecting");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     await advance(1_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
