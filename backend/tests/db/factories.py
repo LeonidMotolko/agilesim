@@ -28,7 +28,15 @@ def new_code() -> str:
 
 
 def startup_flow(db: Session) -> Scenario:
-    return db.scalars(sa.select(Scenario).where(Scenario.code == "startup-flow")).one()
+    """The shared Startup Flow template (version 1 of the seed); a session's private copy and
+    later template versions are other rows (0016, 0017)."""
+    return db.scalars(
+        sa.select(Scenario).where(
+            Scenario.code == "startup-flow",
+            Scenario.version == 1,
+            Scenario.owner_session_id.is_(None),
+        )
+    ).one()
 
 
 def stages(db: Session, scenario: Scenario | None = None) -> dict[str, ScenarioStage]:

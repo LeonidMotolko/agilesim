@@ -6,14 +6,14 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from agilesim.core.constants import ROLLS_PER_DAY
-from agilesim.db.enums import EventEffect, EventSource, EventStatus, StageKind
+from agilesim.db.enums import EventEffect, EventStatus, StageKind
 from agilesim.db.models import (
     Card,
     CardMovement,
     CardWork,
     DiceRoll,
     GameEvent,
+    GameEventTeam,
     GameSession,
     PointSpend,
     ScenarioCard,
@@ -139,6 +139,45 @@ class GameRepository:
         """Reload a card after the database trigger moved it."""
         self._session.refresh(card)
 
+    def entered_on_day(
+        self, team_id: uuid.UUID, day: int, card_id: uuid.UUID | None = None
+    ) -> set[uuid.UUID]:
+        """Cards of the team that entered their current stage on ``day`` (0017, one step a day).
+
+        The latest movement into the card's current column from another column counts: a move,
+        a pull, an event or a card the facilitator put into Analysis. A movement without any
+        actor is the start of the game (the start board and the five most valuable cards of
+        day 1): those cards count as entered before the day began. A move inside a column (in
+        progress to ready) is not an entry.
+        """
+        query = (
+            sa.select(
+                CardMovement.card_id,
+                CardMovement.day,
+                CardMovement.actor_participant_id,
+                CardMovement.actor_facilitator_id,
+            )
+            .join(Card, Card.id == CardMovement.card_id)
+            .where(
+                CardMovement.team_id == team_id,
+                CardMovement.to_stage_id == Card.stage_id,
+                CardMovement.from_stage_id.is_distinct_from(CardMovement.to_stage_id),
+            )
+            .order_by(CardMovement.card_id, CardMovement.id.desc())
+            .distinct(CardMovement.card_id)
+        )
+        if card_id is not None:
+            query = query.where(CardMovement.card_id == card_id)
+        return {
+            row.card_id
+            for row in self._session.execute(query)
+            if row.day == day
+            and (row.actor_participant_id is not None or row.actor_facilitator_id is not None)
+        }
+
+    def card_entered_on_day(self, team_id: uuid.UUID, card_id: uuid.UUID, day: int) -> bool:
+        return card_id in self.entered_on_day(team_id, day, card_id)
+
     # ------------------------------------------------------------------ logs
 
     def find_movement(self, team_id: uuid.UUID, request_id: uuid.UUID) -> CardMovement | None:
@@ -173,6 +212,23 @@ class GameRepository:
         self._session.execute(
             sa.select(Team.id).where(Team.id == team_id).with_for_update(key_share=True)
         )
+
+    def rolled_stages(self, team_id: uuid.UUID, day: int) -> set[uuid.UUID]:
+        """The stages whose die the team rolled on its ``day``."""
+        return set(
+            self._session.scalars(
+                sa.select(DiceRoll.stage_id).where(DiceRoll.team_id == team_id, DiceRoll.day == day)
+            )
+        )
+
+    def spent_on_day(self, team_id: uuid.UUID, day: int) -> bool:
+        """The team spent at least one point on its ``day`` (work, help or unblocking)."""
+        query = (
+            sa.select(PointSpend.id)
+            .where(PointSpend.team_id == team_id, PointSpend.day == day)
+            .limit(1)
+        )
+        return self._session.scalars(query).first() is not None
 
     def add_roll(self, **fields: Any) -> DiceRoll:
         roll = DiceRoll(**fields)
@@ -232,6 +288,7 @@ class GameRepository:
     # ------------------------------------------------------------------ step of the game (US-32)
 
     def waiting_event_titles(self, session_id: uuid.UUID) -> list[str]:
+        """Events proposed by the AI that wait for the facilitator to apply or dismiss them."""
         return list(
             self._session.scalars(
                 sa.select(GameEvent.title)
@@ -243,30 +300,33 @@ class GameRepository:
             )
         )
 
-    def event_applied_today(self, session_id: uuid.UUID, day: int, effect: EventEffect) -> bool:
-        """An event of the scenario with this effect was applied on the day."""
+    def event_applied_today(self, team_id: uuid.UUID, day: int, effect: EventEffect) -> bool:
+        """A library event with this effect hit the team on its ``day``."""
         query = (
             sa.select(sa.func.count())
-            .select_from(GameEvent)
+            .select_from(GameEventTeam)
+            .join(GameEvent, GameEvent.id == GameEventTeam.event_id)
             .join(ScenarioEvent, ScenarioEvent.id == GameEvent.scenario_event_id)
             .where(
-                GameEvent.session_id == session_id,
-                GameEvent.day == day,
+                GameEventTeam.team_id == team_id,
+                GameEventTeam.day == day,
                 GameEvent.status == EventStatus.APPLIED,
                 ScenarioEvent.effect == effect,
             )
         )
         return bool(self._session.scalar(query))
 
-    def day_rules(self, session_id: uuid.UUID, day: int) -> list[GameEvent]:
-        """Applied events of the day whose effect changes the dice (skip_roll, roll_modifier),
-        in the order they were applied. Only the facilitator's own events carry these."""
+    def day_rules(self, team_id: uuid.UUID, day: int) -> list[GameEvent]:
+        """Applied events that hit the team on its ``day`` and change the dice (skip_roll,
+        roll_modifier), in the order they were applied. Only the facilitator's own events carry
+        these."""
         return list(
             self._session.scalars(
                 sa.select(GameEvent)
+                .join(GameEventTeam, GameEventTeam.event_id == GameEvent.id)
                 .where(
-                    GameEvent.session_id == session_id,
-                    GameEvent.day == day,
+                    GameEventTeam.team_id == team_id,
+                    GameEventTeam.day == day,
                     GameEvent.status == EventStatus.APPLIED,
                     GameEvent.effect.in_([EventEffect.SKIP_ROLL, EventEffect.ROLL_MODIFIER]),
                 )
@@ -277,33 +337,6 @@ class GameRepository:
     def team_count(self, session_id: uuid.UUID) -> int:
         query = sa.select(sa.func.count()).select_from(Team).where(Team.session_id == session_id)
         return int(self._session.scalar(query) or 0)
-
-    def teams_rolled(self, session_id: uuid.UUID, day: int, dice: int = ROLLS_PER_DAY) -> int:
-        """Teams that rolled all ``dice`` dice of the day (m10; fewer than three when an event
-        skips the roll of a stage)."""
-        per_team = (
-            sa.select(DiceRoll.team_id)
-            .join(Team, Team.id == DiceRoll.team_id)
-            .where(Team.session_id == session_id, DiceRoll.day == day)
-            .group_by(DiceRoll.team_id)
-            .having(sa.func.count() >= dice)
-            .subquery()
-        )
-        return int(self._session.scalar(sa.select(sa.func.count()).select_from(per_team)) or 0)
-
-    def scenario_event_waiting(self, session_id: uuid.UUID, day: int) -> bool:
-        """A scenario event of the day still waits for the facilitator (UC-01 step 3, Q19)."""
-        query = (
-            sa.select(sa.func.count())
-            .select_from(GameEvent)
-            .where(
-                GameEvent.session_id == session_id,
-                GameEvent.day == day,
-                GameEvent.source == EventSource.TEMPLATE,
-                GameEvent.status.in_([EventStatus.PROPOSED, EventStatus.CONFIRMED]),
-            )
-        )
-        return bool(self._session.scalar(query))
 
     def _open_emergency(self) -> sa.Select[Any]:
         """Emergency cards on the board that are not Done yet (US-13)."""
@@ -316,6 +349,28 @@ class GameRepository:
 
     def open_emergency_card(self, team_id: uuid.UUID) -> bool:
         query = self._open_emergency().where(Card.team_id == team_id).limit(1)
+        return self._session.scalars(query).first() is not None
+
+    def emergency_cards(self, team_id: uuid.UUID) -> list[Card]:
+        """The team's emergency cards that are on a work stage (not Done yet)."""
+        query = (
+            sa.select(Card)
+            .join(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
+            .join(ScenarioStage, ScenarioStage.id == Card.stage_id)
+            .where(
+                Card.team_id == team_id,
+                ScenarioCard.is_emergency.is_(True),
+                ScenarioStage.kind == StageKind.WORK,
+            )
+        )
+        return list(self._session.scalars(query))
+
+    def has_scenario_card(self, team_id: uuid.UUID, scenario_card_id: uuid.UUID) -> bool:
+        query = (
+            sa.select(Card.id)
+            .where(Card.team_id == team_id, Card.scenario_card_id == scenario_card_id)
+            .limit(1)
+        )
         return self._session.scalars(query).first() is not None
 
     def teams_with_open_emergency(self, session_id: uuid.UUID) -> set[uuid.UUID]:
@@ -378,12 +433,10 @@ class GameRepository:
         )
         return {team_id: int(points) for team_id, points in rows}
 
-    def round_summary(
-        self, session_id: uuid.UUID, first_day: int, last_day: int
-    ) -> list[dict[str, Any]]:
-        """Per team, for the days first_day..last_day (US-22): cards finished and money earned in
+    def round_summary(self, team_id: uuid.UUID, first_day: int, last_day: int) -> dict[str, Any]:
+        """For the team's days first_day..last_day (US-22): cards finished and money earned in
         those days, cards stuck in Development or Testing at the end of last_day, points spent."""
-        rows = self._session.execute(
+        row = self._session.execute(
             sa.text(
                 "SELECT t.id AS team_id, t.name AS team_name, "
                 "(SELECT count(*) FROM card_flow f WHERE f.team_id = t.id "
@@ -396,11 +449,11 @@ class GameRepository:
                 "(SELECT COALESCE(sum(p.points_spent), 0) FROM point_spends p "
                 " WHERE p.team_id = t.id AND p.day BETWEEN :first_day AND :last_day) "
                 " AS points_spent "
-                "FROM teams t WHERE t.session_id = :session_id ORDER BY t.name"
+                "FROM teams t WHERE t.id = :team_id"
             ),
-            {"session_id": session_id, "first_day": first_day, "last_day": last_day},
-        )
-        return [dict(row._mapping) for row in rows]
+            {"team_id": team_id, "first_day": first_day, "last_day": last_day},
+        ).one()
+        return dict(row._mapping)
 
     def card_flow(self, team_id: uuid.UUID) -> list[dict[str, Any]]:
         rows = self._session.execute(

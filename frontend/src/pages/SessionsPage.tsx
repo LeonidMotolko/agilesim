@@ -5,6 +5,7 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { FormField } from "../components/FormField";
 import { LoadingState } from "../components/LoadingState";
 import { SortableTable, type Column } from "../components/SortableTable";
+import { GAME_DAYS, MAX_DAYS, MIN_DAYS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -16,7 +17,7 @@ import type {
   SessionTemplate,
 } from "../types/api";
 import { filterRows } from "../utils/table";
-import { validateName } from "../utils/validation";
+import { validateDays, validateName } from "../utils/validation";
 
 const COLUMNS: Column<GameSession>[] = [
   {
@@ -44,7 +45,7 @@ const COLUMNS: Column<GameSession>[] = [
     render: (row) =>
       row.kind === "scrum"
         ? `Sprint ${row.current_sprint ?? 0} of ${row.sprint_count ?? DEFAULT_SPRINTS}`
-        : row.current_day,
+        : `Day ${row.current_day} of ${row.total_days}`,
     sortValue: (row) => (row.kind === "scrum" ? (row.current_sprint ?? 0) : row.current_day),
   },
 ];
@@ -57,6 +58,8 @@ export function SessionsPage() {
   const [template, setTemplate] = useState<SessionTemplate>("startup_flow");
   const [sprints, setSprints] = useState(String(DEFAULT_SPRINTS));
   const [sprintsError, setSprintsError] = useState<string | undefined>();
+  const [days, setDays] = useState(String(GAME_DAYS));
+  const [daysError, setDaysError] = useState<string | undefined>();
   const [leadTime, setLeadTime] = useState<LeadTimeConvention>("difference");
   const [cycleTime, setCycleTime] = useState<CycleTimeDefinition>("active");
   const [penalty, setPenalty] = useState("0");
@@ -87,7 +90,15 @@ export function SessionsPage() {
         ? `Enter 1 to ${MAX_SPRINTS} sprints`
         : undefined;
     setSprintsError(sprintsProblem);
-    if (problem !== undefined || penaltyProblem !== undefined || sprintsProblem !== undefined) {
+    const totalDays = Number(days);
+    const daysProblem = scrum ? undefined : validateDays(days);
+    setDaysError(daysProblem);
+    if (
+      problem !== undefined ||
+      penaltyProblem !== undefined ||
+      sprintsProblem !== undefined ||
+      daysProblem !== undefined
+    ) {
       return;
     }
     const created = await action.run(() =>
@@ -96,6 +107,7 @@ export function SessionsPage() {
         scrum
           ? { template: "legoscrum", sprint_count: sprintCount }
           : {
+              total_days: totalDays,
               lead_time_convention: leadTime,
               cycle_time_definition: cycleTime,
               emergency_penalty: penaltyValue,
@@ -148,6 +160,19 @@ export function SessionsPage() {
             value={sprints}
             error={sprintsError}
             onChange={(event) => setSprints(event.target.value)}
+          />
+        ) : null}
+        {template === "startup_flow" ? (
+          <FormField
+            label="Days"
+            id="total-days"
+            type="number"
+            min={MIN_DAYS}
+            max={MAX_DAYS}
+            step={1}
+            value={days}
+            error={daysError}
+            onChange={(event) => setDays(event.target.value)}
           />
         ) : null}
         <button type="submit" disabled={action.busy}>

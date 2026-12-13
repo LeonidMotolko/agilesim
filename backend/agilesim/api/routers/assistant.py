@@ -1,8 +1,10 @@
-"""AI assistant of the facilitator: chat with tools, event proposals, retrospective drafts.
+"""AI assistant of the facilitator: chat with tools, event proposals, card proposals and
+retrospective drafts.
 
 Only the facilitator who runs a session can use its assistant. Without an API key on the server
-the chat and the event proposal answer 503 ``assistant_disabled``; the retrospective draft still
-works with its template text (US-23). The approved feedback of a team is readable by its players.
+the chat, the event proposal and the effect of an own event answer 503 ``assistant_disabled``;
+the card proposals and the retrospective draft still work with their template (US-23). The
+approved feedback of a team is readable by its players.
 """
 
 import uuid
@@ -12,6 +14,8 @@ from fastapi import APIRouter, status
 from agilesim.api.deps import AssistantServiceDep, CurrentFacilitator, CurrentParticipant
 from agilesim.schemas.assistant import (
     AssistantStatusOut,
+    CardsProposalOut,
+    CardsRequest,
     ChatReply,
     ChatRequest,
     DraftOut,
@@ -52,7 +56,8 @@ def propose_event(
     facilitator: CurrentFacilitator,
     service: AssistantServiceDep,
 ) -> EventProposalOut:
-    """Word today's scheduled event within its allowed action; nothing changes until approval."""
+    """Propose one library event or own event for the chosen teams (all still playing by
+    default); a draft: the facilitator triggers it with POST /sessions/{id}/events or drops it."""
     return service.propose_event(session_id, facilitator.id, body)
 
 
@@ -66,6 +71,19 @@ def event_effect(
     """Turn the text of an own event into an enforceable effect (needs the AI opt-in); a
     proposal only: the facilitator reviews it in the event form and adds the event herself."""
     return service.event_effect(session_id, facilitator.id, body)
+
+
+@router.post("/sessions/{session_id}/assistant/cards")
+def propose_cards(
+    session_id: uuid.UUID,
+    body: CardsRequest,
+    facilitator: CurrentFacilitator,
+    service: AssistantServiceDep,
+) -> CardsProposalOut:
+    """Propose backlog cards from the facilitator's instruction (Startup Flow); nothing is
+    saved: she accepts or drops each card and saves the accepted ones with the cards endpoints.
+    Without the AI (off, rate-limited, slow or failing) a generic template set is returned."""
+    return service.propose_cards(session_id, facilitator.id, body)
 
 
 @router.post("/sessions/{session_id}/assistant/retro", status_code=status.HTTP_201_CREATED)

@@ -5,9 +5,15 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
 
 ## Features (Startup Flow)
 
-- **Sessions and teams.** A facilitator creates a session with a join code; players join with a
-  display name and consent, and rejoin with a token. Teams change only in the lobby; after the
-  start only a player without a team can be put into a team.
+- **Sessions and teams.** A facilitator creates a session with a join code and the number of
+  days (1 to 30, default 8; changeable in the lobby); players join with a display name and
+  consent, and rejoin with a token. Teams change only in the lobby; after the start only a player
+  without a team can be put into a team.
+- **Cards by the facilitator.** Every new session plays on its own copy of the latest template
+  (migration 0017). In the lobby the facilitator adds, edits and removes its cards, or lets the AI
+  propose cards from an instruction and accepts or drops each one; during the game she writes a
+  new card that appears at once on the boards of the teams she chooses (backlog, or Analysis in
+  progress). The template and the other sessions never change.
 - **Start board and backlog.** ID-101 starts in Testing and ID-102 in Development (Q20); on day 1
   the five most valuable backlog cards are pulled. The values of cards 101, 102, 104, 105, 106,
   115, 116 and 118 come from the supervisor's logging table; the other values, the titles and the
@@ -15,12 +21,28 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   (`AGILESIM_LOAD_BACKLOG`, on by default; see [database.md](docs/database.md#test-data) for the
   Compose stack). Demo sessions only with `AGILESIM_LOAD_DEMO_DATA=true`; production keeps it
   off, and migration 0013 removed the old demo sessions.
+- **Every team at its own pace** (the supervisor's feedback of 12 December). Each team has its own
+  day. The team votes for a captain (one vote per member, changeable; most votes wins, a tie
+  goes to the member who joined first); the facilitator can set the captain herself and hand
+  the choice back to the vote. The captain closes the team's day once every die of the day is
+  rolled (a die an event forbids today excepted) and at least one point is spent; the
+  facilitator can close a team's day too, also past these two conditions. A team that closed its
+  last day has finished; the game ends when every team has finished, or when the facilitator
+  finishes it.
 - **Rules checked by the server.** One roll per stage and day; points go to cards of their own
-  stage; help to another stage is a separate action at half value. Players wait (409) while the
-  event of the day is open. The day-7 emergency card enters Analysis as ready, takes all dice
-  until it is Done, and an unresolved emergency costs a penalty set per session (default 0).
-  The refactoring bonus can be capped at 6 per session. WIP limits are switched on from day 4
-  and stay on in Round 2 (`wip_switched_on_day`).
+  stage; help to another stage is a separate action at half value. One step a day: a card that
+  entered a column today (moved, pulled, or put there by an event) takes no points of that column
+  and does not move again until the team's next day; the cards placed at the start of day 1 are
+  exempt. Each stage shows "In progress" and "Done" (the API's `ready`) columns. The emergency
+  card of the Critical bug enters Analysis as ready, takes all dice once it can take points, and
+  an unresolved emergency costs a penalty set per session (default 0). The refactoring bonus can
+  be capped at 6 per session.
+- **Events as a library, WIP limits any time.** The scenario's events (Marketing push, Integration
+  error, Testing pile-up, Technical debt, Critical bug) are no longer tied to days: the
+  facilitator triggers any of them, or an own event, for the teams she chooses, and it applies at
+  once to each team's current day. Nothing waits for her. She switches the WIP limits on and off
+  on any day; Round 2 of a team starts on its day when the limits were first switched on (one
+  round if never).
 - **Facilitator controls.** Step bar, pause (it freezes the day timer), advisory day timer,
   corrections with a comment (they also clear a block), Retrospective 1 rounds side by side,
   results with money per point, dashboard of all teams (US-21), XLSX and CSV export of the log
@@ -35,8 +57,8 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   (card titles and values, event texts). An edit is saved as the next template version: new
   sessions use it, existing sessions keep theirs.
 - **AI assistant** for the facilitator ([docs](docs/ai-assistant.md)): chat with 4 read-only
-  tools (it needs the opt-in "Send my typed text to the AI"), the wording of today's scheduled
-  event within the allowed list, and retrospective drafts with a 10 s timeout and a template
+  tools (it needs the opt-in "Send my typed text to the AI"), an event proposal from the library
+  or the catalogue of effects, card proposals, and retrospective drafts with a 10 s timeout and a template
   fallback. Mismatched drafts are blocked; the facilitator edits before approval; the team sees
   approved feedback.
 - **Own events with an effect the server enforces** (an extension after the supervisor's

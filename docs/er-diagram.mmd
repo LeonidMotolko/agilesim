@@ -6,6 +6,7 @@ erDiagram
     scenario_stages ||--o{ scenario_card_work : "on stage"
     facilitators ||--o{ game_sessions : "runs"
     scenarios ||--o{ game_sessions : "plays"
+    game_sessions |o--o| scenarios : "owns its card list"
     game_sessions ||--o{ session_stage_limits : "WIP limits"
     scenario_stages ||--o{ session_stage_limits : "limit of"
     game_sessions ||--o{ teams : "has"
@@ -13,6 +14,10 @@ erDiagram
     teams |o--o{ participants : "joined by"
     game_sessions ||--o{ game_events : "events"
     scenario_events |o--o{ game_events : "origin"
+    game_events ||--o{ game_event_teams : "hits"
+    teams ||--o{ game_event_teams : "hit on its day"
+    participants |o--o{ teams : "captain of"
+    participants |o--o{ participants : "votes for"
     game_sessions ||--o{ ai_drafts : "AI drafts"
     participants ||--o{ survey_responses : "answers"
     teams ||--o{ cards : "owns"
@@ -38,6 +43,7 @@ erDiagram
         text code
         smallint version
         text kind
+        uuid owner_session_id FK
     }
     scenario_stages {
         uuid id PK
@@ -51,6 +57,7 @@ erDiagram
         uuid scenario_id FK
         smallint number
         numeric value
+        boolean added_during_game
     }
     scenario_card_work {
         uuid scenario_card_id PK
@@ -70,6 +77,7 @@ erDiagram
         text join_code UK
         text status
         smallint current_day
+        smallint total_days
         smallint sprint_count
         text sprint_phase
     }
@@ -83,6 +91,10 @@ erDiagram
         uuid session_id FK
         text name
         smallint capacity
+        smallint current_day
+        timestamptz finished_at
+        uuid captain_id FK
+        smallint wip_from_day
     }
     backlog_items {
         uuid id PK
@@ -104,6 +116,7 @@ erDiagram
         uuid team_id FK
         text display_name
         timestamptz consent_given_at
+        uuid captain_vote_id FK
     }
     cards {
         uuid id PK
@@ -123,6 +136,12 @@ erDiagram
         uuid session_id FK
         uuid scenario_event_id FK
         text status
+    }
+    game_event_teams {
+        uuid event_id PK
+        uuid team_id PK
+        uuid session_id FK
+        smallint day
     }
     survey_responses {
         uuid id PK
@@ -165,5 +184,5 @@ erDiagram
     classDef logs fill:#fee2e2,stroke:#b91c1c,color:#0f172a
     class scenarios,scenario_stages,scenario_cards,scenario_card_work,scenario_events catalogue
     class facilitators,game_sessions,session_stage_limits,teams,participants accounts
-    class cards,card_work,game_events,survey_responses,ai_drafts,backlog_items,sprint_items state
+    class cards,card_work,game_events,game_event_teams,survey_responses,ai_drafts,backlog_items,sprint_items state
     class card_movements,dice_rolls,point_spends logs

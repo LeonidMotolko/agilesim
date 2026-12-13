@@ -16,7 +16,7 @@ _MIGRATIONS = Path(__file__).parent / "migrations"
 _PLAYABLE_CARDS: LiteralString = """
 SELECT count(*)
   FROM scenario_cards c JOIN scenarios s ON s.id = c.scenario_id
- WHERE s.code = 'startup-flow' AND NOT c.is_emergency
+ WHERE s.code = 'startup-flow' AND s.owner_session_id IS NULL AND NOT c.is_emergency
 """
 
 

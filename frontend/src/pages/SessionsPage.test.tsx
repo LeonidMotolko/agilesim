@@ -35,6 +35,7 @@ describe("SessionsPage", () => {
 
     await waitFor(() =>
       expect(api.createSession).toHaveBeenCalledWith("Group 7", {
+        total_days: 8,
         lead_time_convention: "difference",
         cycle_time_definition: "active",
         emergency_penalty: 150,
@@ -62,11 +63,32 @@ describe("SessionsPage", () => {
     expect(api.createSession).not.toHaveBeenCalled();
   });
 
+  it("plays 8 days unless the facilitator chooses 1 to 30", async () => {
+    renderPage();
+    const days = screen.getByLabelText("Days");
+    expect(days).toHaveValue(8);
+    fireEvent.change(screen.getByLabelText("New session name"), { target: { value: "Group 10" } });
+    fireEvent.change(days, { target: { value: "31" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create session" }));
+    expect(await screen.findByText("Enter 1 to 30 days")).toBeInTheDocument();
+    expect(api.createSession).not.toHaveBeenCalled();
+
+    fireEvent.change(days, { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create session" }));
+    await waitFor(() =>
+      expect(api.createSession).toHaveBeenCalledWith(
+        "Group 10",
+        expect.objectContaining({ total_days: 12 }),
+      ),
+    );
+  });
+
   it("creates a LegoScrum session with its sprints and without the Kanban settings", async () => {
     renderPage();
     fireEvent.change(screen.getByLabelText("Game"), { target: { value: "legoscrum" } });
 
     expect(screen.queryByLabelText("Emergency penalty ($)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Days")).not.toBeInTheDocument();
     expect(screen.queryByText("Game settings")).not.toBeInTheDocument();
     const sprints = screen.getByLabelText("Sprints");
     expect(sprints).toHaveValue(3);

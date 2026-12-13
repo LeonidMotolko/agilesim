@@ -35,7 +35,13 @@ export interface GameSession {
   name: string;
   join_code: string;
   status: SessionStatus;
+  /**
+   * Startup Flow: the highest day any team has reached. Every team plays at its own pace, so a
+   * team's own day is `TeamState.current_day` or `Board.day`, never this.
+   */
   current_day: number;
+  /** Startup Flow: the days of the game, 1 to 30 (8 by default), chosen at creation. */
+  total_days: number;
   wip_limits_enabled: boolean;
   lead_time_convention: LeadTimeConvention;
   cycle_time_definition: CycleTimeDefinition;
@@ -68,6 +74,8 @@ export type SessionTemplate = "startup_flow" | "legoscrum";
 
 /** Settings of a new session; every field has a default on the server. */
 export interface SessionSettings {
+  /** Days of the game, 1 to 30. */
+  total_days: number;
   lead_time_convention: LeadTimeConvention;
   cycle_time_definition: CycleTimeDefinition;
   emergency_penalty: number;
@@ -92,6 +100,30 @@ export interface Team {
   name: string;
 }
 
+/** A member of a team and the captain votes she has (Kanban). */
+export interface CaptainVotes {
+  participant_id: string;
+  display_name: string;
+  votes: number;
+}
+
+/**
+ * A team as GET /sessions/{id}/teams sends it (Kanban): each team plays at its own pace and
+ * its captain, chosen by a vote in the team or set by the facilitator, closes its day.
+ */
+export interface TeamState extends Team {
+  /** The team's own day: 0 in the lobby. */
+  current_day: number;
+  /** The team has closed its last day. */
+  finished: boolean;
+  captain_id: string | null;
+  captain_name: string | null;
+  /** The facilitator set the captain; false: the vote decides. */
+  captain_by_facilitator: boolean;
+  /** Every member of the team with her votes. */
+  votes: CaptainVotes[];
+}
+
 export type WorkStage = "analysis" | "development" | "testing";
 export type StageCode = "backlog" | WorkStage | "done";
 
@@ -105,6 +137,11 @@ export interface Card {
   state: "in_progress" | "ready" | null;
   is_blocked: boolean;
   squares_left: Record<string, number>;
+  /**
+   * The card entered its stage today (moved, pulled or put there by an event after the day
+   * started): it gets no points of that stage today and cannot move again today.
+   */
+  entered_today: boolean;
 }
 
 export interface WipCounter {
@@ -123,9 +160,25 @@ export interface Dice {
   points_left: number;
 }
 
+/** Whether the team's day can be closed now, and the unmet conditions as sentences. */
+export interface CloseDay {
+  allowed: boolean;
+  reasons: string[];
+}
+
 export interface Board {
   team_id: string;
+  /** The team's own day. */
   day: number;
+  /** Days of the game. */
+  total_days: number;
+  /** The team has closed its last day: the board is read-only. */
+  finished: boolean;
+  captain_id: string | null;
+  captain_name: string | null;
+  /** The caller is the team's captain (she closes the day). */
+  is_captain: boolean;
+  close_day: CloseDay;
   wip_limits_enabled: boolean;
   cards: Card[];
   wip: WipCounter[];
@@ -135,8 +188,6 @@ export interface Board {
   /** Today the technical-debt event is applied and the team may refactor (US-14). */
   refactoring_available: boolean;
   refactored_on_day: number | null;
-  /** A scenario event of today waits for the facilitator: no rolls, spends or moves (Q19). */
-  event_waiting: boolean;
   /** The emergency card is on the board: all dice go to it (US-13). */
   emergency_open: boolean;
   /** What today's applied events do to the dice, as sentences (own events with an effect). */
@@ -197,7 +248,8 @@ export interface DashboardTeam {
 
 /** What the facilitator should do now (US-32). */
 export interface GameStep {
-  code: "lobby" | "paused" | "decide_event" | "switch_on_wip" | "play" | "close" | "finished";
+  /** lobby, paused, play, finished, …: the server's code of the step (used only as a style). */
+  code: string;
   day: number;
   title: string;
   detail: string;
@@ -256,6 +308,29 @@ export interface GameEvent {
   /** What the event does, as one plain sentence written by the server. */
   effect_text: string;
   applied_at: string | null;
+  /** The teams the event hit (or will hit, when it is applied); empty for an older event. */
+  team_ids: string[];
+  /** The team day the event hit, by team id (applied events; each team has its own pace). */
+  team_days: Record<string, number>;
+}
+
+/** An event card of the scenario that the facilitator can trigger on any day. */
+export interface LibraryEvent {
+  code: string;
+  title: string;
+  description: string;
+  effect: string;
+  stage: string | null;
+  amount: number | null;
+  points: number | null;
+  /** What the event does, as one sentence. */
+  effect_text: string;
+}
+
+/** Trigger a scenario event of the library for some teams (all teams still playing: omit). */
+export interface LibraryEventTrigger {
+  library_code: string;
+  team_ids?: string[];
 }
 
 /** Effects of an event of the facilitator's own; the server enforces them. */
@@ -276,6 +351,50 @@ export interface EventCreate {
   points: number | null;
   /** The fields come from the AI's proposal: the event is stored with the source "ai". */
   from_ai: boolean;
+  /** The teams the event hits; omitted: every team still playing. */
+  team_ids?: string[];
+}
+
+// ---------------------------------------------------------------- cards of a session (Kanban)
+
+/** Work squares of a card per work stage, 0 to 12 each. */
+export interface CardWork {
+  analysis: number;
+  development: number;
+  testing: number;
+}
+
+/** A card the facilitator writes or the AI proposes. */
+export interface CardBody {
+  title: string;
+  value: number;
+  work: CardWork;
+}
+
+/** A card of the session's own card list (GET /sessions/{id}/cards). */
+export interface SessionCard extends CardBody {
+  id: string;
+  number: number;
+  is_emergency: boolean;
+  added_during_game: boolean;
+}
+
+/** A card added during the game goes to the boards of these teams (omitted: all). */
+export interface CardCreate extends CardBody {
+  team_ids?: string[];
+  /** Backlog (default) or Analysis in progress (it then counts as entered today). */
+  column?: "backlog" | "analysis";
+}
+
+/** Proposed cards, nothing saved: "template" when the AI is off or failed. */
+export interface CardProposals {
+  cards: CardBody[];
+  source: "ai" | "template";
+  /** Why the template set is offered (source "template"). */
+  fallback_reason: string | null;
+  /** AI cards left out because they broke the card rules. */
+  dropped: number;
+  model: string;
 }
 
 // ---------------------------------------------------------------- AI assistant
@@ -314,15 +433,29 @@ export interface AffectedCards {
   cards: number[];
 }
 
-/** The AI's wording of today's scheduled event (US-24); nothing changes until approval. */
+/**
+ * The AI's proposal of one event for the chosen teams (US-24): a scenario event of the library
+ * or an own event with an effect. Nothing changes until the facilitator triggers it
+ * (POST /sessions/{id}/events) and records her decision with the draft review.
+ */
 export interface EventProposal {
-  /** The scheduled event, as it is now. */
-  event: GameEvent;
+  kind: "library" | "own";
+  /** The library event's code (kind "library"). */
+  library_code: string | null;
   title: string;
   description: string;
-  /** The event's effect, checked against the allowed list. */
-  action: string;
-  /** What applying the event will do, per team. */
+  effect: string;
+  /** Own event: the stage the effect concerns. */
+  stage: WorkStage | null;
+  /** Own event: number of cards (block, pull). */
+  amount: number | null;
+  /** Own event: points to unblock, or the change of a roll. */
+  points: number | null;
+  /** What the event will do, as the server enforces it. */
+  effect_text: string;
+  /** The teams the event would hit. */
+  team_ids: string[];
+  /** What triggering the event would do now, per team. */
   affected: AffectedCards[];
   reason: string;
   draft_id: string;

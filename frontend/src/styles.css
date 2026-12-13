@@ -1342,7 +1342,10 @@ tbody tr:hover {
 
 .board {
   display: grid;
-  grid-template-columns: repeat(5, minmax(184px, 1fr));
+  /* A work stage holds two columns (In progress, Done), so it gets twice the width. */
+  grid-template-columns:
+    minmax(184px, 1fr) repeat(3, minmax(330px, 2fr))
+    minmax(184px, 1fr);
   gap: 0.75rem;
   overflow-x: auto;
   padding: 0 0.15rem 0.6rem;
@@ -1442,6 +1445,35 @@ tbody tr:hover {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+}
+
+/* the two columns of a work stage: In progress and Done (the API's "ready") */
+.column-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.subcolumn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.subcolumn + .subcolumn {
+  border-left: 1px dashed var(--line);
+}
+
+.subcolumn-head {
+  margin: 0;
+  padding: 0 0.6rem 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .column-empty {
@@ -1618,6 +1650,20 @@ tbody tr:hover {
 
 .card-actions .move.stage-done {
   color: #04130d;
+}
+
+/* a card that entered its column today: no points of that stage and no move until tomorrow */
+.badge-entered {
+  color: var(--ink);
+  border-color: var(--testing);
+  border-style: dashed;
+}
+
+.card-wait {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  color: var(--muted-strong);
 }
 
 .card-selected {
@@ -2278,4 +2324,222 @@ button.danger {
 .team-plan .team-link-open {
   display: inline-block;
   margin-bottom: 0.3rem;
+}
+
+/* ------------------------------------------------------------------ team pace (12 December) */
+
+/* the player's team day: instructions, captain, unmet conditions, captain vote */
+.captain h2:focus {
+  outline-offset: 4px;
+}
+
+.day-instructions {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.8rem;
+  border-left: 4px solid var(--analysis);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.close-reasons {
+  margin: 0 0 0.6rem;
+  padding-left: 1.3rem;
+  font-size: 0.9rem;
+}
+
+.close-day {
+  margin-bottom: 0.6rem;
+}
+
+.captain-vote fieldset,
+.team-picker {
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.8rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+}
+
+.captain-vote legend,
+.team-picker legend {
+  padding: 0 0.3rem;
+  font-weight: 600;
+}
+
+.captain-vote .choice,
+.team-picker .choice {
+  display: flex;
+  margin: 0.25rem 0;
+}
+
+.team-picker-teams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  padding-left: 1.4rem;
+}
+
+/* the facilitator's teams panel */
+.team-row {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.team-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.team-row-head .chip {
+  margin-left: 0;
+}
+
+.team-row .card-meta {
+  margin: 0;
+}
+
+.team-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.team-row > button {
+  justify-self: start;
+}
+
+.chip-done {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.days-setting {
+  flex-basis: 100%;
+}
+
+/* the session's cards: the lobby's list, the card form, the AI's proposals */
+.cards-table td,
+.cards-table th {
+  vertical-align: middle;
+}
+
+.cards-table .badge {
+  margin-left: 0.4rem;
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.card-form-box {
+  margin-top: 0.9rem;
+}
+
+.card-form-box h3 {
+  margin: 0 0 0.4rem;
+}
+
+.card-fields {
+  display: grid;
+  grid-template-columns: minmax(12rem, 2fr) repeat(4, minmax(6.5rem, 1fr));
+  gap: 0 0.7rem;
+  align-items: end;
+}
+
+.card-fields input {
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .card-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .card-title-field {
+    grid-column: 1 / -1;
+  }
+}
+
+.card-generator-open {
+  margin-top: 0.9rem;
+}
+
+.card-generator {
+  margin-top: 0.9rem;
+  padding: 0.8rem 1rem;
+  border-left: 4px solid var(--analysis);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.card-generator h3 {
+  margin-top: 0;
+}
+
+.card-generator textarea {
+  width: 100%;
+}
+
+.proposals {
+  margin: 0.6rem 0;
+  padding-left: 1.4rem;
+}
+
+.proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.proposal-accepted .proposal-text {
+  font-weight: 600;
+}
+
+.proposal-dropped .proposal-text {
+  text-decoration: line-through;
+}
+
+.proposal .card-actions {
+  margin-top: 0;
+}
+
+.proposal button[aria-pressed="true"] {
+  color: var(--on-ink);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* the events panel: the scenario's library and the AI's proposal */
+.event-library h3 {
+  margin-bottom: 0.3rem;
+}
+
+.event-library .event-head {
+  align-items: center;
+}
+
+.event-proposal input {
+  max-width: 100%;
+}
+
+/* Hints of these panels sit in a flow of short lines: no reserved space for a later message. */
+.captain .hint,
+.cards-editor .hint,
+.card-form-box .hint,
+.card-generator .hint,
+.events-panel > .hint,
+.event-proposal .hint,
+.days-setting .hint,
+section[aria-labelledby="add-card-title"] > .hint {
+  min-height: 0;
 }

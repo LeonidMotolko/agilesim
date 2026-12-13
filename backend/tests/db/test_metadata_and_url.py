@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "cards",
     "card_work",
     "game_events",
+    "game_event_teams",
     "survey_responses",
     "ai_drafts",
     "card_movements",

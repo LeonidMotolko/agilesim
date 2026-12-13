@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Board, Card } from "../types/api";
-import { BoardView } from "./BoardView";
+import { BoardView, enteredTodayReason } from "./BoardView";
 
 function card(overrides: Partial<Card> = {}): Card {
   return {
@@ -15,6 +15,7 @@ function card(overrides: Partial<Card> = {}): Card {
     state: "in_progress",
     is_blocked: false,
     squares_left: { analysis: 1, development: 4, testing: 3 },
+    entered_today: false,
     ...overrides,
   };
 }
@@ -23,6 +24,12 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
   return {
     team_id: "t1",
     day: 2,
+    total_days: 8,
+    finished: false,
+    captain_id: null,
+    captain_name: null,
+    is_captain: false,
+    close_day: { allowed: false, reasons: [] },
     wip_limits_enabled: false,
     cards,
     wip: [{ stage: "analysis", count: cards.length, limit: 2 }],
@@ -31,7 +38,6 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     paused: false,
     refactoring_available: false,
     refactored_on_day: null,
-    event_waiting: false,
     emergency_open: false,
     rules_today: [],
     no_roll_stages: [],
@@ -63,7 +69,51 @@ describe("BoardView", () => {
 
     expect(within(screen.getByLabelText("Analysis")).getByText("ID-101")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Done")).getByText("ID-102")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Testing")).getByText("Nothing here yet")).toBeVisible();
+    expect(within(screen.getByLabelText("Testing")).getAllByText("Nothing here yet")).toHaveLength(
+      2,
+    );
+  });
+
+  it("splits each work stage into In progress and Done, as the supervisor's table", () => {
+    const ready = card({ id: "c2", number: 102, state: "ready" });
+    render(<BoardView board={boardOf([card(), ready])} />);
+
+    const analysis = within(screen.getByLabelText("Analysis"));
+    expect(analysis.getByRole("heading", { name: "In progress" })).toBeInTheDocument();
+    expect(analysis.getByRole("heading", { name: "Done" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("list", { name: "Analysis in progress cards" })).getByText("ID-101"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("list", { name: "Analysis done cards" })).getByText("ID-102"),
+    ).toBeInTheDocument();
+    // The backlog and the final Done column stay single columns.
+    expect(screen.getByRole("list", { name: "Backlog cards" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Done cards" })).toBeInTheDocument();
+  });
+
+  it("marks a card that entered today and disables its buttons with the reason", () => {
+    const entered = card({ entered_today: true });
+    render(
+      <BoardView board={boardOf([entered], { day: 4 })} onMove={vi.fn()} onSelect={vi.fn()} />,
+    );
+
+    expect(screen.getByText("Entered today")).toBeVisible();
+    const reason = "ID-101 entered Analysis today: it can take Analysis points and move from day 5";
+    for (const name of ["Work on it", "Move to Development"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(reason);
+    }
+    expect(screen.getByText("ID-101").closest("li")).toHaveAttribute("draggable", "false");
+  });
+
+  it("explains the wait of a card added to the backlog today, and none in Done", () => {
+    expect(enteredTodayReason(card({ stage: "backlog", entered_today: true }), 3)).toBe(
+      "ID-101 was added today: it can be pulled from day 4",
+    );
+    expect(enteredTodayReason(card({ stage: "done", entered_today: true }), 3)).toBeNull();
+    expect(enteredTodayReason(card(), 3)).toBeNull();
   });
 
   it("lets a keyboard user focus the scrolling board and columns even without cards", () => {
@@ -71,7 +121,14 @@ describe("BoardView", () => {
 
     const region = screen.getByRole("region", { name: "Board" });
     expect(region).toHaveAttribute("tabindex", "0");
-    expect(screen.getByRole("list", { name: "Analysis cards" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("list", { name: "Analysis in progress cards" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
+    expect(screen.getByRole("list", { name: "Analysis done cards" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
   });
 
   it("shows no buttons to a viewer and a move button to a player", () => {

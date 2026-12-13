@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { BoardView } from "../components/BoardView";
+import { BoardView, enteredTodayReason } from "../components/BoardView";
 import { DayStrip } from "../components/DayStrip";
 import { DayTimer } from "../components/DayTimer";
 import { DieTray } from "../components/Dice";
@@ -31,6 +31,7 @@ import type {
   SpendResult,
   StageCode,
   TeamFeedback,
+  TeamState,
   WorkStage,
 } from "../types/api";
 import { describeError, newRequestId } from "../utils/errors";
@@ -56,6 +57,7 @@ export function PlayPage() {
       key={participant.team_id}
       teamId={participant.team_id}
       sessionId={participant.session_id}
+      participantId={participant.id}
       playerName={participant.display_name}
       rejoinToken={auth?.rejoinToken ?? null}
     />
@@ -233,15 +235,164 @@ export function FeedbackCard({ feedback }: { feedback: TeamFeedback[] }) {
   );
 }
 
-/** Why the player cannot act right now, or null when she can (m9, Q19). */
+/** Why the player cannot act right now, or null when she can (m9). */
 export function lockReason(board: Board): string | null {
-  if (board.paused) {
-    return "Game paused";
+  return board.paused ? "Game paused" : null;
+}
+
+/** What every player of a Startup Flow team does each day (shown on the desk). */
+export const DAY_INSTRUCTIONS =
+  "Roll all three dice, spend points, then your captain closes the day.";
+
+/**
+ * The events that hit this team on its current day. Each team plays at its own pace, so an
+ * event names the team day it hit per team (`team_days`); an event without teams (one from
+ * before the teams had their own days) counts on its own day for every team.
+ */
+export function eventsOfTeamDay(events: GameEvent[], teamId: string, day: number): GameEvent[] {
+  return events.filter((event) => {
+    if (event.status !== "applied") {
+      return false;
+    }
+    if (event.team_ids.length > 0 && !event.team_ids.includes(teamId)) {
+      return false;
+    }
+    return (event.team_days[teamId] ?? event.day) === day;
+  });
+}
+
+/** Who leads the team, in one sentence. */
+function captainText(board: Board, team: TeamState | null): string {
+  if (board.captain_name === null) {
+    return "No captain yet: vote for one of your team below.";
   }
-  if (board.event_waiting) {
-    return "Wait for the facilitator to decide the event of the day";
-  }
-  return null;
+  const how = team?.captain_by_facilitator === true ? "set by your facilitator" : "chosen by vote";
+  return board.is_captain
+    ? `You are the captain (${how}): you close the day.`
+    : `Your captain is ${board.captain_name} (${how}).`;
+}
+
+/**
+ * The team's day (feedback of 12 December): the instructions, who the captain is, what is still
+ * missing before the day can be closed, the captain's "Close day N" and the captain vote.
+ */
+export function CaptainPanel({
+  board,
+  team,
+  participantId,
+  busy,
+  finished,
+  locked,
+  onVote,
+  onCloseDay,
+}: {
+  board: Board;
+  /** The team with its members and votes; null until it has loaded. */
+  team: TeamState | null;
+  participantId: string;
+  busy: boolean;
+  finished: boolean;
+  /** Why nobody can act now (paused), or null. */
+  locked: string | null;
+  /** Resolves to true when the vote was saved. */
+  onVote: (participantId: string, name: string) => Promise<boolean>;
+  /** Resolves to true when the day was closed. */
+  onCloseDay: () => Promise<boolean>;
+}) {
+  const [choice, setChoice] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const members = team?.votes ?? [];
+  // The player's own vote is not sent back by the server, so the choice starts empty.
+  const chosen = choice ?? "";
+  const started = board.day > 0;
+  const canClose = started && !finished && locked === null && board.close_day.allowed;
+
+  const vote = async (event: FormEvent) => {
+    event.preventDefault();
+    const member = members.find((item) => item.participant_id === chosen);
+    if (member !== undefined) {
+      await onVote(member.participant_id, member.display_name);
+    }
+  };
+
+  const closeDay = async () => {
+    // The button stays but is disabled on the new day until its conditions are met, which
+    // drops the focus: the heading of the panel takes it (WCAG 2.4.3).
+    if (await onCloseDay()) {
+      headingRef.current?.focus();
+    }
+  };
+
+  return (
+    <section className="panel captain" aria-labelledby="team-day-title">
+      <h2 id="team-day-title" ref={headingRef} tabIndex={-1}>
+        Your team&apos;s day
+      </h2>
+      {finished ? null : <p className="day-instructions">{DAY_INSTRUCTIONS}</p>}
+      <p aria-live="polite">{captainText(board, team)}</p>
+      {started && !finished && board.close_day.reasons.length > 0 ? (
+        <div aria-live="polite">
+          <p className="hint" id="close-day-reasons-title">
+            Before the day can be closed:
+          </p>
+          <ul className="close-reasons" aria-labelledby="close-day-reasons-title">
+            {board.close_day.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {board.is_captain && started && !finished ? (
+        <button
+          type="button"
+          className="close-day"
+          disabled={busy || !canClose}
+          aria-describedby={
+            board.close_day.reasons.length > 0 ? "close-day-reasons-title" : undefined
+          }
+          onClick={() => void closeDay()}
+        >
+          Close day {board.day}
+        </button>
+      ) : null}
+      {!finished && members.length > 0 ? (
+        <form className="captain-vote" onSubmit={(event) => void vote(event)}>
+          <fieldset>
+            <legend>Vote for your captain</legend>
+            {team?.captain_by_facilitator === true ? (
+              <p className="hint">
+                Your facilitator set the captain; the votes count again if she hands the choice back
+                to the team.
+              </p>
+            ) : (
+              <p className="hint">Most votes wins; a tie goes to who joined first.</p>
+            )}
+            {members.map((member) => (
+              <label key={member.participant_id} className="choice">
+                <input
+                  type="radio"
+                  name="captain-vote"
+                  value={member.participant_id}
+                  checked={chosen === member.participant_id}
+                  onChange={() => setChoice(member.participant_id)}
+                />
+                {member.display_name}
+                {member.participant_id === participantId ? " (you)" : ""}:{" "}
+                {pluralize(member.votes, "vote")}
+              </label>
+            ))}
+          </fieldset>
+          <button
+            type="submit"
+            className="secondary"
+            disabled={busy || chosen === "" || locked !== null}
+          >
+            Vote
+          </button>
+        </form>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -315,11 +466,12 @@ export function RefactoringOffer({
 interface TeamPlayProps {
   teamId: string;
   sessionId: string;
+  participantId: string;
   playerName: string;
   rejoinToken: string | null;
 }
 
-function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps) {
+function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }: TeamPlayProps) {
   const { updateParticipant } = useAuth();
   const loadVersion = useCallback(
     (signal: AbortSignal) => api.teamVersion(teamId, signal),
@@ -338,6 +490,11 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
     (signal: AbortSignal) => api.teamFeedback(teamId, signal),
     [teamId],
   );
+  // The members of the team and their captain votes.
+  const loadTeams = useCallback(
+    (signal: AbortSignal) => api.listTeams(sessionId, signal),
+    [sessionId],
+  );
   const { notify } = useToast();
   // Live updates (US-04): a small version is asked for every second, the data only on change.
   const live = useVersion(loadVersion, VERSION_POLL_MS);
@@ -346,6 +503,7 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
   const events = useAsync(loadEvents, refresh);
   const session = useAsync(loadSession, refresh);
   const feedback = useAsync(loadFeedback, refresh);
+  const teams = useAsync(loadTeams, refresh);
   const action = useAction((caught) => notify(describeError(caught), "error"));
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -386,7 +544,8 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
   };
 
   const data = board.data;
-  const finished = session.data?.status === "finished";
+  // Each team plays at its own pace: the team's board says when it has finished its last day.
+  const finished = data?.finished === true || session.data?.status === "finished";
   if (data === null) {
     return board.error !== null ? (
       <ErrorBanner error={board.error} />
@@ -395,10 +554,30 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
     );
   }
 
-  const todaysEvents = (events.data ?? []).filter(
-    (event) => event.status === "applied" && event.day === data.day,
-  );
+  const todaysEvents = eventsOfTeamDay(events.data ?? [], teamId, data.day);
   const locked = finished ? null : lockReason(data);
+  const team = (teams.data ?? []).find((item) => item.id === teamId) ?? null;
+
+  const handleVote = async (memberId: string, name: string): Promise<boolean> => {
+    const message = await action.run(async () => {
+      await api.captainVote(teamId, memberId);
+      await Promise.all([teams.reload(), board.reload()]);
+      return memberId === participantId ? "You voted for yourself" : `You voted for ${name}`;
+    });
+    if (message === undefined) {
+      return false;
+    }
+    notify(message);
+    return true;
+  };
+
+  const handleCloseDay = (): Promise<boolean> =>
+    act(async () => {
+      const next = await api.closeTeamDay(teamId, data.day);
+      return next.finished
+        ? `Day ${data.day} closed: your team has finished the game`
+        : `Day ${data.day} closed: day ${next.day} begins`;
+    });
 
   // Resolves to false when the move failed, so the board leaves the focus where it is.
   const handleMove = (card: Card, target: string): Promise<boolean> => {
@@ -433,19 +612,17 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
           <h1>Your board</h1>
           <p className="muted">Playing as {playerName}</p>
         </header>
-        <DayStrip day={data.day} note={data.wip_limits_enabled ? "WIP limits on" : undefined} />
+        <DayStrip
+          day={data.day}
+          total={data.total_days}
+          note={data.wip_limits_enabled ? "WIP limits on" : undefined}
+        />
         {finished ? null : <DayTimer secondsLeft={data.timer_seconds_left} paused={data.paused} />}
         <div aria-live="polite">
           {data.paused && !finished ? (
             <p className="banner banner-warning" role="status">
               <strong>Game paused.</strong> Your facilitator stopped the game for a moment; you can
               look at the board, and you can roll, spend and move again when the game resumes.
-            </p>
-          ) : null}
-          {!data.paused && data.event_waiting && !finished ? (
-            <p className="banner banner-warning" role="status">
-              <strong>Wait for the facilitator to decide the event of the day.</strong> The dice and
-              the cards are free again as soon as the event is confirmed or dismissed.
             </p>
           ) : null}
           {data.emergency_open && !finished ? (
@@ -460,6 +637,17 @@ function TeamPlay({ teamId, sessionId, playerName, rejoinToken }: TeamPlayProps)
             <strong>The game is over.</strong> Your facilitator will show the results.
           </p>
         ) : null}
+
+        <CaptainPanel
+          board={data}
+          team={team}
+          participantId={participantId}
+          busy={action.busy}
+          finished={finished}
+          locked={locked}
+          onVote={handleVote}
+          onCloseDay={handleCloseDay}
+        />
 
         {todaysEvents.map((event) => (
           <p key={event.id} className="today-event" role="status">
@@ -586,7 +774,7 @@ export function SpendPanel({
   selectedId: string | null;
   busy: boolean;
   finished?: boolean;
-  /** Why nobody can spend now (paused, event of the day waiting), or null. */
+  /** Why nobody can spend now (paused), or null. */
   locked?: string | null;
   onSpend: (card: Card, source: WorkStage, points: number, help: boolean) => void;
 }) {
@@ -604,8 +792,15 @@ export function SpendPanel({
   const inWorkStage = card !== undefined && isWorkStage(card.stage);
   const help = card !== undefined && chosen !== undefined && chosen.stage !== card.stage;
   const emergencyFirst = board.emergency_open && card !== undefined && !card.is_emergency;
+  // One step per day: a card that entered its stage today takes no points of it today.
+  const waitReason = card === undefined ? null : enteredTodayReason(card, board.day);
   const ready =
-    !finished && locked === null && inWorkStage && chosen !== undefined && !emergencyFirst;
+    !finished &&
+    locked === null &&
+    inWorkStage &&
+    chosen !== undefined &&
+    !emergencyFirst &&
+    waitReason === null;
   const canSpend = ready && !help;
   const canHelp = ready && help && amount >= HELP_MIN_POINTS && card?.is_blocked === false;
 
@@ -631,6 +826,8 @@ export function SpendPanel({
     hint = "Press “Work on it” on a card in Analysis, Development or Testing.";
   } else if (!inWorkStage) {
     hint = "This card is not in a work stage. Pick another one.";
+  } else if (waitReason !== null) {
+    hint = `${waitReason}.`;
   } else if (withPoints.length === 0) {
     hint = "Roll a die first, or all of today’s points are used.";
   } else if (emergencyFirst) {

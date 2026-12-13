@@ -128,8 +128,9 @@ def test_finishing_the_game_ends_the_pause(game: Game):
         game.next_day()  # day 8
     pause(game)
     assert game.board()["paused"] is True
+    assert game.next_day().status_code == 409  # no day closes during a pause
 
-    finished = game.next_day()
+    finished = game.client.post(f"/v1/sessions/{game.session_id}/finish", headers=game.facilitator)
 
     assert finished.json()["status"] == "finished"
     assert finished.json()["paused"] is False

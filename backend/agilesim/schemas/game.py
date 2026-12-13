@@ -2,13 +2,13 @@
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from agilesim.core.constants import SPEND_MAX
+from agilesim.core.constants import MAX_GAME_DAYS, SPEND_MAX
 from agilesim.db.enums import CardColumnState, EventEffect, EventSource, EventStatus
-from agilesim.schemas.text import MULTI_LINE, CleanMultilineText, CleanText
+from agilesim.schemas.text import MULTI_LINE, SINGLE_LINE
 
 WorkStageCode = Literal["analysis", "development", "testing"]
 # Effects of an event of the facilitator's own (agilesim.rules.events, migration 0015).
@@ -26,6 +26,11 @@ class CardOut(BaseModel):
     state: CardColumnState | None
     is_blocked: bool
     squares_left: dict[str, int]
+    entered_today: bool = Field(
+        default=False,
+        description="The card entered its stage today (a move, a pull, an event or a card added "
+        "into Analysis): no points of that stage and no move until the team's next day",
+    )
 
 
 class WipCounter(BaseModel):
@@ -45,9 +50,22 @@ class DiceOut(BaseModel):
     points_left: int
 
 
+class CloseDayOut(BaseModel):
+    allowed: bool = Field(description="The captain can close the team's day now")
+    reasons: list[str] = Field(
+        default_factory=list, description="What is still missing, as sentences for the players"
+    )
+
+
 class BoardOut(BaseModel):
     team_id: uuid.UUID
-    day: int
+    day: int = Field(description="The team's own day (0 in the lobby)")
+    total_days: int = 8
+    finished: bool = Field(default=False, description="The team has closed its last day")
+    captain_id: uuid.UUID | None = None
+    captain_name: str | None = None
+    is_captain: bool = Field(default=False, description="The caller is the team's captain")
+    close_day: CloseDayOut = Field(default_factory=lambda: CloseDayOut(allowed=False))
     wip_limits_enabled: bool
     cards: list[CardOut]
     wip: list[WipCounter]
@@ -59,11 +77,6 @@ class BoardOut(BaseModel):
         description="Today the technical-debt event is applied and the team may refactor",
     )
     refactored_on_day: int | None = None
-    event_waiting: bool = Field(
-        default=False,
-        description="A scenario event of today waits for the facilitator: no rolls, spends or "
-        "moves until it is decided (Q19)",
-    )
     emergency_open: bool = Field(
         default=False, description="The emergency card is on the board: all dice go to it (US-13)"
     )
@@ -103,14 +116,28 @@ class MoveOut(BaseModel):
 
 
 class NextDayRequest(BaseModel):
-    skip_events: bool = Field(
-        default=False, description="Dismiss the events still waiting instead of refusing"
+    """Close a team's day: the captain, or the facilitator of the session."""
+
+    expected_day: int = Field(
+        ge=0,
+        le=MAX_GAME_DAYS,
+        description="The day the caller sees; another day means it was closed meanwhile (409)",
     )
-    dismiss_event_ids: list[uuid.UUID] | None = Field(
+    force: bool = Field(
+        default=False,
+        description="Facilitator only: close the day although dice are not rolled or no point "
+        "was spent",
+    )
+
+
+class CaptainVoteRequest(BaseModel):
+    participant_id: uuid.UUID = Field(description="The member of your team you vote for")
+
+
+class CaptainRequest(BaseModel):
+    participant_id: uuid.UUID | None = Field(
         default=None,
-        max_length=20,
-        description="Dismiss only these waiting events (the ones the facilitator saw); any "
-        "other waiting event stops the closing",
+        description="The captain the facilitator sets; null hands the choice back to the vote",
     )
 
 
@@ -178,6 +205,8 @@ class DashboardTeamOut(BaseModel):
 
     team_id: uuid.UUID
     team_name: str
+    current_day: int = Field(default=0, description="The team's own day")
+    finished: bool = False
     backlog_cards: int
     columns: list[DashboardColumn]
     blocked_cards: int
@@ -189,14 +218,15 @@ class DashboardTeamOut(BaseModel):
 class StepOut(BaseModel):
     """What the facilitator should do now (US-32)."""
 
-    code: str = Field(
-        description="lobby, paused, decide_event, switch_on_wip, play, close or finished"
-    )
+    code: str = Field(description="lobby, paused, decide_event, play, close or finished")
     day: int
     title: str
     detail: str
     help: str = Field(description="The rule of this step")
-    close_allowed: bool = Field(description="False while an event of the day is waiting")
+    close_allowed: bool = Field(
+        description="The facilitator may close the days of the teams (always while the game runs "
+        "and is not paused)"
+    )
     help_opened: int = Field(description="Help openings in this session (pilot measure)")
 
 
@@ -212,13 +242,19 @@ class RoundTeamOut(BaseModel):
     stuck_cards: int = Field(description="Cards in Development or Testing at the end of the round")
     points_spent: int
     roi: float | None = Field(description="Money per dice point of the round")
+    first_day: int = Field(default=1, description="The team's first day of the round")
+    last_day: int = Field(default=0, description="The team's last day of the round")
+    complete: bool = Field(default=False, description="The team has closed every day of it")
 
 
 class RoundOut(BaseModel):
+    """A round of every team that has started it. Round 2 of a team starts on its day when the
+    WIP limits were first switched on, so the days can differ per team (``teams``)."""
+
     number: int
-    first_day: int
-    last_day: int
-    complete: bool = Field(description="All days of the round are closed")
+    first_day: int = Field(description="The earliest first day of the round over the teams")
+    last_day: int = Field(description="The latest last day of the round over the teams")
+    complete: bool = Field(description="Every team has closed every day of the round")
     teams: list[RoundTeamOut]
 
 
@@ -232,18 +268,40 @@ class CardFlowOut(BaseModel):
     cycle_time_days: int | None
 
 
-class EventCreate(BaseModel):
-    """An event of the facilitator's own for today, with an effect the server enforces.
+EventTitle = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120, pattern=SINGLE_LINE)
+]
+EventDescription = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=MULTI_LINE)
+]
 
-    The parameters are checked per effect (agilesim.rules.events): ``block_top_card`` uses
-    ``stage`` (default development), ``amount`` = cards 1 to 3 (default 1) and ``points`` =
-    points that unblock a card, 1 to 6 (default 3); ``skip_roll`` needs ``stage``;
-    ``roll_modifier`` needs ``stage`` and ``points`` -3 to +3, not 0; ``pull_cards`` needs
-    ``amount`` 1 to 5; ``none`` only informs. Parameters an effect does not use are ignored.
+
+class EventCreate(BaseModel):
+    """An event the facilitator triggers now, on the current day of each chosen team.
+
+    Either ``library_code``: an event card of the session's scenario (Marketing push,
+    Integration error, ...), or an event of her own (``title``, ``description`` and the
+    effect). The parameters of an own event are checked per effect (agilesim.rules.events):
+    ``block_top_card`` uses ``stage`` (default development), ``amount`` = cards 1 to 3 (default
+    1) and ``points`` = points that unblock a card, 1 to 6 (default 3); ``skip_roll`` needs
+    ``stage``; ``roll_modifier`` needs ``stage`` and ``points`` -3 to +3, not 0; ``pull_cards``
+    needs ``amount`` 1 to 5; ``none`` only informs. Parameters an effect does not use are
+    ignored, and so are the own-event fields when ``library_code`` is given.
     """
 
-    title: CleanText = Field(max_length=120)
-    description: CleanMultilineText = Field(max_length=2000)
+    library_code: str | None = Field(
+        default=None,
+        max_length=40,
+        pattern=SINGLE_LINE,
+        description="Code of a library event (GET /sessions/{id}/events/library)",
+    )
+    team_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=50,
+        description="The teams the event hits; default: every team still playing",
+    )
+    title: EventTitle | None = None
+    description: EventDescription | None = None
     effect: CustomEffect = Field(default="none", description="What the event does to the boards")
     stage: WorkStageCode | None = Field(default=None, description="The stage the effect concerns")
     amount: int | None = Field(default=None, description="Number of cards (block, pull)")
@@ -255,6 +313,26 @@ class EventCreate(BaseModel):
         description="The fields come from the AI's proposal, reviewed by the facilitator: the "
         "event is stored with the source ai",
     )
+
+    @model_validator(mode="after")
+    def _library_or_own(self) -> "EventCreate":
+        if self.library_code is None and (self.title is None or self.description is None):
+            msg = "Give a library_code, or the title and the description of your own event"
+            raise ValueError(msg)
+        return self
+
+
+class LibraryEventOut(BaseModel):
+    """An event card of the session's scenario, ready to be triggered on any day."""
+
+    code: str
+    title: str
+    description: str
+    effect: EventEffect
+    stage: str | None = None
+    amount: int | None = None
+    points: int | None = None
+    effect_text: str = Field(description="What the event does, as one plain sentence")
 
 
 class EventOut(BaseModel):
@@ -275,3 +353,10 @@ class EventOut(BaseModel):
     )
     effect_text: str = Field(description="What the event does, as one plain sentence")
     applied_at: datetime | None
+    team_ids: list[uuid.UUID] = Field(
+        default_factory=list, description="The teams the event hits (or will hit once applied)"
+    )
+    team_days: dict[str, int] = Field(
+        default_factory=dict,
+        description="Team id -> the team's day when the event hit it (applied events only)",
+    )

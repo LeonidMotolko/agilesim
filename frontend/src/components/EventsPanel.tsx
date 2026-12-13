@@ -8,13 +8,17 @@ import type {
   CustomEffect,
   EventCreate,
   EventEffectProposal,
+  EventProposal,
   GameEvent,
+  LibraryEvent,
+  TeamState,
   WorkStage,
 } from "../types/api";
 import { assistantErrorText } from "./AssistantPanel";
 import { ErrorBanner } from "./ErrorBanner";
 import { FormField } from "./FormField";
 import { LoadingState } from "./LoadingState";
+import { TeamPicker, teamChoiceProblem, teamIdsOf, type TeamChoice } from "./TeamPicker";
 
 // Same ranges as backend/agilesim/rules/events.py.
 export const BLOCK_CARDS_MAX = 3;
@@ -34,22 +38,22 @@ export const EFFECTS: { value: CustomEffect; label: string; hint: string }[] = [
   {
     value: "block_top_card",
     label: "Block cards",
-    hint: "Blocks the most valuable cards of the stage (in progress or ready) in every team; only points of that stage unblock them.",
+    hint: "Blocks the most valuable cards of the stage (in progress or done) in each chosen team; only points of that stage unblock them.",
   },
   {
     value: "skip_roll",
     label: "No roll for a stage",
-    hint: "Today no team can roll the die of the stage.",
+    hint: "On their current day the chosen teams cannot roll the die of the stage.",
   },
   {
     value: "roll_modifier",
     label: "Change a roll",
-    hint: "Today every roll of the stage gives more or fewer points (never less than 0).",
+    hint: "On their current day every roll of the stage gives more or fewer points (never less than 0).",
   },
   {
     value: "pull_cards",
     label: "Pull cards",
-    hint: "The most valuable backlog cards enter Analysis in every team.",
+    hint: "The most valuable backlog cards enter Analysis in each chosen team (they count as entered today).",
   },
 ];
 
@@ -144,10 +148,13 @@ export function effectProblem(form: EventForm): string | undefined {
   }
 }
 
-/** The request body: only the parameters the effect uses (the server drops the rest anyway). */
-export function eventBody(form: EventForm, fromAi: boolean): EventCreate {
+/**
+ * The request body: only the parameters the effect uses (the server drops the rest anyway),
+ * and `team_ids` only when the facilitator chose some teams (default: every team playing).
+ */
+export function eventBody(form: EventForm, fromAi: boolean, teams: TeamChoice = null): EventCreate {
   const fields = effectFields(form.effect);
-  return {
+  const body: EventCreate = {
     title: form.title.trim(),
     description: form.description.trim(),
     effect: form.effect,
@@ -156,6 +163,25 @@ export function eventBody(form: EventForm, fromAi: boolean): EventCreate {
     points: fields.points ? wholeNumber(form.points) : null,
     from_ai: fromAi,
   };
+  const teamIds = teamIdsOf(teams);
+  return teamIds === undefined ? body : { ...body, team_ids: teamIds };
+}
+
+/**
+ * When the event hit which team: "Rockets day 3, Comets day 4". Each team plays at its own
+ * pace, so the server records the team day per team; without that, the event's own day.
+ */
+export function eventDaysText(event: GameEvent, teams: TeamState[]): string {
+  const days = Object.entries(event.team_days);
+  if (days.length === 0) {
+    return `Day ${event.day}`;
+  }
+  return days
+    .map(([teamId, day]) => {
+      const name = teams.find((team) => team.id === teamId)?.name ?? "A team";
+      return `${name} day ${day}`;
+    })
+    .join(", ");
 }
 
 /** The form filled from the AI's proposal; the facilitator can still change every field. */
@@ -172,28 +198,28 @@ export function formOfProposal(proposal: EventEffectProposal): EventForm {
 
 function EventItem({
   event,
+  teams,
   canAct,
-  currentDay,
   busy,
   onApply,
   onDismiss,
 }: {
   event: GameEvent;
+  teams: TeamState[];
   canAct: boolean;
-  currentDay: number;
   busy: boolean;
   onApply: (event: GameEvent) => void;
   onDismiss: (event: GameEvent) => void;
 }) {
+  // Only a draft (the AI's proposal, US-24) still waits; any other event applied at once.
   const waiting = event.status === "proposed" || event.status === "confirmed";
   return (
     <li className="event">
       <div className="event-head">
-        <strong>
-          Day {event.day}: {event.title}
-        </strong>
+        <strong>{event.title}</strong>
         <span className={`badge badge-${event.status}`}>{event.status}</span>
       </div>
+      <p className="card-meta">{eventDaysText(event, teams)}</p>
       <p>{event.description}</p>
       <p className="card-meta event-effect">
         {event.effect_text}
@@ -201,17 +227,19 @@ function EventItem({
       </p>
       {canAct && waiting ? (
         <div className="card-actions">
-          {event.day === currentDay ? (
-            <button type="button" disabled={busy} onClick={() => onApply(event)}>
-              Apply
-            </button>
-          ) : (
-            <span className="card-meta">Its day has passed: it can only be dismissed.</span>
-          )}
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Apply ${event.title}`}
+            onClick={() => onApply(event)}
+          >
+            Apply
+          </button>
           <button
             type="button"
             className="secondary"
             disabled={busy}
+            aria-label={`Dismiss ${event.title}`}
             onClick={() => onDismiss(event)}
           >
             Dismiss
@@ -219,6 +247,52 @@ function EventItem({
         </div>
       ) : null}
     </li>
+  );
+}
+
+/**
+ * The scenario's event cards (Marketing push, Integration error, Testing pile-up, Technical
+ * debt, Critical bug): the facilitator triggers any of them whenever she wants, for the chosen
+ * teams; each applies at once to each team's current day.
+ */
+function EventLibrary({
+  library,
+  canTrigger,
+  busy,
+  onTrigger,
+}: {
+  library: LibraryEvent[];
+  canTrigger: boolean;
+  busy: boolean;
+  onTrigger: (item: LibraryEvent) => void;
+}) {
+  return (
+    <div className="event-library">
+      <h3>Scenario events</h3>
+      {library.length === 0 ? <p className="card-meta">This scenario has no event cards.</p> : null}
+      <ul className="plain-list">
+        {library.map((item) => (
+          <li key={item.code} className="event">
+            <div className="event-head">
+              <strong>{item.title}</strong>
+              {canTrigger ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  aria-label={`Trigger ${item.title}`}
+                  onClick={() => onTrigger(item)}
+                >
+                  Trigger
+                </button>
+              ) : null}
+            </div>
+            <p>{item.description}</p>
+            <p className="card-meta event-effect">{item.effect_text}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -269,12 +343,15 @@ function OwnEventForm({
   sessionId,
   aiEnabled,
   aiFreeText,
+  teams,
   onCreated,
 }: {
   sessionId: string;
   aiEnabled: boolean;
   aiFreeText: boolean;
-  onCreated: () => void;
+  /** The teams the event hits (null: every team playing). */
+  teams: TeamChoice;
+  onCreated: (event: GameEvent) => void;
 }) {
   const [form, setForm] = useState<EventForm>(EMPTY_FORM);
   const [problem, setProblem] = useState<string | undefined>();
@@ -310,18 +387,18 @@ function OwnEventForm({
       setProblem("Enter a title and what happens");
       return;
     }
-    const found = effectProblem(form);
+    const found = effectProblem(form) ?? teamChoiceProblem(teams);
     setProblem(found);
     if (found !== undefined) {
       return;
     }
     const created = await create.run(() =>
-      api.createEvent(sessionId, eventBody(form, proposal !== null)),
+      api.createEvent(sessionId, eventBody(form, proposal !== null, teams)),
     );
     if (created !== undefined) {
       setForm(EMPTY_FORM);
       setProposal(null);
-      onCreated();
+      onCreated(created);
     }
   };
 
@@ -457,29 +534,257 @@ function OwnEventForm({
   );
 }
 
+/** The body that triggers the AI's proposal, with the facilitator's edited wording of an own event. */
+export function proposalBody(
+  proposal: EventProposal,
+  title: string,
+  description: string,
+): EventCreate | { library_code: string; team_ids: string[] } {
+  if (proposal.kind === "library" && proposal.library_code !== null) {
+    return { library_code: proposal.library_code, team_ids: proposal.team_ids };
+  }
+  return {
+    title: title.trim(),
+    description: description.trim(),
+    effect: proposal.effect as CustomEffect,
+    stage: proposal.stage,
+    amount: proposal.amount,
+    points: proposal.points,
+    from_ai: true,
+    team_ids: proposal.team_ids,
+  };
+}
+
+/**
+ * US-24 after the feedback of 12 December: the AI proposes one event for the chosen teams, a
+ * scenario event of the library or an own event with an effect. Nothing changes until the
+ * facilitator triggers it (an own event's wording can be edited first) or drops it; her
+ * decision is recorded on the draft.
+ */
+function EventProposalBox({
+  sessionId,
+  teams,
+  hintAllowed,
+  onTriggered,
+}: {
+  sessionId: string;
+  /** The teams the event would hit (null: every team playing). */
+  teams: TeamChoice;
+  /** The AI opt-in: the typed wish may go to the AI. */
+  hintAllowed: boolean;
+  onTriggered: (event: GameEvent) => void;
+}) {
+  const [hint, setHint] = useState("");
+  const [proposal, setProposal] = useState<EventProposal | null>(null);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [outcome, setOutcome] = useState<"triggered" | "dropped" | null>(null);
+  const action = useAction();
+  const own = proposal?.kind === "own";
+  const open = proposal !== null && outcome === null;
+  const noTeam = teamChoiceProblem(teams) !== undefined;
+
+  const propose = async () => {
+    // The wish is typed text: it goes to the AI only with the opt-in on.
+    const result = await action.run(() =>
+      api.proposeEvent(sessionId, hintAllowed ? hint.trim() : "", teamIdsOf(teams)),
+    );
+    if (result !== undefined) {
+      setProposal(result);
+      setTitle(result.title);
+      setDescription(result.description);
+      setOutcome(null);
+    }
+  };
+
+  const trigger = async () => {
+    if (proposal === null) {
+      return;
+    }
+    const created = await action.run(async () => {
+      const event = await api.createEvent(sessionId, proposalBody(proposal, title, description));
+      // The event is in the game now; recording the decision on the draft is only bookkeeping
+      // (US-24 measures), so a failure there must not report the trigger as failed.
+      await api
+        .reviewDraft(
+          sessionId,
+          proposal.draft_id,
+          own
+            ? { approve: true, title: title.trim(), description: description.trim() }
+            : { approve: true },
+        )
+        .catch(() => null);
+      return event;
+    });
+    if (created !== undefined) {
+      setOutcome("triggered");
+      onTriggered(created);
+    }
+  };
+
+  const drop = async () => {
+    if (proposal === null) {
+      return;
+    }
+    const result = await action.run(() =>
+      api.reviewDraft(sessionId, proposal.draft_id, { approve: false }),
+    );
+    if (result !== undefined) {
+      setOutcome("dropped");
+    }
+  };
+
+  return (
+    <div className="event-ai event-proposal">
+      <h3>Let the AI propose an event</h3>
+      <p className="hint">
+        The AI picks a scenario event or an own event that fits the chosen teams now. Nothing
+        happens until you trigger it.
+      </p>
+      <label htmlFor="proposal-hint">Your wish (optional)</label>
+      <input
+        id="proposal-hint"
+        maxLength={300}
+        value={hint}
+        disabled={!hintAllowed}
+        onChange={(change) => setHint(change.target.value)}
+        placeholder={
+          hintAllowed
+            ? "For example: something about testing"
+            : "Needs “Send my typed text to the AI”"
+        }
+      />
+      <button
+        type="button"
+        className="secondary"
+        disabled={action.busy || noTeam}
+        onClick={() => void propose()}
+      >
+        Propose an event
+      </button>
+      {action.busy && !open ? <LoadingState label="The AI is choosing an event…" /> : null}
+      {action.error !== null ? (
+        <p className="banner banner-error" role="alert">
+          {assistantErrorText(action.error)}
+        </p>
+      ) : null}
+      {proposal !== null ? (
+        <div className="assistant-result">
+          <p>
+            <strong>{own ? "Own event" : "Scenario event"}:</strong> {proposal.effect_text}
+          </p>
+          {own ? (
+            <>
+              <label htmlFor="proposal-title">Proposed title</label>
+              <input
+                id="proposal-title"
+                maxLength={120}
+                value={title}
+                disabled={!open}
+                onChange={(change) => setTitle(change.target.value)}
+              />
+              <label htmlFor="proposal-description">Proposed text</label>
+              <textarea
+                id="proposal-description"
+                rows={3}
+                maxLength={2000}
+                value={description}
+                disabled={!open}
+                onChange={(change) => setDescription(change.target.value)}
+              />
+            </>
+          ) : (
+            <p>
+              <strong>{proposal.title}.</strong> {proposal.description}
+            </p>
+          )}
+          {proposal.affected.length > 0 ? (
+            <ul className="affected" aria-label="Cards the event affects">
+              {proposal.affected.map((team) => (
+                <li key={team.team_id}>
+                  {team.team_name}:{" "}
+                  {team.cards.length > 0
+                    ? team.cards.map((number) => `ID-${number}`).join(", ")
+                    : "no card"}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <p className="card-meta">Why: {proposal.reason}</p>
+          {open ? (
+            <div className="card-actions">
+              <button
+                type="button"
+                disabled={
+                  action.busy || (own && (title.trim() === "" || description.trim() === ""))
+                }
+                onClick={() => void trigger()}
+              >
+                Trigger the proposed event
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={action.busy}
+                onClick={() => void drop()}
+              >
+                Drop it
+              </button>
+            </div>
+          ) : (
+            <p className="card-meta" role="status">
+              {outcome === "triggered"
+                ? "Triggered: the event is in the list below."
+                : "Dropped: nothing changed."}
+            </p>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Where an event went, for the announcement after it was added. */
+function hitText(teams: TeamChoice, all: TeamState[]): string {
+  if (teams === null) {
+    return "every team still playing";
+  }
+  const names = all.filter((team) => teams.includes(team.id)).map((team) => team.name);
+  return names.join(", ");
+}
+
 export function EventsPanel({
   sessionId,
+  teams,
   running,
-  currentDay,
   aiFreeText = false,
   version,
   onChange,
 }: {
   sessionId: string;
+  /** The teams of the session, for the team picker and the days in the log. */
+  teams: TeamState[];
   running: boolean;
-  currentDay: number;
   /** The AI opt-in of the session (SessionOut.ai_free_text): the event text may go to the AI. */
   aiFreeText?: boolean;
   /** The version of the session: the list is fetched again when it changes. */
   version?: string | null;
-  /** Called after an event is applied, dismissed or added (the step bar reloads). */
+  /** Called after an event is triggered, applied, dismissed or added (the step bar reloads). */
   onChange?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.listEvents(sessionId, signal), [sessionId]);
+  const loadLibrary = useCallback(
+    (signal: AbortSignal) => api.eventLibrary(sessionId, signal),
+    [sessionId],
+  );
   const loadAssistant = useCallback((signal: AbortSignal) => api.assistantStatus(signal), []);
   const events = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
+  const library = useAsync(loadLibrary);
   const assistant = useAsync(loadAssistant);
   const action = useAction();
+  const [choice, setChoice] = useState<TeamChoice>(null);
+  const [problem, setProblem] = useState<string | undefined>();
+  const [notice, setNotice] = useState("");
 
   const act = async (work: () => Promise<unknown>) => {
     await action.run(work);
@@ -487,39 +792,107 @@ export function EventsPanel({
     onChange?.();
   };
 
+  const trigger = async (item: LibraryEvent) => {
+    const found = teamChoiceProblem(choice);
+    setProblem(found);
+    if (found !== undefined) {
+      return;
+    }
+    const teamIds = teamIdsOf(choice);
+    const created = await action.run(() =>
+      api.createEvent(
+        sessionId,
+        teamIds === undefined
+          ? { library_code: item.code }
+          : { library_code: item.code, team_ids: teamIds },
+      ),
+    );
+    if (created !== undefined) {
+      setNotice(`${item.title} applied to ${hitText(choice, teams)}`);
+    }
+    events.reload();
+    onChange?.();
+  };
+
+  // Newest first: the event just triggered is at the top.
+  const log = [...(events.data ?? [])].reverse();
+
   return (
-    <section className="panel">
-      <h2>Events</h2>
+    <section className="panel events-panel" aria-labelledby="events-title">
+      <h2 id="events-title">Events</h2>
+      <p className="hint">
+        An event applies at once to the current day of each chosen team. Trigger a scenario event or
+        add your own.
+      </p>
+      {running ? (
+        <TeamPicker
+          legend="Teams the event hits"
+          teams={teams}
+          value={choice}
+          onChange={(next) => {
+            setChoice(next);
+            setProblem(undefined);
+          }}
+        />
+      ) : null}
+      <ErrorBanner error={library.error} />
+      {library.data !== null ? (
+        <EventLibrary
+          library={library.data}
+          canTrigger={running}
+          busy={action.busy}
+          onTrigger={(item) => void trigger(item)}
+        />
+      ) : null}
+      <ErrorBanner error={problem ?? null} />
+      <ErrorBanner error={action.error} />
+      <p className="visually-hidden" role="status">
+        {notice}
+      </p>
+      {running && assistant.data?.enabled === true ? (
+        <EventProposalBox
+          sessionId={sessionId}
+          teams={choice}
+          hintAllowed={aiFreeText}
+          onTriggered={(created) => {
+            setNotice(`${created.title} applied to ${hitText(choice, teams)}`);
+            events.reload();
+            onChange?.();
+          }}
+        />
+      ) : null}
+      {running ? (
+        <OwnEventForm
+          sessionId={sessionId}
+          aiEnabled={assistant.data?.enabled === true}
+          aiFreeText={aiFreeText}
+          teams={choice}
+          onCreated={(created) => {
+            setNotice(`${created.title} applied to ${hitText(choice, teams)}`);
+            events.reload();
+            onChange?.();
+          }}
+        />
+      ) : null}
+      <h3>Events so far</h3>
       {events.loading && events.data === null ? <LoadingState label="Loading events…" /> : null}
       <ErrorBanner error={events.error} />
       {events.data !== null && events.data.length === 0 ? (
-        <p>Events appear here on their day.</p>
+        <p>No event yet. The events you trigger appear here.</p>
       ) : null}
-      <ul className="plain-list">
-        {(events.data ?? []).map((event) => (
+      <ul className="plain-list" aria-label="Events so far">
+        {log.map((event) => (
           <EventItem
             key={event.id}
             event={event}
+            teams={teams}
             canAct={running}
-            currentDay={currentDay}
             busy={action.busy}
             onApply={(item) => void act(() => api.applyEvent(sessionId, item.id))}
             onDismiss={(item) => void act(() => api.dismissEvent(sessionId, item.id))}
           />
         ))}
       </ul>
-      <ErrorBanner error={action.error} />
-      {running ? (
-        <OwnEventForm
-          sessionId={sessionId}
-          aiEnabled={assistant.data?.enabled === true}
-          aiFreeText={aiFreeText}
-          onCreated={() => {
-            events.reload();
-            onChange?.();
-          }}
-        />
-      ) : null}
     </section>
   );
 }

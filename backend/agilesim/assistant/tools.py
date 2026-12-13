@@ -12,15 +12,22 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from agilesim.assistant.knowledge import KnowledgeBase, default_knowledge_base
-from agilesim.core.constants import GAME_DAYS, ROLE_FACILITATOR, STAGE_BACKLOG, STAGE_DONE
-from agilesim.db.enums import CardColumnState, EventSource, EventStatus
+from agilesim.core.constants import (
+    ROLE_FACILITATOR,
+    STAGE_BACKLOG,
+    STAGE_DEVELOPMENT,
+    STAGE_DONE,
+)
+from agilesim.db.enums import CardColumnState, EventEffect, EventSource, EventStatus
 from agilesim.db.models import GameEvent, GameSession, ScenarioEvent, Team
 from agilesim.repositories.events import EventRepository
 from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import TeamRepository
+from agilesim.rules.events import EffectParams
 from agilesim.services.board import build_layout
 from agilesim.services.events import EventService
 from agilesim.services.game import GameService
@@ -107,6 +114,59 @@ def restore_team_names(text: str, names: dict[str, str]) -> str:
     return _TEAM_LABEL.sub(lambda match: names.get(match.group(0), match.group(0)), text)
 
 
+def event_library(session: Session, game: GameSession) -> list[ScenarioEvent]:
+    """The scenario's event cards of the session (its private copy of the scenario): the
+    library the facilitator triggers from on any day, in a stable order."""
+    return list(
+        session.scalars(
+            sa.select(ScenarioEvent)
+            .where(ScenarioEvent.scenario_id == game.scenario_id)
+            .order_by(ScenarioEvent.day, ScenarioEvent.code)
+        )
+    )
+
+
+def playing_teams(teams: list[Team]) -> list[Team]:
+    """The teams that have not closed their last day yet (each team plays at its own pace)."""
+    return [team for team in teams if team.finished_at is None]
+
+
+def affected_cards(
+    session: Session, game: GameSession, params: EffectParams, teams: list[Team]
+) -> list[tuple[Team, list[int]]]:
+    """The card numbers an effect would touch on each team's board now, without applying it:
+    the preview of an event proposal (US-24). It reads the same ranked lists as the effects of
+    ``EventService`` (most valuable backlog cards, most valuable not blocked cards of a stage)."""
+    repo = GameRepository(session)
+    layout = build_layout(repo, game)
+    emergency = (
+        repo.emergency_scenario_card(game.scenario_id)
+        if params.effect is EventEffect.EMERGENCY_CARD
+        else None
+    )
+    result: list[tuple[Team, list[int]]] = []
+    for team in teams:
+        numbers: list[int] = []
+        match params.effect:
+            case EventEffect.PULL_CARDS:
+                waiting = repo.backlog_cards(team.id, layout.by_code[STAGE_BACKLOG].id)
+                if params.cards:
+                    present = {scenario_card.number for _, scenario_card in waiting}
+                    numbers = [number for number in params.cards if number in present]
+                else:
+                    numbers = [card.number for _, card in waiting[: params.amount or 0]]
+            case EventEffect.BLOCK_TOP_CARD:
+                stage = layout.by_code[params.stage or STAGE_DEVELOPMENT]
+                blocked = repo.top_cards_in_stage(team.id, stage.id, params.amount or 1)
+                numbers = [scenario_card.number for _, scenario_card in blocked]
+            case EventEffect.EMERGENCY_CARD:
+                numbers = [emergency.number] if emergency is not None else []
+            case _:
+                numbers = []
+        result.append((team, numbers))
+    return result
+
+
 def own_event_label(event: GameEvent) -> str:
     """An event of the facilitator's own told by its effect only, without the text she typed:
     "custom event: skip_roll testing"."""
@@ -121,9 +181,10 @@ class SessionTools:
 
     ``neutral`` is for the facilitator's AI opt-in switched off (US-23 AC1): nothing she typed
     goes to the model. Teams are "Team 1", "Team 2"... (``team_labels``), the session has no
-    name, her own events (source manual or ai) are told by their effect only, and a scheduled
-    event keeps the scenario's title, not a wording she edited. The chat never runs in this mode
-    (it needs the opt-in).
+    name, her own events (source manual or ai) are told by their effect only, a library event
+    keeps the scenario's title, and cards go by number and value without their titles (she
+    edits the titles of her session's cards). The chat never runs in this mode (it needs the
+    opt-in).
     """
 
     def __init__(
@@ -172,16 +233,30 @@ class SessionTools:
     def overview(self) -> dict[str, Any]:
         game = self._game
         layout = build_layout(self._repo, game)
+        teams = self._team_list()
         return {
             "session": None if self.neutral else game.name,
             "status": game.status.value,
+            # Each team plays at its own pace: "day" is the highest day any team has reached,
+            # "team_days" the day of every team.
             "day": game.current_day,
-            "days": GAME_DAYS,
+            "days": game.total_days,
+            "team_days": {
+                self.team_label(team): {
+                    "day": team.current_day,
+                    "finished": team.finished_at is not None,
+                }
+                for team in teams
+            },
             "wip_limits_enabled": game.wip_limits_enabled,
             "lead_time_convention": game.lead_time_convention.value,
             "cycle_time_definition": game.cycle_time_definition.value,
             "wip_limits": {s.code: layout.limits.get(s.id) for s in layout.work_stages()},
-            "teams": [self.team_label(team) for team in self._team_list()],
+            "teams": [self.team_label(team) for team in teams],
+            "event_library": [
+                {"code": template.code, "title": template.title}
+                for template in event_library(self._session, game)
+            ],
             "events": [
                 {
                     "day": event.day,
@@ -191,9 +266,8 @@ class SessionTools:
                     # What the server does when the event is applied (the same sentence the
                     # facilitator and the players read).
                     "effect": EventService.out_of(event, template).effect_text,
-                    # An event can be applied only on its own day; later it can only be dismissed.
-                    "can_apply": event.day == game.current_day
-                    and event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED),
+                    # Events apply at once when triggered; only one still waiting can be applied.
+                    "can_apply": event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED),
                 }
                 for event, template in self._events.list_for_session(game.id)
             ],
@@ -248,7 +322,8 @@ class SessionTools:
             "cards": [
                 {
                     "card": row.card_number,
-                    "title": row.title,
+                    # The facilitator writes the titles of her session's cards: typed text.
+                    "title": None if self.neutral else row.title,
                     "value": number(row.value),
                     "pulled_day": row.pulled_day,
                     "done_day": row.done_day,

@@ -405,7 +405,9 @@ def test_a_card_returned_to_the_backlog_counts_from_its_next_pull(db: Session) -
 
 def test_a_card_entering_the_board_directly_is_pulled_on_that_day(db: Session) -> None:
     session = f.make_session(db, current_day=8)
-    card = f.make_card(db, f.make_team(db, session), 0, 0)
+    team = f.make_team(db, session)
+    team.current_day = 8  # the daily states run to the team's own day (0017)
+    card = f.make_card(db, team, 0, 0)
     f.move(db, card, "development", day=7, state=IN_PROGRESS, from_stage_id=None, from_state=None)
 
     assert flow(db, card.id) == (7, None, None)
@@ -447,11 +449,15 @@ def test_daily_state_has_no_gap_between_the_pull_and_done(db: Session) -> None:
     ]
 
 
-def test_daily_state_of_an_unfinished_card_runs_to_the_current_day(db: Session) -> None:
+def test_daily_state_of_an_unfinished_card_runs_to_its_teams_day(db: Session) -> None:
     session = f.make_session(db)
-    card = f.make_card(db, f.make_team(db, session), 106, 90)
+    team = f.make_team(db, session)
+    other = f.make_team(db, session, "Beta")
+    card = f.make_card(db, team, 106, 90)
     f.move(db, card, "analysis", day=3, state=IN_PROGRESS)
-    db.execute(sa.update(GameSession).where(GameSession.id == session.id).values(current_day=5))
+    db.execute(sa.update(GameSession).where(GameSession.id == session.id).values(current_day=7))
+    db.execute(sa.update(Team).where(Team.id == team.id).values(current_day=5))
+    db.execute(sa.update(Team).where(Team.id == other.id).values(current_day=7))
 
     assert daily_states(db, card.id) == [
         (3, "analysis", "in_progress"),

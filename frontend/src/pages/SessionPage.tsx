@@ -1,33 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
-import { CloseDayCheck, waitingEvents, type CloseChoice } from "../components/CloseDayCheck";
+import { ConfirmButton } from "../components/ConfirmButton";
 import { DashboardPanel } from "../components/DashboardPanel";
 import { DayStrip } from "../components/DayStrip";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
+import { FormField } from "../components/FormField";
 import { LoadingState } from "../components/LoadingState";
 import { ResultsPanel } from "../components/ResultsPanel";
 import { RoundsPanel } from "../components/RoundsPanel";
 import { DayTimer } from "../components/DayTimer";
 import { ParticipantsPanel } from "../components/ParticipantsPanel";
+import { AddCardForm, CardsEditor } from "../components/SessionCards";
 import { StepBar } from "../components/StepBar";
 import { SurveyPanel } from "../components/SurveyPanel";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
-import { FIRST_ROUND_LAST_DAY, GAME_DAYS, SAFETY_POLL_MS, VERSION_POLL_MS } from "../constants";
+import { MAX_DAYS, MIN_DAYS, SAFETY_POLL_MS, VERSION_POLL_MS } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { useVersion } from "../hooks/useVersion";
 import { api } from "../services/api";
-import type { GameEvent, GameSession } from "../types/api";
+import type { GameSession } from "../types/api";
+import { validateDays } from "../utils/validation";
 import { ScrumSessionView } from "./ScrumSessionView";
-
-interface OpenCheck {
-  waiting: GameEvent[];
-  offerWipLimits: boolean;
-}
 
 export function SessionPage() {
   const { sessionId = "" } = useParams();
@@ -63,6 +61,67 @@ export function SessionPage() {
   return <KanbanSession game={game} version={version} reloadSession={reloadSession} />;
 }
 
+/**
+ * The number of days, editable in the lobby (feedback of 12 December): 1 to 30, saved with the
+ * session's settings.
+ */
+export function DaysSetting({
+  sessionId,
+  totalDays,
+  onSaved,
+}: {
+  sessionId: string;
+  totalDays: number;
+  onSaved: () => void;
+}) {
+  const action = useAction();
+  const [days, setDays] = useState(String(totalDays));
+  const [problem, setProblem] = useState<string | undefined>();
+  const [saved, setSaved] = useState("");
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = Number(days);
+    const found = validateDays(days);
+    setProblem(found);
+    if (found !== undefined) {
+      return;
+    }
+    const result = await action.run(() => api.updateSettings(sessionId, { total_days: value }));
+    if (result !== undefined) {
+      setSaved(`The game has ${result.total_days} days`);
+      onSaved();
+    }
+  };
+
+  return (
+    <form className="inline-form days-setting" onSubmit={handleSubmit} noValidate>
+      <FormField
+        label="Days of the game"
+        id="session-total-days"
+        type="number"
+        min={MIN_DAYS}
+        max={MAX_DAYS}
+        step={1}
+        value={days}
+        error={problem}
+        onChange={(event) => {
+          setDays(event.target.value);
+          setProblem(undefined);
+          setSaved("");
+        }}
+      />
+      <button type="submit" className="secondary" disabled={action.busy}>
+        Save days
+      </button>
+      <ErrorBanner error={action.error} />
+      <p className="hint" role="status">
+        {saved}
+      </p>
+    </form>
+  );
+}
+
 /** The facilitator's page of a Startup Flow (Kanban) session. */
 function KanbanSession({
   game,
@@ -79,88 +138,26 @@ function KanbanSession({
     [sessionId],
   );
   const loadStep = useCallback((signal: AbortSignal) => api.step(sessionId, signal), [sessionId]);
-  const loadEvents = useCallback(
-    (signal: AbortSignal) => api.listEvents(sessionId, signal),
-    [sessionId],
-  );
   const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
   const teams = useAsync(loadTeams, refresh);
   const step = useAsync(loadStep, refresh);
-  const events = useAsync(loadEvents, refresh);
   const action = useAction();
-  const [check, setCheck] = useState<OpenCheck | null>(null);
   const [timerMinutes, setTimerMinutes] = useState(10);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  // "Close day" is disabled while the day closes or the check is open, which drops the focus.
-  // Once that is over it gets the focus back (WCAG 2.4.3), if it is enabled at that moment: a
-  // later enabling (the event of the next day decided) must not pull the focus from elsewhere.
-  const refocusClose = useRef(false);
-  const closeAllowed = step.data?.close_allowed !== false;
-
-  useEffect(() => {
-    if (!refocusClose.current || check !== null || action.busy) {
-      return;
-    }
-    refocusClose.current = false;
-    const button = closeRef.current;
-    if (button !== null && !button.disabled) {
-      button.focus();
-    }
-  }, [check, action.busy]);
 
   const teamList = teams.data ?? [];
+  const lobby = game.status === "lobby";
   const running = game.status === "running";
 
-  const run = async (work: () => Promise<unknown>) => {
-    await action.run(work);
+  const reloadAll = () => {
     reloadSession();
     teams.reload();
     step.reload();
-    events.reload();
   };
 
-  // US-24: the assistant words only today's scheduled event while it still waits.
-  const scheduledToday =
-    waitingEvents(events.data ?? []).find(
-      (event) => event.source === "template" && event.day === game.current_day,
-    ) ?? null;
-
-  const finishing = game.current_day >= GAME_DAYS;
-
-  // Closing a day first looks for what is still open; if nothing is, the day closes at once.
-  const handleClose = async () => {
-    refocusClose.current = true;
-    const latest = await action.run(() => api.listEvents(game.id));
-    if (latest === undefined) {
-      return;
-    }
-    const waiting = waitingEvents(latest);
-    const offerWipLimits = game.current_day === FIRST_ROUND_LAST_DAY && !game.wip_limits_enabled;
-    if (waiting.length === 0 && !offerWipLimits) {
-      await run(() => api.nextDay(game.id));
-    } else {
-      setCheck({ waiting, offerWipLimits });
-    }
+  const run = async (work: () => Promise<unknown>) => {
+    await action.run(work);
+    reloadAll();
   };
-
-  // Only the events shown in the dialog are dismissed (m6); one that appeared meanwhile stops
-  // the closing with a message instead of being dismissed unseen.
-  const confirmClose = async ({ switchOnWipLimits, dismissEventIds }: CloseChoice) => {
-    refocusClose.current = true;
-    setCheck(null);
-    await run(async () => {
-      if (switchOnWipLimits) {
-        await api.setWipLimits(game.id, true);
-      }
-      return api.nextDay(game.id, dismissEventIds);
-    });
-  };
-
-  // The limits are switched on from day 4 and stay on in Round 2 (US-15, m7).
-  const canToggleWip =
-    running &&
-    game.current_day >= FIRST_ROUND_LAST_DAY &&
-    !(game.wip_limits_enabled && game.current_day > FIRST_ROUND_LAST_DAY);
 
   return (
     <section>
@@ -168,6 +165,7 @@ function KanbanSession({
         <div>
           <h1>{game.name}</h1>
           <span className={`status status-${game.status}`}>{game.status}</span>
+          <span className="chip">{game.total_days} days</span>
           {game.wip_limits_enabled ? <span className="chip">WIP limits on</span> : null}
           {game.paused ? <span className="chip chip-paused">Paused</span> : null}
         </div>
@@ -178,24 +176,19 @@ function KanbanSession({
       </header>
 
       <div className="panel control-bar">
-        <DayStrip day={game.status === "lobby" ? 0 : game.current_day} />
-        {game.status === "lobby" ? (
+        {/* Each team plays at its own pace: the strip shows the furthest team. */}
+        <DayStrip
+          day={lobby ? 0 : game.current_day}
+          total={game.total_days}
+          note={running ? "the furthest team; each team's day is under Teams" : undefined}
+        />
+        {lobby ? (
           <button
             type="button"
             disabled={action.busy || teamList.length === 0}
             onClick={() => void run(() => api.startGame(game.id))}
           >
             Start the game
-          </button>
-        ) : null}
-        {running ? (
-          <button
-            ref={closeRef}
-            type="button"
-            disabled={action.busy || check !== null || !closeAllowed}
-            onClick={() => void handleClose()}
-          >
-            {finishing ? "Finish the game" : `Close day ${game.current_day}`}
           </button>
         ) : null}
         {running ? (
@@ -208,7 +201,9 @@ function KanbanSession({
             {game.paused ? "Resume the game" : "Pause the game"}
           </button>
         ) : null}
-        {canToggleWip ? (
+        {running ? (
+          // The limits can be switched on and off on any day; a team's Round 2 starts at its
+          // day when they were first switched on.
           <button
             type="button"
             className="secondary"
@@ -218,18 +213,12 @@ function KanbanSession({
             {game.wip_limits_enabled ? "Switch off WIP limits" : "Switch on WIP limits"}
           </button>
         ) : null}
-        {running && check !== null ? (
-          <CloseDayCheck
-            day={game.current_day}
-            finishing={finishing}
-            waiting={check.waiting}
-            offerWipLimits={check.offerWipLimits}
+        {running ? (
+          <ConfirmButton
+            label="Finish the game"
+            question="End the game for every team now?"
             busy={action.busy}
-            onConfirm={(choice) => void confirmClose(choice)}
-            onCancel={() => {
-              refocusClose.current = true;
-              setCheck(null);
-            }}
+            onConfirm={() => void run(() => api.finishSession(game.id))}
           />
         ) : null}
         {running ? (
@@ -272,7 +261,15 @@ function KanbanSession({
           />
         ) : null}
         <ErrorBanner error={action.error} />
-        {game.status === "lobby" && teamList.length === 0 ? (
+        {lobby ? (
+          <DaysSetting
+            key={game.total_days}
+            sessionId={game.id}
+            totalDays={game.total_days}
+            onSaved={reloadSession}
+          />
+        ) : null}
+        {lobby && teamList.length === 0 ? (
           <p className="card-meta">Add at least one team to start.</p>
         ) : null}
       </div>
@@ -281,29 +278,34 @@ function KanbanSession({
         <TeamsPanel
           sessionId={game.id}
           teams={teamList}
-          canAdd={game.status === "lobby"}
-          onChanged={teams.reload}
+          status={game.status}
+          totalDays={game.total_days}
+          paused={game.paused}
+          onChanged={reloadAll}
         />
         <EventsPanel
           sessionId={game.id}
+          teams={teamList}
           running={running}
-          currentDay={game.current_day}
           aiFreeText={game.ai_free_text}
           version={version}
           onChange={() => {
             step.reload();
-            events.reload();
+            teams.reload();
           }}
         />
       </div>
 
-      {game.status !== "lobby" ? <DashboardPanel sessionId={game.id} version={version} /> : null}
+      {lobby ? <CardsEditor sessionId={game.id} version={version} /> : null}
+      {running ? <AddCardForm sessionId={game.id} teams={teamList} /> : null}
+
+      {!lobby ? <DashboardPanel sessionId={game.id} version={version} /> : null}
 
       <ParticipantsPanel
         sessionId={game.id}
         teams={teamList}
         canAssign={game.status !== "finished"}
-        lobby={game.status === "lobby"}
+        lobby={lobby}
         version={version}
       />
 
@@ -312,14 +314,10 @@ function KanbanSession({
         status={game.status}
         teams={teamList}
         aiFreeText={game.ai_free_text}
-        scheduledEvent={scheduledToday}
-        onSessionChanged={() => {
-          reloadSession();
-          events.reload();
-        }}
+        onSessionChanged={reloadSession}
       />
 
-      {game.status !== "lobby" ? (
+      {!lobby ? (
         <>
           <RoundsPanel sessionId={game.id} version={version} />
           <ResultsPanel sessionId={game.id} version={version} />

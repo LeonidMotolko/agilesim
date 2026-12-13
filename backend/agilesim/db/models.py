@@ -7,7 +7,8 @@ Layout of the schema:
   ``scenario_events``;
 * accounts and game sessions: ``facilitators``, ``game_sessions``, ``session_stage_limits``,
   ``teams``, ``participants``;
-* game state: ``cards``, ``card_work``, ``game_events``, ``survey_responses``, ``ai_drafts``;
+* game state: ``cards``, ``card_work``, ``game_events``, ``game_event_teams``,
+  ``survey_responses``, ``ai_drafts``;
 * append-only logs: ``card_movements``, ``dice_rolls``, ``point_spends``.
 
 Functions, triggers, views and role grants live in the migrations (they are not mapped).
@@ -67,9 +68,20 @@ def _updated_at() -> Mapped[datetime]:
 
 
 class Scenario(Base):
+    """A template version, or the private card list of one Startup Flow session (0017)."""
+
     __tablename__ = "scenarios"
     __table_args__ = (
-        sa.UniqueConstraint("code", "version", name="uq_scenarios_code_version"),
+        # Only the shared template versions are numbered; a session's private copy keeps the
+        # code and version it was copied from (0017).
+        sa.Index(
+            "uq_scenarios_code_version",
+            "code",
+            "version",
+            unique=True,
+            postgresql_where=sa.text("owner_session_id IS NULL"),
+        ),
+        sa.Index("uq_scenarios_owner_session_id", "owner_session_id", unique=True),
         enum_check("kind", ScenarioKind),
         sa.CheckConstraint("version >= 1", name="version_positive"),
     )
@@ -80,6 +92,10 @@ class Scenario(Base):
     kind: Mapped[ScenarioKind] = mapped_column(enum_type(ScenarioKind))
     name: Mapped[str] = mapped_column(sa.String(120))
     created_at: Mapped[datetime] = created_at()
+    # The session whose private card list this is (0017); NULL: a shared template version.
+    owner_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("game_sessions.id", ondelete="CASCADE", use_alter=True)
+    )
 
 
 class ScenarioStage(Base):
@@ -138,6 +154,8 @@ class ScenarioCard(Base):
     # the card waits in the backlog.
     start_stage_code: Mapped[str | None] = mapped_column(sa.String(32))
     start_state: Mapped[str | None] = mapped_column(sa.String(11))
+    # The facilitator wrote the card while the game ran (0017); it is on the chosen boards only.
+    added_during_game: Mapped[bool] = mapped_column(server_default=sa.false())
 
 
 class ScenarioCardWork(Base):
@@ -169,7 +187,9 @@ class ScenarioCardWork(Base):
 
 
 class ScenarioEvent(Base):
-    """An event card of the scenario (day 2, 3, 6, 7 of Startup Flow)."""
+    """An event card of the scenario: the library the facilitator triggers events from (0017).
+
+    ``day`` is the day the scenario suggests; no event is scheduled by it any more."""
 
     __tablename__ = "scenario_events"
     __table_args__ = (
@@ -231,6 +251,7 @@ class GameSession(Base):
         sa.CheckConstraint("emergency_penalty >= 0", name="emergency_penalty_non_negative"),
         sa.CheckConstraint("wip_switched_on_day >= 1", name="wip_switched_on_day_positive"),
         sa.CheckConstraint("sprint_count BETWEEN 1 AND 5", name="sprint_count_range"),
+        sa.CheckConstraint("total_days BETWEEN 1 AND 30", name="total_days_range"),
         sa.CheckConstraint("current_sprint >= 1", name="current_sprint_positive"),
         enum_check("sprint_phase", SprintPhase),
         sa.CheckConstraint(
@@ -251,6 +272,7 @@ class GameSession(Base):
     status: Mapped[SessionStatus] = mapped_column(
         enum_type(SessionStatus), server_default=SessionStatus.LOBBY.value
     )
+    # The highest day any team has reached (each team has its own day since 0017).
     current_day: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="0")
     wip_limits_enabled: Mapped[bool] = mapped_column(server_default=sa.false())
     lead_time_convention: Mapped[LeadTimeConvention] = mapped_column(
@@ -280,6 +302,8 @@ class GameSession(Base):
     current_sprint: Mapped[int | None] = mapped_column(sa.SmallInteger())
     sprint_phase: Mapped[SprintPhase | None] = mapped_column(enum_type(SprintPhase))
     board_url: Mapped[str | None] = mapped_column(sa.String(500))
+    # Number of days of a Startup Flow game, chosen at creation (0017).
+    total_days: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="8")
 
     @property
     def paused(self) -> bool:
@@ -329,6 +353,9 @@ class Team(Base):
         sa.UniqueConstraint("session_id", "name", name="uq_teams_session_name"),
         sa.UniqueConstraint("id", "session_id", name="uq_teams_id_session"),
         sa.CheckConstraint("refactored_on_day >= 1", name="refactored_on_day_positive"),
+        sa.CheckConstraint("current_day >= 0", name="current_day_non_negative"),
+        sa.CheckConstraint("wip_from_day >= 1", name="wip_from_day_positive"),
+        sa.Index("ix_teams_captain_id", "captain_id"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -345,6 +372,16 @@ class Team(Base):
     capacity: Mapped[int | None] = mapped_column(sa.SmallInteger())
     # LegoScrum: the team's own whiteboard; the session's board_url is the shared fallback (0015).
     board_url: Mapped[str | None] = mapped_column(sa.String(500))
+    # Startup Flow (0017): every team plays at its own pace. The team's own day, the moment it
+    # closed its last day, its captain (chosen by the team's vote or set by the facilitator) and
+    # its day when the WIP limits were first switched on (Round 2 of the team starts there).
+    current_day: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="0")
+    finished_at: Mapped[datetime | None] = mapped_column()
+    captain_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("participants.id", ondelete="SET NULL", use_alter=True)
+    )
+    captain_by_facilitator: Mapped[bool] = mapped_column(server_default=sa.false())
+    wip_from_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 class Participant(Base):
@@ -363,6 +400,7 @@ class Participant(Base):
         sa.CheckConstraint("token_hash ~ '^[0-9a-f]{64}$'", name="token_hash_sha256"),
         sa.CheckConstraint("length(trim(display_name)) >= 1", name="display_name_not_blank"),
         sa.Index("ix_participants_team_id", "team_id"),
+        sa.Index("ix_participants_captain_vote_id", "captain_vote_id"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -377,6 +415,10 @@ class Participant(Base):
     token_hash: Mapped[str] = mapped_column(sa.String(64))
     consent_given_at: Mapped[datetime] = mapped_column()
     joined_at: Mapped[datetime] = created_at()
+    # The member of the same team this player votes for as captain (0017).
+    captain_vote_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("participants.id", ondelete="SET NULL")
+    )
 
 
 # --------------------------------------------------------------------------- game state
@@ -430,7 +472,10 @@ class CardWork(Base):
 
 
 class GameEvent(Base):
-    """An event of a session: taken from the scenario, drafted by the AI, or entered by hand."""
+    """An event of a session: from the scenario's library, drafted by the AI, or entered by hand.
+
+    ``day`` is the session's day when the event was created; the day of each team it hit is in
+    ``game_event_teams``."""
 
     __tablename__ = "game_events"
     __table_args__ = (
@@ -440,9 +485,9 @@ class GameEvent(Base):
             name="fk_game_events_scenario_event_id_scenario_events",
             ondelete="RESTRICT",
         ),
-        sa.UniqueConstraint(
-            "session_id", "scenario_event_id", name="uq_game_events_session_scenario_event"
-        ),
+        # A library event can be triggered again (0017); the key lets game_event_teams refer to
+        # an event of the same session as its team.
+        sa.UniqueConstraint("id", "session_id", name="uq_game_events_id_session"),
         enum_check("source", EventSource),
         enum_check("status", EventStatus),
         sa.CheckConstraint("day >= 1", name="day_positive"),
@@ -498,6 +543,38 @@ class GameEvent(Base):
     effect_stage: Mapped[str | None] = mapped_column(sa.String(32))
     effect_amount: Mapped[int | None] = mapped_column(sa.SmallInteger())
     effect_points: Mapped[int | None] = mapped_column(sa.SmallInteger())
+
+
+class GameEventTeam(Base):
+    """A team an event hits, and the team's day when it hit (0017).
+
+    A proposed event (an AI draft) names its teams with ``day`` NULL; applying it sets the day
+    of each team. Rows are only added, and only ``day`` changes (once)."""
+
+    __tablename__ = "game_event_teams"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["event_id", "session_id"],
+            ["game_events.id", "game_events.session_id"],
+            name="fk_game_event_teams_event",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["team_id", "session_id"],
+            ["teams.id", "teams.session_id"],
+            name="fk_game_event_teams_team",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("day >= 1", name="day_positive"),
+        sa.Index("ix_game_event_teams_team_id_day", "team_id", "day"),
+    )
+
+    event_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    team_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    # Repeats the session so that both composite foreign keys keep the event and the team in
+    # the same session without a trigger.
+    session_id: Mapped[uuid.UUID] = mapped_column()
+    day: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 class SurveyResponse(Base):

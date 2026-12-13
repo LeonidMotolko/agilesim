@@ -8,11 +8,11 @@ foreign keys set the actor to NULL) and delete a finished session completely.
 She also keeps the scenario templates consistent: an edit of card titles, card values or event
 texts never changes a stored template. It is saved as the next version (0016), new sessions start
 from the latest one, and sessions that already exist keep theirs, so their money does not move.
+The private card list of a session (0017) is a copy too; the template list does not show it.
 """
 
 import uuid
 from decimal import Decimal
-from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +25,6 @@ from agilesim.core.errors import (
     NotFoundError,
     RuleViolationError,
 )
-from agilesim.db.base import Base
 from agilesim.db.enums import SessionStatus, StageKind
 from agilesim.db.models import (
     Facilitator,
@@ -50,6 +49,7 @@ from agilesim.schemas.admin import (
     TemplateSummaryOut,
 )
 from agilesim.schemas.auth import MeOut
+from agilesim.services.templates import copy_scenario
 
 
 class AdminService:
@@ -191,7 +191,7 @@ class AdminService:
     def _latest(self, code: str) -> Scenario:
         scenario = self._session.scalars(
             sa.select(Scenario)
-            .where(Scenario.code == code)
+            .where(Scenario.code == code, Scenario.owner_session_id.is_(None))
             .order_by(Scenario.version.desc())
             .limit(1)
         ).one_or_none()
@@ -200,9 +200,15 @@ class AdminService:
         return scenario
 
     def templates(self, admin_id: uuid.UUID) -> list[TemplateSummaryOut]:
-        """The latest version of every template, with the number of sessions played on it."""
+        """The latest version of every template, with the number of sessions played on it (a
+        session's private card list counts for its template, and is not listed itself)."""
         self._require_admin(admin_id)
-        codes = self._session.scalars(sa.select(Scenario.code).distinct().order_by(Scenario.code))
+        codes = self._session.scalars(
+            sa.select(Scenario.code)
+            .where(Scenario.owner_session_id.is_(None))
+            .distinct()
+            .order_by(Scenario.code)
+        )
         out: list[TemplateSummaryOut] = []
         for code in codes.all():
             scenario = self._latest(code)
@@ -347,7 +353,7 @@ class AdminService:
             return self._template_out(latest)
 
         try:
-            scenario = self._save_version(latest, name, cards, events, card_edits, event_edits)
+            scenario = self._save_version(latest, name, card_edits, event_edits)
         except IntegrityError as exc:  # another administrator saved the same version first
             self._session.rollback()
             raise ConflictError("The template changed meanwhile; reload it and edit again") from exc
@@ -357,56 +363,22 @@ class AdminService:
         self,
         latest: Scenario,
         name: str,
-        cards: dict[int, ScenarioCard],
-        events: dict[str, ScenarioEvent],
         card_edits: dict[int, tuple[str, Decimal]],
         event_edits: dict[str, tuple[str, str]],
     ) -> Scenario:
-        scenario = _copy(latest, version=latest.version + 1, name=name)
-        self._session.add(scenario)
-        self._session.flush()
-        stage_ids: dict[uuid.UUID, uuid.UUID] = {}
-        for stage in self._session.scalars(
-            sa.select(ScenarioStage).where(ScenarioStage.scenario_id == latest.id)
-        ):
-            new_stage = _copy(stage, scenario_id=scenario.id)
-            stage_ids[stage.id] = new_stage.id
-            self._session.add(new_stage)
-        card_ids: dict[uuid.UUID, uuid.UUID] = {}
-        for card in cards.values():
-            title, value = card_edits.get(card.number, (card.title, card.value))
-            new_card = _copy(card, scenario_id=scenario.id, title=title, value=value)
-            card_ids[card.id] = new_card.id
-            self._session.add(new_card)
-        for event in events.values():
-            title, description = event_edits.get(event.code, (event.title, event.description))
-            self._session.add(
-                _copy(event, scenario_id=scenario.id, title=title, description=description)
-            )
-        self._session.flush()
-        for row in self._session.scalars(
-            sa.select(ScenarioCardWork).where(ScenarioCardWork.scenario_id == latest.id)
-        ).all():
-            self._session.add(
-                _copy(
-                    row,
-                    scenario_id=scenario.id,
-                    scenario_card_id=card_ids[row.scenario_card_id],
-                    stage_id=stage_ids[row.stage_id],
-                )
-            )
+        scenario = copy_scenario(
+            self._session,
+            latest,
+            version=latest.version + 1,
+            name=name,
+            card_changes={
+                number: {"title": title, "value": value}
+                for number, (title, value) in card_edits.items()
+            },
+            event_changes={
+                code: {"title": title, "description": description}
+                for code, (title, description) in event_edits.items()
+            },
+        )
         self._session.commit()
         return scenario
-
-
-def _copy[T: Base](row: T, **changes: Any) -> T:
-    """A new row with the column values of ``row`` (a new id, a fresh created_at) and changes."""
-    values = {
-        column.key: getattr(row, column.key)
-        for column in sa.inspect(type(row)).column_attrs
-        if column.key != "created_at"
-    }
-    if "id" in values:
-        values["id"] = uuid.uuid4()
-    values.update(changes)
-    return type(row)(**values)

@@ -1,3 +1,5 @@
+import { MAX_DAYS, MIN_DAYS } from "../constants";
+
 export type FormErrors = Record<string, string>;
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -55,4 +57,12 @@ export function validateJoinCode(value: string): string | undefined {
   return /^[A-Za-z0-9]{6}$/.test(value.trim())
     ? undefined
     : "The join code has 6 letters or digits";
+}
+
+/** Why a typed number of days cannot be used (Startup Flow, 1 to 30), or undefined. */
+export function validateDays(text: string): string | undefined {
+  const value = text.trim() === "" ? Number.NaN : Number(text);
+  return Number.isInteger(value) && value >= MIN_DAYS && value <= MAX_DAYS
+    ? undefined
+    : `Enter ${MIN_DAYS} to ${MAX_DAYS} days`;
 }

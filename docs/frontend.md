@@ -7,11 +7,14 @@ can also be a simplified **LegoScrum** game (phase 2): sprints with timed phases
 backlog, sprint planning up to a capacity, a review and the velocity (see
 [LegoScrum](#legoscrum-phase-2)). Since the supervisor's feedback on 7 December the facilitator
 can also add own events with an effect the server enforces, set by hand or by the AI (see
-[Own events with an effect](#own-events-with-an-effect)).
+[Own events with an effect](#own-events-with-an-effect)). Since the feedback of 12 December
+each team plays at its own pace and its captain closes the team's day, the facilitator writes
+the cards and triggers events from a library on any day (see
+[Team pace, captain and cards](#team-pace-captain-and-cards-feedback-of-12-december)).
 
 Contents: [Stack and why](#stack-and-why) · [Architecture](#architecture) ·
 [Routes](#routes) · [State](#state-management) · [API client](#api-client) ·
-[User flows](#user-flows) · [Own events](#own-events-with-an-effect) · [LegoScrum](#legoscrum-phase-2) · [Errors and loading](#errors-and-loading-states) ·
+[User flows](#user-flows) · [Own events](#own-events-with-an-effect) · [Team pace and cards](#team-pace-captain-and-cards-feedback-of-12-december) · [LegoScrum](#legoscrum-phase-2) · [Errors and loading](#errors-and-loading-states) ·
 [Quality tools](#quality-tools) · [Tests](#tests) · [Folder structure](#folder-structure)
 
 ## Stack and why
@@ -44,6 +47,7 @@ flowchart TD
       BoardView --- Dice --- DayStrip --- SortableTable
       TeamsPanel --- ParticipantsPanel --- EventsPanel --- ResultsPanel --- RoundsPanel
       TeamBoardViewer --- AssistantPanel --- StepBar --- CloseDayCheck --- DayTimer
+      SessionCards["SessionCards (CardsEditor, CardGenerator, AddCardForm)"] --- TeamPicker
       FormField --- ErrorBanner --- LoadingState --- ApiStatus
       ConfirmButton --- CommitSelect
       ScrumPhaseBar --- PhaseTimer --- BacklogEditor --- ScrumTeamsPanel
@@ -85,10 +89,10 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/login` | `LoginPage` | public | Facilitator sign-in |
 | `/register` | `RegisterPage` | public | Create a facilitator account |
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
-| `/sessions` | `SessionsPage` | facilitator | List and create game sessions: "Game" chooses Startup Flow (Kanban, with its settings) or LegoScrum (Scrum, with the number of sprints, 1 to 5, default 3) |
+| `/sessions` | `SessionsPage` | facilitator | List and create game sessions: "Game" chooses Startup Flow (Kanban, with "Days", 1 to 30, default 8, and its settings) or LegoScrum (Scrum, with the number of sprints, 1 to 5, default 3). The list shows "Day N of T" (N: the furthest team) or the sprint |
 | `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions, scenario templates (US-28) |
-| `/sessions/:sessionId` | `SessionPage` | facilitator | Teams, start, next day, events, AI assistant, live team boards, results. "Close day" first checks for open steps: an event that is still waiting (US-11) and, at the end of day 4, the WIP limits of Round 2 (US-15, switched on by default); `CloseDayCheck` asks before skipping. A button switches the limits on from day 4; from day 5 they stay on (US-15). The step bar (`StepBar`) says what to do now, disables "Close day" while the event of the day waits, and opens the rule of the step. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
-| `/play` | `PlayPage` | player | The team board: dice, spend points, move cards, events of the day. It first reads the session (`GET /sessions/{id}`); in a LegoScrum session it shows `ScrumPlay` (sprint page) instead |
+| `/sessions/:sessionId` | `SessionPage` | facilitator | Lobby: teams, "Days of the game" (1 to 30), the card list (`CardsEditor`, with "Generate with AI"), start. During the game: pause, WIP switch (any day), "Finish the game" (asks first), day timer, step bar, teams panel (each team's day, captain, votes, "Set captain", "Back to vote", "Close day N" per team with `CloseDayCheck` before a forced close), events panel (library with "Trigger", own event, AI proposal, all with a team picker), "Add a card" (`AddCardForm`), dashboard, AI assistant, rounds, results, live team boards. There is no session-wide "Close day" and no event lock any more. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
+| `/play` | `PlayPage` | player | The team board: "Your team's day" (`CaptainPanel`: instructions, captain, unmet close-day conditions, the captain's "Close day N", the captain vote), dice, spend points, move cards, the events that hit the team today. Each work stage shows "In progress" and "Done" columns. It first reads the session (`GET /sessions/{id}`); in a LegoScrum session it shows `ScrumPlay` (sprint page) instead |
 | `*` | `NotFoundPage` | public | Unknown address |
 
 `RequireAuth` guards the facilitator and player routes. Without a session it redirects to
@@ -135,9 +139,11 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | Function | Endpoint |
 | --- | --- |
 | `register`, `login`, `authMe` | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` (`is_admin`) |
-| `listSessions`, `createSession`, `getSession`, `updateSettings` | `GET/POST /sessions`, `GET /sessions/{id}`, `PATCH /sessions/{id}/settings` (the AI opt-in) |
+| `listSessions`, `createSession`, `getSession`, `updateSettings` | `GET/POST /sessions` (`total_days`), `GET /sessions/{id}`, `PATCH /sessions/{id}/settings` (the AI opt-in; `total_days` in the lobby) |
 | `sessionVersion`, `teamVersion`, `dashboard` | `GET /sessions/{id}/version`, `GET /teams/{id}/version` (live updates), `GET /sessions/{id}/dashboard` (all teams, US-21) |
-| `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams`, `GET /join/{code}/teams` |
+| `listTeams`, `createTeam`, `teamsByJoinCode` | `GET/POST /sessions/{id}/teams` (`TeamState`: each team's `current_day`, `finished`, captain and `votes`; players read it for the vote), `GET /join/{code}/teams` |
+| `closeTeamDay`, `captainVote`, `setCaptain`, `finishSession` | `POST /teams/{tid}/next-day` (`expected_day`, `force`: the captain or the facilitator; 422 names an unmet condition, 409 a day closed meanwhile), `POST /teams/{tid}/captain-vote`, `PUT /sessions/{id}/teams/{tid}/captain` (`participant_id`, null: back to the vote), `POST /sessions/{id}/finish` |
+| `listCards`, `addCard`, `addCards`, `updateCard`, `deleteCard`, `proposeCards` | `GET/POST /sessions/{id}/cards` (during the game with `team_ids` and `column`), `POST …/cards/bulk` (accepted AI cards), `PUT/DELETE …/cards/{card}` (lobby only), `POST /sessions/{id}/assistant/cards` (`instruction`, `count`: proposals only, a template set without the AI) |
 | `join`, `rejoin` | `POST /join`, `POST /rejoin` |
 | `listParticipants`, `assignTeam`, `me` | `GET /sessions/{id}/participants`, `PUT …/participants/{pid}/team` (US-03), `GET /participants/me` (a waiting player learns the team) |
 | `refactor` | `POST /teams/{tid}/refactor` (US-14: the whole Development roll of the technical-debt day; later rolls +1) |
@@ -146,12 +152,12 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | `step`, `openHelp` | `GET /sessions/{id}/step` (the step bar, US-32), `POST …/help` (counts a help opening) |
 | `rounds` | `GET /sessions/{id}/rounds`: Retrospective 1 and both rounds side by side (US-22) |
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
-| `startGame`, `nextDay`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/next-day` (`dismiss_event_ids`: only the events the facilitator saw are dismissed), `…/wip-limits`, `GET …/results` |
+| `startGame`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/wip-limits` (any day), `GET …/results` |
 | `mySurvey`, `answerSurvey`, `surveyResults`, `exportSurvey` | `GET/POST /participants/me/survey`, `GET /sessions/{id}/survey`, `…/survey.csv` (US-25) |
-| `listEvents`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events` (an own event: title, text, `effect`, `stage`, `amount`, `points`, `from_ai`; every event carries `effect_text`), `…/events/{id}/apply`, `…/dismiss` |
+| `listEvents`, `eventLibrary`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events` (every event carries `effect_text`, `team_ids` and `team_days`), `GET …/events/library` (the scenario's event cards), `POST …/events` (`library_code`, or an own event: title, text, `effect`, `stage`, `amount`, `points`, `from_ai`; both with `team_ids`, default every team playing; applied at once), `…/events/{id}/apply`, `…/dismiss` (only for a waiting draft) |
 | `board`, `flow`, `teamFeedback` | `GET /teams/{id}/board`, `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback) |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend` (`help: true` for help to another stage), `…/cards/{card}/move` |
-| `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal`, `…/retro`, `…/drafts/{draft}/review` (with the edited text) ([ai-assistant.md](ai-assistant.md)) |
+| `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal` (`hint`, `team_ids`: one library or own event, a proposal only), `…/retro`, `…/drafts/{draft}/review` (with the edited text) ([ai-assistant.md](ai-assistant.md)) |
 | `eventEffect` | `POST /sessions/{id}/assistant/event-effect` (`text`): the AI's effect for an own event, a proposal only; needs the opt-in (409 otherwise) |
 | `scrumState` | `GET /sessions/{id}/scrum`: sprint, phase, timer, product backlog, sprint backlogs, velocities (facilitator and players of the session) |
 | `addBacklogItem`, `updateBacklogItem`, `deleteBacklogItem` | `POST /sessions/{id}/scrum/backlog`, `PATCH …/backlog/{item}` (title, story points, priority), `DELETE …/backlog/{item}` (never in a sprint) |
@@ -185,20 +191,22 @@ flowchart LR
     C -->|create| D[Session page: join code]
     D -->|add teams| D
     D -->|put waiting players into teams| D
-    D -->|Start game| E[Day 1: start board, five cards pulled]
-    E -->|step bar: confirm the event of the day| E
-    E -->|add an own event with an effect, apply it| E
-    E -->|day 4 or 5: switch on the WIP limits| E
+    D -->|days of the game, cards: edit, add, generate with AI| D
+    D -->|Start game| E[Day 1 for every team: start board, five cards pulled]
+    E -->|trigger a library event or an own event for chosen teams| E
+    E -->|add a card to the boards of chosen teams| E
+    E -->|switch the WIP limits on or off, any day| E
+    E -->|set a captain, back to the vote| E
+    E -->|close a team's day, forced after a question| E
     E -->|pause / resume, timer, correction| E
     E -->|dashboard of all teams, one team's board| E
-    E -->|Close day| E
-    E -->|after day 4: Retrospective 1 rounds| E
-    E -->|after day 8| F[Game over: results, rounds, export, survey, AI feedback]
+    E -->|every team after its last day, or Finish the game| F[Game over: results, rounds, export, survey, AI feedback]
 ```
 
-The step bar names the next action: "Day N: confirm the event", "Day N: switch on the WIP
-limits", "Day N: pull cards, then roll the dice", "Close day N", "Game paused". After the start,
-only a player without a team can be put into a team ("Players change teams only in the lobby").
+Each team's captain closes the team's day; the facilitator watches each team's day in the teams
+panel and can close a day herself. The step bar names the next action from the server's texts
+("Game paused", what the teams do now). After the start, only a player without a team can be put
+into a team ("Players change teams only in the lobby").
 Facilitators listed in `AGILESIM_ADMIN_EMAILS` also see the administration screen (US-28):
 accounts on or off, delete a participant's data, delete a finished session, and edit the card
 titles and values and the event texts of a scenario template (saved as the next version).
@@ -211,17 +219,18 @@ flowchart LR
     B --> C[Pick team, name, consent]
     C --> D[Play page]
     D -->|confidence survey before the game| D
-    D -->|wait while the event of the day is open| D
+    D -->|vote for a captain of the team| D
     D -->|roll the die for a stage| D
     D -->|spend points on a card, or help another stage| D
-    D -->|move a finished card: drag or button| D
-    D -->|refactor on day 6| D
-    D -->|game over banner| E[Read-only board, survey after the game, approved feedback]
+    D -->|move a card whose stage work is done: drag or button| D
+    D -->|refactor after Technical debt| D
+    D -->|captain: Close day N once all dice are rolled and a point is spent| D
+    D -->|after the team's last day| E[Read-only board, survey after the game, approved feedback]
 ```
 
-While the event of the day waits or the game is paused, the player's dice, spend, move and
-refactor controls are disabled with the reason (`event_waiting`, `paused` in the board). On day 7
-a banner says "All dice go to the emergency card" (`emergency_open`). Today's rules of applied
+While the game is paused, the player's dice, spend, move and refactor controls are disabled with
+the reason (`paused` in the board). While the emergency card is open a banner says "All dice go
+to the emergency card" (`emergency_open`). Today's rules of applied
 own events ("The Testing die is not rolled today", "Testing rolls give 1 point fewer today",
 `rules_today`) are listed above the dice; the die of a stage in `no_roll_stages` is disabled and
 says "No roll today: <event title>". A roll toast shows the points when they differ from the face
@@ -241,12 +250,12 @@ message when it refuses an action.
 
 An extension after the supervisor's feedback on 7 December (the final BA, Q22, had the scenario
 fix the events). The facilitator adds an own event in the Events panel; the server checks the
-parameters, enforces the effect for every team on the event's day and explains every event in
-one sentence (`effect_text`).
+parameters, enforces the effect at once on the current day of each chosen team (all teams still
+playing by default, since 12 December) and explains every event in one sentence (`effect_text`).
 
 | Part | What it does |
 | --- | --- |
-| `EventsPanel` list | Every event shows its `effect_text` ("Blocks the 1 most valuable card in Development of every team until 3 Development points are spent on it", "No effect on the boards"), plus "effect set with the AI" for an event added from the AI's proposal. Apply and Dismiss as before |
+| `EventsPanel` list | Every event shows its `effect_text` ("Blocks the 1 most valuable card in Development of every team until 3 Development points are spent on it", "No effect on the boards"), plus "effect set with the AI" for an event added from the AI's proposal, and the team day it hit per team. Apply and Dismiss remain only for a draft that still waits |
 | `EventsPanel` form "Add your own event" | Title, "What happens", an "Effect" select (No effect, Block cards, No roll for a stage, Change a roll, Pull cards) and only the matching fields: "Stage" (Analysis, Development, Testing), "Number of cards" (1-3 to block, 1-5 to pull), "Points to unblock" (1-6) or "Points per roll" (-3 to +3, not 0). Choosing an effect fills the server's defaults (block: Development, 1 card, 3 points). `effectProblem()` checks the fields before the request with the server's own messages ("Choose the stage whose die is not rolled", "Pull 1 to 5 cards", …); a refusal of the server is shown in the form |
 | "Let the AI set the effect" | Shown when the assistant is enabled on the server (`GET /assistant/status`); usable only with the session's opt-in `ai_free_text` on, otherwise disabled with the hint to switch on "Send my typed text to the AI" in the AI assistant panel. Sends the typed title and text to `eventEffect`, fills every field from the proposal and shows its `effect_text` and reason. The facilitator can change everything; "Add event" then sends `from_ai: true`. Errors use the assistant's wording (`assistantErrorText`) |
 | `PlayPage` (player) | `rules_today` above the dice; `DieTray` takes `noRoll` (the reason): the die is disabled and the reason replaces "Press to roll" (`aria-describedby`); `noRollReason()` names the event; the spend hint for a blocked card names the card's own stage |
@@ -256,9 +265,37 @@ flowchart LR
     A[Type title and text] -->|choose the effect by hand| C[Form with effect fields]
     A -->|Let the AI set the effect, opt-in on| B[AI proposal: effect, sentence, reason]
     B --> C
-    C -->|Add event| D[Event in the list with its sentence]
-    D -->|Apply on its day| E[Server enforces it for every team]
+    C -->|Add event, for the chosen teams| D[Event in the list with its sentence]
+    D --> E[Server enforces it at once on each team's current day]
     E --> F[Players: rules near the dice, a skipped die locked]
+```
+
+## Team pace, captain and cards (feedback of 12 December)
+
+The supervisor's Kanban feedback of 12 December changes how a Startup Flow game runs; LegoScrum
+is unchanged. The server enforces every rule; the pages show the state and the server's reasons.
+
+| Part | What it does |
+| --- | --- |
+| `SessionsPage` | "Days" (1 to 30, default 8) next to the game; `validateDays()` checks it before the request |
+| `SessionPage` lobby | `DaysSetting` ("Days of the game", saved with `updateSettings`); `CardsEditor`: the session's own card list as a table (ID, title, value, work per stage), "Edit" opens the card form below the table (its title field takes the focus; after saving the row's "Edit" gets it back), "Remove" (the heading takes the focus), "Add a card", the emergency card read-only; a session made before card editing answers 409 and the panel shows the server's sentence. `cardProblem()` checks title (1-120), value (0-1000) and work (0-12 per stage, at least one above 0) with the API's limits |
+| `CardGenerator` ("Generate with AI") | Instruction and number of cards (1-30); the instruction goes to the AI only when "Generate" is pressed (the hint says so). The proposals are a list with "Accept" and "Drop" per card (`aria-pressed`), a live count ("2 accepted, 1 dropped, 0 to decide") and "Add accepted cards (N)", which saves them with one bulk request. A template set (AI off or failed) is labelled with the server's reason; dropped invalid AI cards are counted. The dialog takes the focus when it opens; "Generate with AI" gets it back |
+| `TeamsPanel` | Per team: its day ("Day 3 of 8", "Finished", "Waiting to start"), the captain and how she was chosen ("by vote" or "set by you"), the votes per member; "Set captain" (`CommitSelect`; the option "Chosen by vote" hands the choice back), "Back to vote"; "Close day N" (accessible name "Close day N for Rockets"). A 422 refusal (a die not rolled, no point spent) opens `CloseDayCheck` with the server's reason and "Close day N anyway" (`force: true`); other refusals (409 closed meanwhile, paused) are shown as errors |
+| `EventsPanel` | One `TeamPicker` ("All teams" by default, finished teams cannot be chosen) for everything in the panel; the library of scenario events with "Trigger <title>"; "Let the AI propose an event" (US-24: a library or an own event for the chosen teams, with the cards it would affect and the reason; an own event's wording can be edited; "Trigger the proposed event" creates it and records the approval, "Drop it" the rejection); "Add your own event" as before; the log "Events so far" with the team day each event hit ("Rockets day 3, Comets day 4") |
+| `AddCardForm` | During the game: title, value, work, team picker and column (Backlog, or Analysis where the card counts as entered today); the result is announced |
+| `PlayPage` / `CaptainPanel` | "Your team's day": the instructions ("Roll all three dice, spend points, then your captain closes the day."), the captain, the unmet conditions of `close_day.reasons`, the captain's "Close day N" (disabled until `close_day.allowed`; after closing, the panel's heading takes the focus), and the vote (radio buttons with the votes so far, "Vote"). The team's own day and `total_days` drive the day strip; `finished` makes the board read-only; `eventsOfTeamDay()` keeps the events of this team's current day |
+| `BoardView` | Analysis, Development and Testing each hold two lists, "In progress" and "Done" (the API's `ready`); the backlog and the final Done column stay single. A card with `entered_today` shows "Entered today", and its "Work on it" and "Move to …" are disabled and described by the reason ("ID-104 entered Testing today: it can take Testing points and move from day 5"); it cannot be dragged. `SpendPanel` gives the same reason |
+| `TeamBoardViewer` | The correction targets say "Analysis done" for the state `ready` |
+
+```mermaid
+flowchart LR
+    A[Players vote] --> B[Captain]
+    F[Facilitator: Set captain / Back to vote] --> B
+    C[Roll all three dice, spend a point] --> D{close_day.allowed}
+    B --> E[Captain: Close day N]
+    D -->|yes| E
+    E --> G[The team's next day]
+    H[Facilitator: Close day N] -->|422: asked, then force| G
 ```
 
 ## LegoScrum (phase 2)
@@ -326,14 +363,16 @@ flowchart LR
 - **Focus after an action:** when the pressed control disappears, focus is moved on purpose
   instead of falling back to the page: a moved card takes the focus in its new column, the
   rolled die face takes it after a roll, `ConfirmButton` moves it to "Cancel" when it asks and
-  back to the trigger afterwards, `CloseDayCheck` takes it when it opens and "Close day" gets it
-  back.
+  back to the trigger afterwards, `CloseDayCheck` takes it when it opens and the team's "Close
+  day" gets it back, the captain's panel heading takes it after "Close day N", the card form
+  takes it on "Edit" and gives it back to the row's "Edit", the cards heading takes it after a
+  removal, and the AI card dialog takes it when it opens.
 - **Announcements:** toasts are read out through two live regions that are in the page from the
   first render (polite for info, assertive for errors). They have `aria-live` but no role, so
   they never add a second `alert` or `status` next to the page's own banners. Info toasts close
   after 4 s; error toasts stay until they are dismissed.
-- **Selects with lasting effects:** the team of a participant and the story points of a backlog
-  item use `CommitSelect`. A choice with the mouse or by touch is saved at once; with the
+- **Selects with lasting effects:** the team of a participant, the captain of a team and the
+  story points of a backlog item use `CommitSelect`. A choice with the mouse or by touch is saved at once; with the
   keyboard the arrow keys only prepare it (on Windows they fire `change` on every press), and
   Enter or the "Assign" / "Save" button beside the select saves it, Escape drops it.
 - **Drag and drop:** a player drags a card onto the next column to move it (native HTML5
@@ -366,9 +405,14 @@ HTTP client (`http.test.ts`), error texts, validation, table sort and filter, `u
 `Layout` (page titles), the theme contrast (`styles.contrast.test.ts`), `SortableTable`,
 `LoginPage`, `PlayPage` helpers, `ApiStatus`,
 `AssistantPanel`, `CloseDayCheck`, `DayTimer`, `EventsPanel` (effect fields per effect, the
-server's messages, the AI fill and the opt-in hint, `effect_text`), `ParticipantsPanel`,
-`RoundsPanel`, `StepBar`, `TeamBoardViewer` and `App`; `PlayPage` and `Dice` also cover today's
-rules and the locked die. LegoScrum: `scrum.test.ts`, `PhaseTimer` (with `ScrumPhaseBar`),
+server's messages, the AI fill and the opt-in hint, `effect_text`; the library, the team picker,
+the AI's event proposal), `ParticipantsPanel`, `RoundsPanel`, `StepBar`, `TeamBoardViewer` and
+`App`; `PlayPage` and `Dice` also cover today's rules and the locked die. The feedback of 12
+December: `TeamsPanel` (days, captain, votes, set captain, back to vote, close a day, the
+forced close), `SessionCards` (card checks, editor, AI proposals, adding a card during the game),
+`TeamPicker`, `BoardView` (In progress / Done, entered today), `PlayPage` (`CaptainPanel`, the
+vote, the captain's close, `eventsOfTeamDay`), `SessionPage` (per-team close only, WIP switch,
+finish, the lobby's days and cards, `DaysSetting`), `SessionsPage` (days) and `validateDays`. LegoScrum: `scrum.test.ts`, `PhaseTimer` (with `ScrumPhaseBar`),
 `BacklogEditor`, `ScrumTeamsPanel`, `SprintPlanningPanel`, `SprintReviewPanel`, `VelocityPanel`,
 `BoardLinkPanel`, `ScrumSessionView`, `ScrumPlay`, plus LegoScrum cases in `SessionsPage` and
 `PlayPage`; their shared test data is in `src/testing/scrumFixtures.ts`. The current list and count are in the latest `frontend` CI run.

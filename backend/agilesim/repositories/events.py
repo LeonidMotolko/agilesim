@@ -1,37 +1,35 @@
-"""Data access for the events of a session."""
+"""Data access for the events of a session and the teams they hit."""
 
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from agilesim.db.models import GameEvent, ScenarioEvent
+from agilesim.db.models import GameEvent, GameEventTeam, ScenarioEvent
 
 
 class EventRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def scenario_events_for_day(self, scenario_id: uuid.UUID, day: int) -> list[ScenarioEvent]:
+    def library(self, scenario_id: uuid.UUID) -> list[ScenarioEvent]:
+        """The scenario's event cards, in the order the scenario suggests them (0017)."""
         return list(
             self._session.scalars(
                 sa.select(ScenarioEvent)
-                .where(ScenarioEvent.scenario_id == scenario_id, ScenarioEvent.day == day)
-                .order_by(ScenarioEvent.code)
+                .where(ScenarioEvent.scenario_id == scenario_id)
+                .order_by(ScenarioEvent.day, ScenarioEvent.code)
             )
         )
 
-    def has_scenario_event(self, session_id: uuid.UUID, scenario_event_id: uuid.UUID) -> bool:
-        return (
-            self._session.scalars(
-                sa.select(GameEvent.id).where(
-                    GameEvent.session_id == session_id,
-                    GameEvent.scenario_event_id == scenario_event_id,
-                )
-            ).first()
-            is not None
-        )
+    def library_event(self, scenario_id: uuid.UUID, code: str) -> ScenarioEvent | None:
+        return self._session.scalars(
+            sa.select(ScenarioEvent).where(
+                ScenarioEvent.scenario_id == scenario_id, ScenarioEvent.code == code
+            )
+        ).one_or_none()
 
     def add(self, **fields: Any) -> GameEvent:
         event = GameEvent(**fields)
@@ -60,3 +58,27 @@ class EventRepository:
             .with_for_update(of=GameEvent)
         ).first()
         return (row[0], row[1]) if row else None
+
+    # ------------------------------------------------------------------ the teams an event hits
+
+    def targets(self, event_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[GameEventTeam]]:
+        """The teams of each event (with the team's day once the event is applied)."""
+        ids = list(event_ids)
+        found: dict[uuid.UUID, list[GameEventTeam]] = {event_id: [] for event_id in ids}
+        if not ids:
+            return found
+        for target in self._session.scalars(
+            sa.select(GameEventTeam).where(GameEventTeam.event_id.in_(ids))
+        ):
+            found[target.event_id].append(target)
+        return found
+
+    def add_target(
+        self, event: GameEvent, team_id: uuid.UUID, day: int | None = None
+    ) -> GameEventTeam:
+        target = GameEventTeam(
+            event_id=event.id, team_id=team_id, session_id=event.session_id, day=day
+        )
+        self._session.add(target)
+        self._session.flush()
+        return target

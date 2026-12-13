@@ -3,19 +3,123 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
 import { ApiError } from "../services/http";
-import type { EventEffectProposal, GameEvent } from "../types/api";
-import { EventsPanel, effectProblem, eventBody, type EventForm } from "./EventsPanel";
+import type {
+  AiDraft,
+  EventEffectProposal,
+  EventProposal,
+  GameEvent,
+  LibraryEvent,
+  TeamState,
+} from "../types/api";
+import {
+  EventsPanel,
+  effectProblem,
+  eventBody,
+  eventDaysText,
+  proposalBody,
+  type EventForm,
+} from "./EventsPanel";
 
 vi.mock("../services/api", () => ({
   api: {
     listEvents: vi.fn(),
+    eventLibrary: vi.fn(),
     assistantStatus: vi.fn(),
     createEvent: vi.fn(),
     applyEvent: vi.fn(),
     dismissEvent: vi.fn(),
     eventEffect: vi.fn(),
+    proposeEvent: vi.fn(),
+    reviewDraft: vi.fn(),
   },
 }));
+
+function teamState(id: string, name: string, overrides: Partial<TeamState> = {}): TeamState {
+  return {
+    id,
+    session_id: "s1",
+    name,
+    current_day: 3,
+    finished: false,
+    captain_id: null,
+    captain_name: null,
+    captain_by_facilitator: false,
+    votes: [],
+    ...overrides,
+  };
+}
+
+const TEAMS = [
+  teamState("t1", "Rockets"),
+  teamState("t2", "Comets", { current_day: 5 }),
+  teamState("t3", "Owls", { finished: true }),
+];
+
+const LIBRARY: LibraryEvent[] = [
+  {
+    code: "marketing_push",
+    title: "Marketing push",
+    description: "Pull the three most valuable backlog cards into Analysis.",
+    effect: "pull_cards",
+    stage: null,
+    amount: 3,
+    points: null,
+    effect_text: "Pulls the 3 most valuable backlog cards into Analysis",
+  },
+  {
+    code: "integration_error",
+    title: "Integration error",
+    description: "A broken build blocks the best card in Development.",
+    effect: "block_top_card",
+    stage: "development",
+    amount: 1,
+    points: 3,
+    effect_text: "Blocks the top Development card until 3 points are spent",
+  },
+];
+
+const ENABLED = {
+  enabled: true,
+  chat_model: "claude-sonnet-5-5",
+  fast_model: "claude-haiku-5-5",
+  tools: [],
+};
+
+function proposal(overrides: Partial<EventProposal> = {}): EventProposal {
+  return {
+    kind: "library",
+    library_code: "integration_error",
+    title: "Integration error",
+    description: "The best card in Development is blocked.",
+    effect: "block_top_card",
+    stage: null,
+    amount: null,
+    points: null,
+    effect_text: "Blocks the 1 most valuable card in Development of each team",
+    team_ids: ["t1", "t2"],
+    affected: [
+      { team_id: "t1", team_name: "Rockets", cards: [104] },
+      { team_id: "t2", team_name: "Comets", cards: [] },
+    ],
+    reason: "Development is the busiest column.",
+    draft_id: "d7",
+    model: "claude-haiku-5-5",
+    ...overrides,
+  };
+}
+
+function reviewed(status: "approved" | "rejected"): AiDraft {
+  return {
+    id: "d7",
+    kind: "event",
+    team_id: null,
+    content: "{}",
+    model: "claude-haiku-5-5",
+    status,
+    created_at: "2026-12-12T10:00:00Z",
+    reviewed_at: "2026-12-12T10:01:00Z",
+  };
+}
 
 function event(overrides: Partial<GameEvent> = {}): GameEvent {
   return {
@@ -32,6 +136,8 @@ function event(overrides: Partial<GameEvent> = {}): GameEvent {
     effect_text:
       "Blocks the 1 most valuable card in Development of every team until 3 Development points are spent on it",
     applied_at: null,
+    team_ids: [],
+    team_days: {},
     ...overrides,
   };
 }
@@ -61,8 +167,10 @@ function form(overrides: Partial<EventForm> = {}): EventForm {
 }
 
 function renderPanel({ aiFreeText = false }: { aiFreeText?: boolean } = {}) {
-  return render(<EventsPanel sessionId="s1" running currentDay={3} aiFreeText={aiFreeText} />);
+  return render(<EventsPanel sessionId="s1" teams={TEAMS} running aiFreeText={aiFreeText} />);
 }
+
+const EMPTY_LOG = "No event yet. The events you trigger appear here.";
 
 function typeEvent(title: string, description: string) {
   fireEvent.change(screen.getByLabelText("Event title"), { target: { value: title } });
@@ -102,6 +210,42 @@ describe("effectProblem", () => {
     expect(effectProblem(form({ effect: "pull_cards", amount: "5" }))).toBeUndefined();
   });
 
+  it("sends the chosen teams only when the facilitator chose some", () => {
+    expect(eventBody(form(), false, null)).not.toHaveProperty("team_ids");
+    expect(eventBody(form(), false, ["t2"])).toMatchObject({ team_ids: ["t2"] });
+  });
+
+  it("names the team day an event hit for each team", () => {
+    expect(eventDaysText(event({ team_days: { t1: 3, t2: 5 } }), TEAMS)).toBe(
+      "Rockets day 3, Comets day 5",
+    );
+    expect(eventDaysText(event(), TEAMS)).toBe("Day 3");
+  });
+
+  it("triggers a library proposal by its code and an own proposal with its effect", () => {
+    expect(proposalBody(proposal(), "x", "y")).toEqual({
+      library_code: "integration_error",
+      team_ids: ["t1", "t2"],
+    });
+    const own = proposal({
+      kind: "own",
+      library_code: null,
+      effect: "roll_modifier",
+      stage: "testing",
+      points: -1,
+    });
+    expect(proposalBody(own, " Sick testers ", "Fewer points. ")).toEqual({
+      title: "Sick testers",
+      description: "Fewer points.",
+      effect: "roll_modifier",
+      stage: "testing",
+      amount: null,
+      points: -1,
+      from_ai: true,
+      team_ids: ["t1", "t2"],
+    });
+  });
+
   it("sends only the parameters the effect uses", () => {
     const body = eventBody(
       form({ effect: "pull_cards", stage: "testing", amount: "2", points: "3" }),
@@ -122,6 +266,9 @@ describe("effectProblem", () => {
 describe("EventsPanel", () => {
   beforeEach(() => {
     vi.mocked(api.listEvents).mockReset().mockResolvedValue([]);
+    vi.mocked(api.eventLibrary).mockReset().mockResolvedValue(LIBRARY);
+    vi.mocked(api.proposeEvent).mockReset().mockResolvedValue(proposal());
+    vi.mocked(api.reviewDraft).mockReset().mockResolvedValue(reviewed("approved"));
     vi.mocked(api.assistantStatus).mockReset().mockResolvedValue({
       enabled: false,
       chat_model: null,
@@ -168,12 +315,75 @@ describe("EventsPanel", () => {
       screen.getByText("Testing rolls give 1 point fewer today · effect set with the AI"),
     ).toBeInTheDocument();
     expect(screen.getByText("No effect on the boards")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(2);
+    // Only drafts still wait; the applied event has no buttons.
+    expect(screen.getAllByRole("button", { name: /^Apply / })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Apply Sick testers" })).not.toBeInTheDocument();
+  });
+
+  it("lists the scenario events and triggers one for every team still playing", async () => {
+    const onChange = vi.fn();
+    vi.mocked(api.createEvent).mockResolvedValue(event({ status: "applied" }));
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running onChange={onChange} />);
+
+    expect(await screen.findByText("Marketing push")).toBeInTheDocument();
+    expect(
+      screen.getByText("Blocks the top Development card until 3 points are spent"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "All teams" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Marketing push" }));
+
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", { library_code: "marketing_push" }),
+    );
+    expect(
+      await screen.findByText("Marketing push applied to every team still playing"),
+    ).toBeInTheDocument();
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it("triggers a scenario event for the chosen teams only, never a finished one", async () => {
+    vi.mocked(api.createEvent).mockResolvedValue(event({ status: "applied" }));
+    renderPanel();
+    await screen.findByText("Marketing push");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "All teams" }));
+    expect(screen.getByRole("checkbox", { name: "Owls (finished)" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Owls (finished)" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rockets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Integration error" }));
+
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", {
+        library_code: "integration_error",
+        team_ids: ["t2"],
+      }),
+    );
+  });
+
+  it("asks for a team before an event can hit nobody", async () => {
+    renderPanel();
+    await screen.findByText("Marketing push");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "All teams" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rockets" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Comets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Trigger Marketing push" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one team");
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
+  it("shows the library without Trigger buttons before the game runs", async () => {
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running={false} />);
+
+    expect(await screen.findByText("Marketing push")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Trigger/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "All teams" })).not.toBeInTheDocument();
   });
 
   it("shows only the fields of the chosen effect", async () => {
     renderPanel();
-    await screen.findByText("Events appear here on their day.");
+    await screen.findByText(EMPTY_LOG);
 
     expect(screen.getByLabelText("Effect")).toHaveValue("none");
     expect(screen.queryByLabelText("Stage")).not.toBeInTheDocument();
@@ -202,8 +412,8 @@ describe("EventsPanel", () => {
 
   it("adds an own event with its effect", async () => {
     const onChange = vi.fn();
-    render(<EventsPanel sessionId="s1" running currentDay={3} onChange={onChange} />);
-    await screen.findByText("Events appear here on their day.");
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running onChange={onChange} />);
+    await screen.findByText(EMPTY_LOG);
 
     typeEvent("No testers", "The testers are at a conference.");
     chooseEffect("skip_roll");
@@ -226,9 +436,26 @@ describe("EventsPanel", () => {
     expect(onChange).toHaveBeenCalled();
   });
 
+  it("sends an own event to the chosen teams", async () => {
+    renderPanel();
+    await screen.findByText(EMPTY_LOG);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "All teams" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Comets" }));
+    typeEvent("Coffee", "The coffee machine is broken.");
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith(
+        "s1",
+        expect.objectContaining({ title: "Coffee", team_ids: ["t1"] }),
+      ),
+    );
+  });
+
   it("checks the parameters before sending them", async () => {
     renderPanel();
-    await screen.findByText("Events appear here on their day.");
+    await screen.findByText(EMPTY_LOG);
     typeEvent("Fast testers", "A new tool.");
 
     chooseEffect("roll_modifier");
@@ -252,7 +479,7 @@ describe("EventsPanel", () => {
       new ApiError(409, "conflict", "The game is not running"),
     );
     renderPanel();
-    await screen.findByText("Events appear here on their day.");
+    await screen.findByText(EMPTY_LOG);
     typeEvent("Outage", "The server is down.");
     chooseEffect("block_top_card");
     fireEvent.click(screen.getByRole("button", { name: "Add event" }));
@@ -262,12 +489,7 @@ describe("EventsPanel", () => {
   });
 
   it("lets the AI set the effect from the typed text and adds it after the review", async () => {
-    vi.mocked(api.assistantStatus).mockResolvedValue({
-      enabled: true,
-      chat_model: "claude-sonnet-5-5",
-      fast_model: "claude-haiku-5-5",
-      tools: [],
-    });
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
     renderPanel({ aiFreeText: true });
     const button = await screen.findByRole("button", { name: "Let the AI set the effect" });
     expect(button).toBeDisabled();
@@ -303,13 +525,99 @@ describe("EventsPanel", () => {
     );
   });
 
-  it("shows the AI's refusal in the server's words", async () => {
-    vi.mocked(api.assistantStatus).mockResolvedValue({
-      enabled: true,
-      chat_model: "claude-sonnet-5-5",
-      fast_model: "claude-haiku-5-5",
-      tools: [],
+  it("lets the AI propose a scenario event for the chosen teams and triggers it (US-24)", async () => {
+    const onChange = vi.fn();
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.createEvent).mockResolvedValue(event({ status: "applied" }));
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running aiFreeText onChange={onChange} />);
+
+    fireEvent.change(await screen.findByLabelText("Your wish (optional)"), {
+      target: { value: "about focus" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Propose an event" }));
+
+    expect(await screen.findByText("Rockets: ID-104")).toBeInTheDocument();
+    expect(screen.getByText("Comets: no card")).toBeInTheDocument();
+    expect(screen.getByText("Why: Development is the busiest column.")).toBeInTheDocument();
+    expect(api.proposeEvent).toHaveBeenCalledWith("s1", "about focus", undefined);
+    // A scenario event keeps its own text: nothing to edit.
+    expect(screen.queryByLabelText("Proposed title")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Trigger the proposed event" }));
+
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", {
+        library_code: "integration_error",
+        team_ids: ["t1", "t2"],
+      }),
+    );
+    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d7", { approve: true });
+    expect(await screen.findByText("Triggered: the event is in the list below.")).toBeVisible();
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it("triggers an own event the AI proposed with the edited wording", async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.proposeEvent).mockResolvedValue(
+      proposal({
+        kind: "own",
+        library_code: null,
+        title: "Sick testers",
+        description: "Half of the testers are ill.",
+        effect: "roll_modifier",
+        stage: "testing",
+        points: -1,
+        team_ids: ["t2"],
+      }),
+    );
+    vi.mocked(api.createEvent).mockResolvedValue(event({ status: "applied" }));
+    renderPanel({ aiFreeText: false });
+
+    // Without the opt-in the wish cannot be typed and is not sent.
+    expect(await screen.findByLabelText("Your wish (optional)")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "All teams" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rockets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Propose an event" }));
+    await waitFor(() => expect(api.proposeEvent).toHaveBeenCalledWith("s1", "", ["t2"]));
+
+    const title = await screen.findByLabelText("Proposed title");
+    fireEvent.change(title, { target: { value: "Ill testers" } });
+    fireEvent.click(screen.getByRole("button", { name: "Trigger the proposed event" }));
+
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", {
+        title: "Ill testers",
+        description: "Half of the testers are ill.",
+        effect: "roll_modifier",
+        stage: "testing",
+        amount: null,
+        points: -1,
+        from_ai: true,
+        team_ids: ["t2"],
+      }),
+    );
+    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d7", {
+      approve: true,
+      title: "Ill testers",
+      description: "Half of the testers are ill.",
+    });
+  });
+
+  it("drops the AI's proposal without changing the game", async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.reviewDraft).mockResolvedValue(reviewed("rejected"));
+    renderPanel({ aiFreeText: true });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Propose an event" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Drop it" }));
+
+    expect(await screen.findByText("Dropped: nothing changed.")).toBeVisible();
+    expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d7", { approve: false });
+    expect(api.createEvent).not.toHaveBeenCalled();
+  });
+
+  it("shows the AI's refusal in the server's words", async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
     vi.mocked(api.eventEffect).mockRejectedValue(
       new ApiError(
         422,
@@ -329,12 +637,7 @@ describe("EventsPanel", () => {
   });
 
   it("asks for the AI opt-in before the event text can go to the AI", async () => {
-    vi.mocked(api.assistantStatus).mockResolvedValue({
-      enabled: true,
-      chat_model: "claude-sonnet-5-5",
-      fast_model: "claude-haiku-5-5",
-      tools: [],
-    });
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
     renderPanel({ aiFreeText: false });
     const button = await screen.findByRole("button", { name: "Let the AI set the effect" });
     typeEvent("Outage", "The server is down.");
@@ -348,10 +651,11 @@ describe("EventsPanel", () => {
 
   it("offers no AI button when the assistant is off on the server", async () => {
     renderPanel({ aiFreeText: true });
-    await screen.findByText("Events appear here on their day.");
+    await screen.findByText(EMPTY_LOG);
     await waitFor(() => expect(api.assistantStatus).toHaveBeenCalled());
 
     expect(screen.queryByRole("button", { name: "Let the AI set the effect" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Propose an event" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add event" })).toBeEnabled();
   });
 });

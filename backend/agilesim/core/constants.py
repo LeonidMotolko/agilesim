@@ -20,14 +20,25 @@ WORK_STAGES = (STAGE_ANALYSIS, STAGE_DEVELOPMENT, STAGE_TESTING)
 # Game rules of Startup Flow.
 DICE_MIN = 1
 DICE_MAX = 6
+# The default number of days (a session chooses 1 to 30, 0017) and the classic end of Round 1;
+# since 0017 Round 2 of a team starts on its day when the WIP limits were first switched on.
 GAME_DAYS = 8
-FIRST_ROUND_LAST_DAY = 4  # days 1-4 are played without WIP limits
+MIN_GAME_DAYS = 1
+MAX_GAME_DAYS = 30
+FIRST_ROUND_LAST_DAY = 4  # days 1-4 are played without WIP limits in the classic schedule
 DAY_ONE_PULL = 5  # the five most valuable cards are pulled on day 1
 BLOCK_RELEASE_POINTS = 3  # full Development points that remove a BLOCKED marker
 HELP_DIVISOR = 2  # help from another stage counts half, rounded down
 # A Development roll of 6 counts as 7 after refactoring (US-14), so one spend can be 7 points.
 SPEND_MAX = DICE_MAX + 1
 ROLLS_PER_DAY = 3  # every team rolls the Analysis, Development and Testing die once a day
+
+# Cards the facilitator writes (0017).
+CARD_NUMBER_START = 101  # card numbers of the scenario start at ID-101
+CARD_VALUE_MAX = 1000
+CARD_WORK_MAX = 12  # squares of one stage
+CARD_TITLE_MAX = 120
+CARDS_BULK_MAX = 50
 
 # Limits of input fields.
 MIN_PASSWORD_LENGTH = 10

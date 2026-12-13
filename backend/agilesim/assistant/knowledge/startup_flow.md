@@ -5,24 +5,30 @@ section must make sense on its own.
 
 ## Goal of the game
 
-Startup Flow is a Kanban simulation played by teams. Each team builds a startup product: the backlog holds feature cards with a money value. A card earns its value
-when it reaches Done. The game lasts 8 days. The team that earns the most money ranks first;
-the results table also shows the average Lead Time of the finished cards (shorter is better), but
-it does not change the rank.
+Startup Flow is a Kanban simulation played by teams. Each team builds a startup product: the
+backlog holds feature cards with a money value. A card earns its value when it reaches Done. The
+facilitator chooses the number of days when she creates the session (1 to 30, 8 by default) and
+can change it in the lobby. The team that earns the most money ranks first; the results table
+also shows the average Lead Time of the finished cards (shorter is better), but it does not
+change the rank.
 
 ## Board and stages
 
 The board has five columns from left to right: Backlog, Analysis, Development, Testing, Done.
-Analysis, Development and Testing are work stages. Every card shows how many squares of work it
-needs in each work stage. A card can leave a work stage only when all its squares of that stage
-are crossed out; it then shows the label Ready. Cards move forward only, one column at a time.
+Analysis, Development and Testing are work stages, and each of them shows two columns: "In
+progress" and "Done". Every card shows how many squares of work it needs in each work stage. A
+card can leave a work stage only when all its squares of that stage are crossed out; it then
+stands in the stage's Done column (the API calls this state ready). Cards move forward only, one
+column at a time. The last column, Done, holds the shipped cards.
 
 ## Day 1 and dealing the cards
 
-At the start every team gets the same backlog cards. Two cards begin on the start board (see
-"Start board"). On day 1 the five most valuable cards still in the backlog are pulled into
-Analysis automatically. Later the team decides itself which backlog cards to pull, and the
-facilitator's events can pull more cards.
+At the start every team gets the same backlog cards: the session's own card list, which the
+facilitator prepared in the lobby (see "Cards of the session"). Two cards begin on the start
+board (see "Start board"). On day 1 the five most valuable cards still in the backlog are pulled
+into Analysis automatically; these cards count as entered before the day, so they can be worked
+on day 1. Later the team decides itself which backlog cards to pull, and the facilitator's
+events can pull more cards.
 
 ## Start board
 
@@ -53,23 +59,33 @@ starting new work.
 A card moves to the next column when the work of its current stage is finished. Moving a card
 from Backlog to Analysis is called pulling; it starts the card's Lead Time. Moving it to Done
 finishes it. The server checks every move and explains a refused move, for example "Stage
-Development is not complete: 2 squares left" or "Next stage is Development".
+Development is not complete: 2 squares left" or "Next stage is Development". A card moves at
+most one step per day (see "One step per day").
+
+## One step per day
+
+The rule is strict: a card that entered a stage today, by a move, a pull or an event (anything
+after the team's day started), gets no points of that stage today and cannot move again today.
+The board marks such a card "entered today" and the refusal says why, for example "ID-104
+entered Testing today: it can take Testing points from day 5". Cards placed at the start of day
+1 (the start board and the five most valuable cards) count as entered before the day, so they
+can be worked on day 1. A card pulled into Analysis on day 3 gets Analysis points from day 4.
 
 ## WIP limits
 
-Days 1 to 4 (Round 1) are played without work-in-progress (WIP) limits. After Retrospective 1
-the facilitator switches the limits on for Round 2 (days 5 to 8): Analysis 2 cards, Development
-3 cards, Testing 2 cards. She can switch them on from day 4; once day 5 has started they stay on
-until the end of the game. The session overview says whether they are on. A card cannot enter a
-stage that already holds as many cards as its limit; cards already over the limit stay, and no
-card can enter that stage until it holds fewer cards than the limit. The emergency card ignores the limits. The facilitator may set
-other limits for a session. WIP limits reduce multitasking, make bottlenecks visible and shorten
-Lead Time.
+The game starts without work-in-progress (WIP) limits. The facilitator can switch the limits
+on and off on any day, usually after a first round and a retrospective: Analysis 2 cards,
+Development 3 cards, Testing 2 cards. The session overview says whether they are on. Round 2 of
+a team starts at the team's day on which the limits were first switched on; without limits the
+game has one round. A card cannot enter a stage that already holds as many cards as its limit;
+cards already over the limit stay, and no card can enter that stage until it holds fewer cards
+than the limit. The emergency card ignores the limits. The facilitator may set other limits for
+a session. WIP limits reduce multitasking, make bottlenecks visible and shorten Lead Time.
 
 ## Blocked cards
 
-The event "Integration error" (day 3) blocks the most valuable card in Development of every
-team. A blocked card cannot receive points for its normal work. To remove the block the team
+The event "Integration error" blocks the most valuable card in Development (in progress or
+done there) of every team it hits. A blocked card cannot receive points for its normal work. To remove the block the team
 spends 3 Development points on it; only Development points can unblock a card. A block from the
 facilitator's own event can hit another stage and name other points: then only points of the
 card's own stage unblock it.
@@ -78,7 +94,7 @@ growing.
 
 ## Emergency card
 
-The event "Critical bug" (day 7) adds an emergency card worth $0 to Analysis of every team. It
+The event "Critical bug" adds an emergency card worth $0 to Analysis of every team it hits. It
 has no Analysis work, so it enters as Ready and can move on at once. It is outside the WIP
 limits. While it is not Done, all dice go to it: points spent on any other card are refused with
 "All dice go to the emergency card", like a production incident in a real team. It earns no
@@ -93,26 +109,27 @@ penalty.
 
 ## Events of the scenario
 
-Events are proposed on their day; the facilitator applies or dismisses each one before closing
-the day: a day cannot be closed while its event is still waiting, unless the facilitator skips
-the event, which dismisses it. An event can be applied only on its own day, because its effect
-was written for that day (for example, pulling cards before the WIP limits of Round 2).
-Day 2 "Marketing push": every team pulls the cards ID-107 and ID-108 into Analysis, and ID-106
-if it is still in the backlog (it is usually pulled on day 1), whatever the load. Day 3 "Integration error": the most valuable card in Development is blocked
-until 3 full Development points are spent on it. Day 4 "Testing pile-up": a warning that many
-cards reach Testing while the team has one Testing die. Day 6 "Technical debt": once the event is
-applied, a team that has rolled its Development die and spent nothing of it may spend the whole
-roll on refactoring (the "Refactor" button): no card gets those points, and every later
-Development roll of that team gives one point more (a 3 counts as 4, a 6 as 7; if the session
-caps the bonus, a 6 stays 6). Day 7 "Critical bug": the emergency card enters. The facilitator
-can also add own events with an effect (see "Own events with an effect"). The AI assistant does
-not create events: it words the scheduled event of the day, whose effect stays the scenario's.
+The scenario's events are a library with no fixed days: the facilitator triggers any of them
+whenever she wants, for the teams she chooses (all teams still playing by default). An event
+applies at once to each chosen team's current day. There is no event waiting for a decision and
+nothing locks the game: the teams keep playing.
+"Marketing push": the team pulls the cards ID-107 and ID-108 into Analysis, and ID-106 if it is
+still in the backlog, whatever the load; the pulled cards count as entered today. "Integration
+error": the most valuable card in Development is blocked until 3 full Development points are
+spent on it. "Testing pile-up": a warning that many cards reach Testing while the team has one
+Testing die. "Technical debt": on that team day a team that has rolled its Development die and
+spent nothing of it may spend the whole roll on refactoring (the "Refactor" button): no card gets
+those points, and every later Development roll of that team gives one point more (a 3 counts as
+4, a 6 as 7; if the session caps the bonus, a 6 stays 6). "Critical bug": the emergency card
+enters. The facilitator can also trigger own events with an effect (see "Own events with an
+effect"). The AI assistant does not trigger events: its "Propose an event" button suggests one
+library event or an own event for chosen teams, and the facilitator applies or drops it.
 
 ## Own events with an effect
 
-Besides the scenario's events the facilitator can add an event of her own for the current day in
-"Add your own event" and choose what it does; the server enforces it once she applies it, for
-every team. Block cards: the most valuable cards of a chosen stage, in progress or ready (1 to 3 cards), are
+Besides the scenario's events the facilitator can add an event of her own in "Add your own
+event" and choose what it does; the server enforces it at once on the current day of every team
+she chose (all teams still playing by default). Block cards: the most valuable cards of a chosen stage, in progress or ready (1 to 3 cards), are
 blocked until 1 to 6 points of that stage are spent on each. No roll for a stage: that die cannot
 be rolled for the rest of the day ("No Testing roll today"). Change a roll: every roll of a stage
 gives 1 to 3 points more or fewer that day, never below 0. Pull cards: the 1 to 5 most valuable
@@ -121,12 +138,29 @@ what it does, and the players' board lists today's dice rules. With the opt-in f
 "Let the AI set the effect" turns her text into one of these effects; she checks the fields
 before she adds the event.
 
-## Event of the day comes before the dice
+## Each team plays at its own pace
 
-On a day with a scheduled event the facilitator decides the event first: she applies or
-dismisses it. Until then the players wait: rolling, spending, moving and refactoring are refused
-with "Wait for the facilitator to decide the event of the day". This way every team plays the
-day with the event's effect already on the board.
+Every team has its own current day; one team can be on day 5 while another is still on day 3.
+The team's captain closes the team's day (see "Closing a team's day"). An event hits each chosen
+team on that team's current day. The session shows the highest day any team has reached. A team
+that has closed its last day is finished and its board is read-only; the session finishes when
+every team has finished, or when the facilitator ends the game for all teams.
+
+## Captain of a team
+
+The captain closes the team's day. The team chooses its captain by a vote: each member votes for
+one member of the same team and may change the vote; the member with the most votes is the
+captain, and a tie goes to the member who joined first. The facilitator can override the vote
+and set a captain herself, and she can hand the choice back to the vote.
+
+## Closing a team's day
+
+The captain closes the team's day when two conditions are met, and the board lists the unmet
+ones as instructions: every stage die of the team's current day is rolled (a stage whose roll an
+event forbids today is exempt), and at least one point was spent today (any spend: work, help,
+unblock or refactoring). In short: roll all three dice, spend points, then the captain closes the
+day. Points not spent are lost. The facilitator can also close a team's day herself, and she may
+force it past these two conditions. A day that was already closed cannot be closed twice.
 
 ## Metrics: Lead Time and Cycle Time
 
@@ -153,11 +187,11 @@ matters more than starting it.
 
 ## Results and retrospective
 
-After day 8 the facilitator closes the game and the results table shows for every team the cards
-done, the money earned, the average Lead Time and the rank. The retrospective compares the first
-round (days 1-4, no WIP limits) with the second (days 5-8, with limits): typical findings are
-how many cards were in progress at once, where cards waited, and whether the team helped the
-bottleneck.
+When every team has closed its last day (or the facilitator ends the game) the results table
+shows for every team the cards done, the money earned, the average Lead Time and the rank. The
+retrospective compares the first round (before the WIP limits were switched on) with the second
+(with limits): typical findings are how many cards were in progress at once, where cards waited,
+and whether the team helped the bottleneck.
 
 ## Kanban principles behind the game
 
@@ -178,7 +212,8 @@ first.
 ## Facilitator controls: pause, timer and correction
 
 The facilitator can pause the game. While it is paused the players see their boards but cannot
-roll, spend, move or refactor, and the day timer stands still; it goes on when she resumes. The
+roll, spend, move, refactor or close a day, and the day timer stands still; it goes on when she
+resumes. The
 day timer is advisory: it shows the time left and does not end the day by itself. A correction
 puts a card into another column when something went wrong at the table. It needs a comment, is
 written to the log as a manual row with the facilitator's name, and removes a block from the
@@ -187,17 +222,26 @@ be put into a team.
 
 ## Facilitator controls: export, step bar and dashboard
 
-The step bar tells the facilitator what to do next, for example "Day 3: confirm the event",
-"Day 5: switch on the WIP limits", "Day 2: pull cards, then roll the dice", "Close day 4" or
-"Game paused". It shows "Close day N" once every team has rolled its three dice. The dashboard
-shows all teams at once: cards per column with the WIP counters, blocked cards, cards done,
-money and average Lead Time. The log of moves can be exported as XLSX and CSV; the CSV gives
+The step bar tells the facilitator what happens now: the teams roll all three dice, spend
+points, and each captain closes the team's day; it also says when the game is paused or
+finished. The teams panel shows every team's day, whether it has finished, its captain and the
+votes, with "Close day" per team. The dashboard shows all teams at once: cards per column with
+the WIP counters, blocked cards, cards done, money and average Lead Time. The log of moves can be exported as XLSX and CSV; the CSV gives
 times in UTC and names the facilitator for her manual corrections. Boards and the dashboard
 update within about a second.
 
 ## Facilitator tips
 
-Explain the rules in the first day and let teams make mistakes in the first round. Apply events
-on their day so that all teams face the same conditions. In the second round point to the WIP
-counters. For the retrospective, ask the team what they would change before showing the numbers,
+Explain the rules in the first day and let teams make mistakes in the first round. Trigger an
+event for all teams at once when they should face the same conditions, or for one team to
+discuss a specific problem. In the second round point to the WIP counters. For the retrospective, ask the team what they would change before showing the numbers,
 then use the numbers to check their impressions.
+
+## Cards of the session
+
+Every new Startup Flow session has its own copy of the card list. In the lobby the facilitator
+edits it: she adds, edits and removes cards (title, value 0 to 1000, work 0 to 12 squares per
+stage, at least one above 0), or lets the AI write cards from an instruction such as "20 cards
+for a fintech startup, values 10-120" and accepts or drops each proposed card. During the game
+she can write a new card that appears at once on the boards of the teams she chooses (all by
+default), in the backlog or in Analysis; a card put into Analysis counts as entered today.

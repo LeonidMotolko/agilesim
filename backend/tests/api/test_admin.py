@@ -195,6 +195,16 @@ def test_only_a_finished_session_can_be_deleted(
 
     assert deleted.status_code == 204
     assert client.get("/v1/admin/sessions", headers=admin).json() == []
-    for table in ("teams", "participants", "cards", "card_movements", "game_events"):
+    for table in (
+        "teams",
+        "participants",
+        "cards",
+        "card_movements",
+        "game_events",
+        "game_event_teams",
+    ):
         assert db.scalar(sa.text(f"SELECT count(*) FROM {table}")) == 0, table  # noqa: S608
+    # The session's private card list (0017) went with it; the template stays.
+    private = "SELECT count(*) FROM scenarios WHERE owner_session_id IS NOT NULL"
+    assert db.scalar(sa.text(private)) == 0
     assert client.delete(url, headers=admin).status_code == 404

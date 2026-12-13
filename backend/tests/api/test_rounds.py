@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import register_facilitator
-from tests.api.test_game import Game, new_game
+from tests.api.test_game import Game, new_game, roll_all, two_teams
 
 pytestmark = pytest.mark.db
 
@@ -21,30 +21,43 @@ def rounds(client: TestClient, game: Game) -> list[dict]:
     return response.json()
 
 
-def play_day_one(game: Game, dice: list[int]) -> None:
-    """Card 6 reaches Done (value 60); card 5 is left in Development: 14 points spent."""
-    dice.extend([6, 6, 6])
-    for stage in ("analysis", "development", "testing"):
-        game.roll(stage)
+def play_first_days(game: Game, dice: list[int]) -> None:
+    """One step a day: card 6 reaches Done on day 3 (value 60), card 5 waits ready in
+    Development, card 4 ready in Analysis: 14 points spent. The team ends on day 3."""
+    roll_all(game, dice)
     for number in (6, 5, 4):
         game.spend(number, "analysis", 2)
     for number in (6, 5):
         game.move(number, "development")
+    assert game.close_day().status_code == 200
+    roll_all(game, dice)
+    for number in (6, 5):
         game.spend(number, "development", 3)
     game.move(6, "testing")
+    assert game.close_day().status_code == 200
+    roll_all(game, dice)
     game.spend(6, "testing", 2)
-    game.move(6, "done")
+    assert game.move(6, "done").status_code == 200
+
+
+def test_without_wip_limits_the_game_is_one_round(client: TestClient, game: Game, dice: list[int]):
+    play_first_days(game, dice)
+
+    [round_one] = rounds(client, game)
+
+    assert (round_one["number"], round_one["first_day"], round_one["last_day"]) == (1, 1, 8)
+    assert round_one["complete"] is False
+    [alpha] = round_one["teams"]
+    assert (alpha["done_cards"], alpha["money_earned"], alpha["points_spent"]) == (1, 60, 14)
 
 
 def test_retrospective_one_shows_done_stuck_money_and_points(
     client: TestClient, game: Game, dice: list[int]
 ):
-    play_day_one(game, dice)
-
-    [round_one] = rounds(client, game)  # day 1: Round 1 is still being played
-    assert (round_one["number"], round_one["complete"]) == (1, False)
-    for _ in range(4):
-        game.next_day()  # day 5: Round 1 is over, Round 2 begins
+    play_first_days(game, dice)
+    game.next_day()
+    game.next_day()  # day 5
+    assert game.wip_limits().status_code == 200  # Round 2 of the team starts on day 5
 
     first, second = rounds(client, game)
     assert (first["first_day"], first["last_day"], first["complete"]) == (1, 4, True)
@@ -53,7 +66,8 @@ def test_retrospective_one_shows_done_stuck_money_and_points(
     assert (alpha["done_cards"], alpha["money_earned"], alpha["stuck_cards"]) == (1, 60, 1)
     assert alpha["points_spent"] == 14
     assert alpha["roi"] == round(60 / 14, 2)
-    assert (second["number"], second["complete"]) == (2, False)
+    assert (alpha["first_day"], alpha["last_day"], alpha["complete"]) == (1, 4, True)
+    assert (second["number"], second["first_day"], second["complete"]) == (2, 5, False)
     assert second["teams"][0]["done_cards"] == 0
     assert second["teams"][0]["roi"] is None  # no point spent yet
 
@@ -61,15 +75,17 @@ def test_retrospective_one_shows_done_stuck_money_and_points(
 def test_the_final_screen_shows_both_rounds_side_by_side(
     client: TestClient, game: Game, dice: list[int]
 ):
-    play_day_one(game, dice)
-    for _ in range(4):
-        game.next_day()
+    play_first_days(game, dice)
+    game.next_day()
+    game.next_day()  # day 5
+    game.wip_limits()
+    assert game.move(5, "testing").status_code == 200
+    game.next_day()  # day 6
     dice.append(2)
     game.roll("testing")
-    game.move(5, "testing")
     game.spend(5, "testing", 2)
-    game.move(5, "done")  # card 5 is finished in Round 2
-    for _ in range(4):
+    assert game.move(5, "done").status_code == 200  # card 5 is finished in Round 2
+    for _ in range(3):
         game.next_day()  # day 8 closed: the game is over
 
     first, second = rounds(client, game)
@@ -82,8 +98,27 @@ def test_the_final_screen_shows_both_rounds_side_by_side(
     assert (two["points_spent"], two["roi"]) == (2, 25.0)
 
 
+def test_each_team_starts_round_two_on_its_own_day(
+    client: TestClient, db: Session, dice: list[int]
+):
+    alpha, _ = two_teams(client, db)
+    for _ in range(2):
+        alpha.close_day(force=True, headers=alpha.facilitator)  # Alpha: day 3, Beta: day 1
+    assert alpha.wip_limits().status_code == 200
+
+    first, second = rounds(client, alpha)
+
+    assert [t["team_name"] for t in first["teams"]] == ["Alpha"]  # Beta had no day without
+    assert (first["first_day"], first["last_day"], first["complete"]) == (1, 2, True)
+    spans = {t["team_name"]: (t["first_day"], t["last_day"]) for t in second["teams"]}
+    assert spans == {"Alpha": (3, 8), "Beta": (1, 8)}
+    assert (second["first_day"], second["last_day"]) == (1, 8)
+    teams = {t["name"]: t for t in alpha.teams()}
+    assert teams["Alpha"]["current_day"] == 3
+
+
 def test_results_show_money_per_point(client: TestClient, game: Game, dice: list[int]):
-    play_day_one(game, dice)
+    play_first_days(game, dice)
 
     response = client.get(f"/v1/sessions/{game.session_id}/results", headers=game.facilitator)
 

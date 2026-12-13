@@ -12,6 +12,7 @@ from agilesim.api.deps import (
     GameServiceDep,
     StepServiceDep,
 )
+from agilesim.core.errors import GoneError
 from agilesim.schemas.game import (
     BoardOut,
     CardFlowOut,
@@ -45,26 +46,31 @@ def start_game(
     return SessionOut.model_validate(service.start(session_id, facilitator.id))
 
 
-@router.post("/sessions/{session_id}/next-day")
-def next_day(
-    session_id: uuid.UUID,
-    facilitator: CurrentFacilitator,
-    service: GameServiceDep,
-    body: NextDayRequest | None = None,
-) -> SessionOut:
-    """Close the current day; closing the last day finishes the game.
-
-    A waiting event refuses the close with 409, unless ``skip_events`` dismisses it, or
-    ``dismiss_event_ids`` names it (the events the facilitator saw in the dialog).
-    """
-    body = body or NextDayRequest()
-    game = service.next_day(
-        session_id,
-        facilitator.id,
-        skip_events=body.skip_events,
-        dismiss_event_ids=body.dismiss_event_ids,
+@router.post("/sessions/{session_id}/next-day", status_code=410, include_in_schema=False)
+def next_day_gone(session_id: uuid.UUID, facilitator: CurrentFacilitator) -> None:
+    """Gone since every team plays at its own pace (0017)."""
+    raise GoneError(
+        "Each team now closes its own day: POST /v1/teams/{team_id}/next-day "
+        "with the team's expected_day"
     )
-    return SessionOut.model_validate(game)
+
+
+@router.post("/teams/{team_id}/next-day")
+def close_team_day(
+    team_id: uuid.UUID, body: NextDayRequest, caller: CurrentPrincipal, service: GameServiceDep
+) -> BoardOut:
+    """Close the team's day: its captain, or the facilitator (who may ``force`` it past the
+    conditions). After the last day the team has finished; the game ends when every team has.
+    """
+    return service.close_day(team_id, caller.id, caller.role, body)
+
+
+@router.post("/sessions/{session_id}/finish")
+def finish_game(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: GameServiceDep
+) -> SessionOut:
+    """End the game for every team now."""
+    return SessionOut.model_validate(service.finish(session_id, facilitator.id))
 
 
 @router.post("/sessions/{session_id}/wip-limits")
@@ -74,7 +80,8 @@ def set_wip_limits(
     facilitator: CurrentFacilitator,
     service: GameServiceDep,
 ) -> SessionOut:
-    """Switch the WIP limits on after Retrospective 1 (from day 4); they stay on in Round 2."""
+    """Switch the WIP limits on or off on any day; the first switch-on starts Round 2 of every
+    team on its own day."""
     game = service.set_wip_limits(session_id, facilitator.id, enabled=body.enabled)
     return SessionOut.model_validate(game)
 
@@ -146,7 +153,8 @@ def open_help(
 def rounds(
     session_id: uuid.UUID, facilitator: CurrentFacilitator, service: GameServiceDep
 ) -> list[RoundOut]:
-    """Metrics of each started round: Retrospective 1 after day 4, both rounds after day 8."""
+    """Metrics of each started round per team: Round 2 of a team starts on its day when the WIP
+    limits were first switched on."""
     return service.rounds(session_id, facilitator.id)
 
 

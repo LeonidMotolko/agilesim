@@ -1,11 +1,12 @@
-"""Events of a session: listed for everyone in it, applied or dismissed by the facilitator."""
+"""Events of a session: a library the facilitator triggers for chosen teams on any day (0017),
+listed for everyone in the session."""
 
 import uuid
 
 from fastapi import APIRouter, status
 
 from agilesim.api.deps import CurrentFacilitator, CurrentPrincipal, EventServiceDep
-from agilesim.schemas.game import EventCreate, EventOut
+from agilesim.schemas.game import EventCreate, EventOut, LibraryEventOut
 
 router = APIRouter(tags=["events"])
 
@@ -14,8 +15,16 @@ router = APIRouter(tags=["events"])
 def list_events(
     session_id: uuid.UUID, caller: CurrentPrincipal, service: EventServiceDep
 ) -> list[EventOut]:
-    """The events of a session in order of days; the scenario's events appear on their day."""
+    """The events of a session in order of days, with the teams they hit and the team days."""
     return service.list_events(session_id, caller.id, caller.role)
+
+
+@router.get("/sessions/{session_id}/events/library")
+def event_library(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: EventServiceDep
+) -> list[LibraryEventOut]:
+    """The scenario's event cards of the session, which the facilitator triggers on any day."""
+    return service.library(session_id, facilitator.id)
 
 
 @router.post("/sessions/{session_id}/events", status_code=status.HTTP_201_CREATED)
@@ -25,8 +34,9 @@ def create_event(
     facilitator: CurrentFacilitator,
     service: EventServiceDep,
 ) -> EventOut:
-    """Add an event of your own for the current day (it has no mechanical effect)."""
-    return service.create_manual(session_id, facilitator.id, body)
+    """Trigger a library event (``library_code``) or an event of your own: it applies at once to
+    the current day of each chosen team (default: every team still playing)."""
+    return service.trigger(session_id, facilitator.id, body)
 
 
 @router.post("/sessions/{session_id}/events/{event_id}/apply")
@@ -36,7 +46,8 @@ def apply_event(
     facilitator: CurrentFacilitator,
     service: EventServiceDep,
 ) -> EventOut:
-    """Confirm an event and carry out its effect on every team's board."""
+    """Apply an event that still waits (proposed before the library): it hits its teams on each
+    team's current day."""
     return service.apply(session_id, event_id, facilitator.id)
 
 

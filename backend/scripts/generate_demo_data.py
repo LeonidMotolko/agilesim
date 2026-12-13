@@ -363,7 +363,10 @@ def catalogue(work: dict[int, dict[str, int]]) -> list[str]:
     out: list[str] = []
     emit = out.append
     emit("CREATE TEMPORARY TABLE demo_scenario ON COMMIT DROP AS")
-    emit("SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1;")
+    emit(
+        "SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1 "
+        "AND owner_session_id IS NULL;"
+    )
     emit("CREATE TEMPORARY TABLE demo_stage ON COMMIT DROP AS")
     emit("SELECT st.code, st.id")
     emit("  FROM scenario_stages st JOIN demo_scenario s ON s.id = st.scenario_id;")
@@ -494,9 +497,9 @@ def build() -> str:
     )
     emit("  JOIN demo_stage st ON st.code = v.stage;")
     emit("")
-    emit("INSERT INTO teams (id, session_id, name) VALUES")
-    team_rows = [row(team.id, played, team.name) for team in teams]
-    team_rows.append(row(uid("team", "Gamma"), lobby, "Gamma"))
+    emit("INSERT INTO teams (id, session_id, name, current_day, finished_at) VALUES")
+    team_rows = [row(team.id, played, team.name, DAYS, finished) for team in teams]
+    team_rows.append(row(uid("team", "Gamma"), lobby, "Gamma", 0, None))
     emit(",\n".join("  " + line for line in team_rows) + ";")
     emit("")
 
@@ -659,6 +662,11 @@ def build() -> str:
     emit(f"       CAST({quote(START)} AS timestamptz) + (e.day - 1) * interval '7 minutes',")
     emit(f"       CAST({quote(START)} AS timestamptz) + (e.day - 1) * interval '7 minutes'")
     emit("  FROM scenario_events e JOIN demo_scenario s ON s.id = e.scenario_id;")
+    emit("-- Each applied event hit both teams on its day (since 0017 every team has its own day).")
+    emit("INSERT INTO game_event_teams (event_id, team_id, session_id, day)")
+    emit("SELECT e.id, t.id, e.session_id, e.day")
+    emit("  FROM game_events e JOIN teams t ON t.session_id = e.session_id")
+    emit(f" WHERE e.session_id = CAST({quote(played)} AS uuid) AND e.status = 'applied';")
     emit("INSERT INTO game_events (session_id, day, title, description, source, status) VALUES")
     emit(
         "  "

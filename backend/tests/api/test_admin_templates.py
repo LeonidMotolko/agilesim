@@ -127,7 +127,9 @@ def test_an_edit_makes_a_new_version_and_only_new_sessions_use_it(
 
     # Version 1 is stored as it was, with its own stages and work rows.
     versions = db.scalars(
-        sa.select(Scenario).where(Scenario.code == "startup-flow").order_by(Scenario.version)
+        sa.select(Scenario)
+        .where(Scenario.code == "startup-flow", Scenario.owner_session_id.is_(None))
+        .order_by(Scenario.version)
     ).all()
     assert [(s.version, s.name) for s in versions] == [
         (1, versions[0].name),
@@ -172,6 +174,35 @@ def test_an_edit_makes_a_new_version_and_only_new_sessions_use_it(
 
     rows = {row["code"]: row for row in client.get(URL, headers=admin).json()}
     assert (rows["startup-flow"]["version"], rows["startup-flow"]["sessions"]) == (2, 2)
+    # Each session plays on its own copy (0017): of version 1 and of version 2.
+    copies = db.scalars(
+        sa.select(Scenario.version)
+        .where(Scenario.owner_session_id.is_not(None))
+        .order_by(Scenario.version)
+    ).all()
+    assert copies == [1, 2]
+
+
+def test_private_card_lists_are_not_template_versions(
+    client: TestClient, db: Session, admin: dict[str, str], game: Game
+):
+    for name in ("Group 2", "Group 3"):  # two more private copies of version 1
+        created = client.post("/v1/sessions", json={"name": name}, headers=game.facilitator)
+        assert created.status_code == 201, created.text
+
+    listed = {row["code"]: row for row in client.get(URL, headers=admin).json()}
+    saved = edit(client, admin, {"version": 1, "name": "Renamed"})
+
+    assert listed["startup-flow"]["version"] == 1
+    assert listed["startup-flow"]["sessions"] == 3
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["version"] == 2
+    shared = db.scalars(
+        sa.select(Scenario.version).where(
+            Scenario.code == "startup-flow", Scenario.owner_session_id.is_(None)
+        )
+    ).all()
+    assert sorted(shared) == [1, 2]
 
 
 def test_an_edit_without_a_difference_saves_no_version(

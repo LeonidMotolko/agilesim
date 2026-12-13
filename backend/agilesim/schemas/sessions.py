@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agilesim.core.constants import JOIN_CODE_LENGTH
+from agilesim.core.constants import GAME_DAYS, JOIN_CODE_LENGTH, MAX_GAME_DAYS, MIN_GAME_DAYS
 from agilesim.db.enums import (
     CycleTimeDefinition,
     LeadTimeConvention,
@@ -24,6 +24,12 @@ class SessionCreate(BaseModel):
     )
     sprint_count: int = Field(
         default=3, ge=1, le=5, description="LegoScrum only: sprints of the game (2 or 3 usual)"
+    )
+    total_days: int = Field(
+        default=GAME_DAYS,
+        ge=MIN_GAME_DAYS,
+        le=MAX_GAME_DAYS,
+        description="Startup Flow: the number of days every team plays",
     )
     lead_time_convention: LeadTimeConvention = Field(
         default=LeadTimeConvention.DIFFERENCE,
@@ -50,6 +56,12 @@ class SessionCreate(BaseModel):
 
 class SessionSettingsUpdate(BaseModel):
     ai_free_text: bool | None = None
+    total_days: int | None = Field(
+        default=None,
+        ge=MIN_GAME_DAYS,
+        le=MAX_GAME_DAYS,
+        description="The number of days; changeable only in the lobby",
+    )
 
 
 class SessionOut(BaseModel):
@@ -59,7 +71,8 @@ class SessionOut(BaseModel):
     name: str
     join_code: str
     status: SessionStatus
-    current_day: int
+    current_day: int = Field(description="The highest day any team has reached")
+    total_days: int = GAME_DAYS
     wip_limits_enabled: bool
     lead_time_convention: LeadTimeConvention
     cycle_time_definition: CycleTimeDefinition
@@ -95,12 +108,27 @@ class TeamCreate(BaseModel):
     name: DisplayName
 
 
-class TeamOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+class TeamVoteOut(BaseModel):
+    participant_id: uuid.UUID
+    display_name: str
+    votes: int = Field(description="Votes of team members for this member as captain")
 
+
+class TeamOut(BaseModel):
     id: uuid.UUID
     session_id: uuid.UUID
     name: str
+    current_day: int = Field(default=0, description="The team's own day (0 in the lobby)")
+    finished: bool = Field(default=False, description="The team has closed its last day")
+    captain_id: uuid.UUID | None = None
+    captain_name: str | None = None
+    captain_by_facilitator: bool = Field(
+        default=False, description="The facilitator set the captain instead of the vote"
+    )
+    votes: list[TeamVoteOut] = Field(
+        default_factory=list,
+        description="Every member of the team with the votes for them, in the order they joined",
+    )
 
 
 class JoinRequest(BaseModel):

@@ -1,4 +1,4 @@
-"""The game endpoints: start, day control, dice, points, moves, WIP limits and results."""
+"""The game endpoints: start, team days, dice, points, moves, WIP limits and results."""
 
 import uuid
 from dataclasses import dataclass, replace
@@ -70,13 +70,64 @@ class Game:
         body = {"to_stage": to_stage, "request_id": request_id or str(uuid.uuid4())}
         return self.post(f"/v1/teams/{self.team_id}/cards/{self.card(number)['id']}/move", body)
 
-    def next_day(self, *, skip_events: bool = True, dismiss_event_ids: list[str] | None = None):
-        """Close the day; by default waiting events are skipped (dismissed), as in the UI."""
-        body: dict = {"skip_events": skip_events}
-        if dismiss_event_ids is not None:
-            body = {"dismiss_event_ids": dismiss_event_ids}
+    def teams(self) -> list[dict]:
+        url = f"/v1/sessions/{self.session_id}/teams"
+        response = self.client.get(url, headers=self.facilitator)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def session(self) -> dict:
+        url = f"/v1/sessions/{self.session_id}"
+        response = self.client.get(url, headers=self.facilitator)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def close_day(
+        self,
+        *,
+        expected_day: int | None = None,
+        force: bool = False,
+        headers: dict[str, str] | None = None,
+        team_id: str | None = None,
+    ):
+        """Close the day of this team (default: as its player, on the day the board shows)."""
+        team_id = team_id or self.team_id
+        if expected_day is None:
+            day = next(t["current_day"] for t in self.teams() if t["id"] == team_id)
+            expected_day = day
         return self.client.post(
-            f"/v1/sessions/{self.session_id}/next-day", json=body, headers=self.facilitator
+            f"/v1/teams/{team_id}/next-day",
+            json={"expected_day": expected_day, "force": force},
+            headers=headers or self.player,
+        )
+
+    def next_day(self, **_ignored: object):
+        """Close the day of every team still playing, as the facilitator with ``force`` (the
+        shortcut of a test that only needs the next day), and return the session. The first
+        refused close is returned instead (for example once the game is over)."""
+        teams = self.teams()
+        playing = [team for team in teams if not team["finished"]] or teams
+        for team in playing:
+            response = self.client.post(
+                f"/v1/teams/{team['id']}/next-day",
+                json={"expected_day": team["current_day"], "force": True},
+                headers=self.facilitator,
+            )
+            if response.status_code != 200:
+                return response
+        return self.client.get(f"/v1/sessions/{self.session_id}", headers=self.facilitator)
+
+    def trigger(
+        self, library_code: str | None = None, team_ids: list[str] | None = None, **own: object
+    ):
+        """Trigger a library event, or an own event with the fields in ``own``, now."""
+        body: dict = {**own}
+        if library_code is not None:
+            body["library_code"] = library_code
+        if team_ids is not None:
+            body["team_ids"] = team_ids
+        return self.client.post(
+            f"/v1/sessions/{self.session_id}/events", json=body, headers=self.facilitator
         )
 
     def events(self) -> list[dict]:
@@ -86,7 +137,7 @@ class Game:
         return response.json()
 
     def dismiss_events(self) -> None:
-        """Dismiss the events still waiting, so that the players may roll again (Q19)."""
+        """Dismiss the events still waiting (none since events apply at once, 0017)."""
         for event in self.events():
             if event["status"] in ("proposed", "confirmed"):
                 url = f"/v1/sessions/{self.session_id}/events/{event['id']}/dismiss"
@@ -236,16 +287,31 @@ def test_start_needs_a_lobby_session_with_a_team_and_enough_cards(client: TestCl
     assert again.status_code == 409
 
 
-def test_only_the_owner_facilitator_controls_the_days(client: TestClient, game: Game):
+def test_only_the_owner_facilitator_closes_a_team_day(client: TestClient, game: Game):
     other = register_facilitator(client, "other@x.com")
-    response = client.post(f"/v1/sessions/{game.session_id}/next-day", headers=other)
-    assert response.status_code == 403
-    assert game.next_day().json()["current_day"] == 2
+
+    refused = game.close_day(expected_day=1, force=True, headers=other)
+    closed = game.close_day(expected_day=1, force=True, headers=game.facilitator)
+
+    assert refused.status_code == 403
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["day"] == 2
+    assert game.session()["current_day"] == 2
 
 
-def test_players_cannot_start_or_close_days(client: TestClient, game: Game):
-    response = client.post(f"/v1/sessions/{game.session_id}/next-day", headers=game.player)
+def test_players_cannot_start_the_game(client: TestClient, db: Session):
+    game = new_game(client, db, start=False)
+
+    response = client.post(f"/v1/sessions/{game.session_id}/start", headers=game.player)
+
     assert response.status_code == 403
+
+
+def test_the_session_wide_next_day_is_gone(client: TestClient, game: Game):
+    response = client.post(f"/v1/sessions/{game.session_id}/next-day", headers=game.facilitator)
+
+    assert response.status_code == 410
+    assert "/v1/teams/{team_id}/next-day" in response.json()["error"]["message"]
 
 
 def test_the_game_ends_after_day_eight_and_the_limits_stay_off_until_switched_on(game: Game):
@@ -439,21 +505,47 @@ def test_backlog_cards_take_no_points(game: Game, dice: list[int]):
 # --------------------------------------------------------------------------- moves
 
 
-def test_card_walks_through_the_board_one_stage_at_a_time(game: Game, dice: list[int]):
-    dice.extend([6, 6, 6])
+def roll_all(game: Game, dice: list[int], value: int = 6) -> None:
+    """Roll the three dice of the team's day (each gives ``value``)."""
+    dice.extend([value] * 3)
     for stage in ("analysis", "development", "testing"):
-        game.roll(stage)
+        assert game.roll(stage).status_code == 200
+
+
+def play_card_six_to_done(game: Game, dice: list[int]) -> None:
+    """Card 6 takes one step a day: Development on day 1, Testing on day 2, Done on day 3."""
+    roll_all(game, dice)
+    assert game.spend(6, "analysis", 2).status_code == 200
+    assert game.move(6, "development").status_code == 200
+    assert game.close_day().status_code == 200  # Anna, the only member, is the captain
+    roll_all(game, dice)
+    assert game.spend(6, "development", 3).status_code == 200
+    assert game.move(6, "testing").status_code == 200
+    assert game.close_day().status_code == 200
+    roll_all(game, dice)
+    assert game.spend(6, "testing", 2).status_code == 200
+    assert game.move(6, "done").status_code == 200
+
+
+def test_card_walks_through_the_board_one_stage_a_day(game: Game, dice: list[int]):
+    roll_all(game, dice)
     game.spend(6, "analysis", 2)
     moved = game.move(6, "development")
     assert moved.status_code == 200, moved.text
     assert moved.json()["card"]["stage"] == "development"
     assert moved.json()["card"]["state"] == "in_progress"
+    assert moved.json()["card"]["entered_today"] is True
+    assert game.close_day().status_code == 200
+    roll_all(game, dice)
     game.spend(6, "development", 3)
     game.move(6, "testing")
+    assert game.close_day().status_code == 200
+    roll_all(game, dice)
     game.spend(6, "testing", 2)
     done = game.move(6, "done")
     assert done.json()["card"]["stage"] == "done"
     assert done.json()["card"]["state"] is None
+    assert game.board()["day"] == 3
 
 
 def test_move_is_refused_when_work_is_left_or_a_stage_is_skipped(game: Game):
@@ -492,39 +584,32 @@ def test_a_repeated_move_request_is_not_applied_twice(game: Game, dice: list[int
     assert game.card(6)["stage"] == "development"
 
 
-def test_the_facilitator_switches_the_limits_on_from_day_four(client: TestClient, game: Game):
-    for _ in range(2):
-        game.next_day()  # day 3: still Round 1
-    early = game.wip_limits()
-    assert early.status_code == 422
-    assert "Round 2" in early.json()["error"]["message"]
+def test_the_facilitator_switches_the_limits_on_any_day(client: TestClient, game: Game):
     url = f"/v1/sessions/{game.session_id}/wip-limits"
     assert client.post(url, json={"enabled": True}, headers=game.player).status_code == 403
 
-    game.next_day()  # day 4: the end of Round 1
-    switched = game.wip_limits()
-    assert switched.status_code == 200
+    switched = game.wip_limits()  # day 1: allowed since 0017
+    assert switched.status_code == 200, switched.text
     assert switched.json()["wip_limits_enabled"] is True
-    assert switched.json()["wip_switched_on_day"] == 4  # kept for the record (m7)
-    off_again = game.wip_limits(enabled=False).json()  # still Round 1: a change of mind
+    assert switched.json()["wip_switched_on_day"] == 1  # kept for the record (m7)
+    off_again = game.wip_limits(enabled=False).json()  # the same day: a change of mind
     assert (off_again["wip_limits_enabled"], off_again["wip_switched_on_day"]) == (False, None)
 
 
-def test_the_limits_stay_on_in_round_two(game: Game):
+def test_the_limits_go_off_and_on_again_and_keep_the_first_day(game: Game):
     for _ in range(4):
         game.next_day()  # day 5
 
     switched = game.wip_limits()
+    game.next_day()  # day 6
     off = game.wip_limits(enabled=False)
     again = game.wip_limits()
-    game.next_day()  # day 6
-    later = game.wip_limits()
 
     assert switched.json()["wip_switched_on_day"] == 5
-    assert off.status_code == 422
-    assert off.json()["error"]["message"] == "The WIP limits stay on in Round 2"
-    assert again.json()["wip_switched_on_day"] == 5  # switching on twice keeps the first day
-    assert later.json()["wip_switched_on_day"] == 5
+    assert off.status_code == 200, off.text
+    assert off.json()["wip_limits_enabled"] is False
+    assert off.json()["wip_switched_on_day"] == 5  # Round 2 of the team started on day 5
+    assert again.json()["wip_switched_on_day"] == 5  # switching on again keeps the first day
     assert game.board()["wip_limits_enabled"] is True
 
 
@@ -551,63 +636,29 @@ def test_a_move_into_a_free_column_is_allowed_with_limits_on(game: Game, dice: l
     assert moved.status_code == 200, moved.text
 
 
-# --------------------------------------------------------------------------- the event of the day
-
-WAIT = "Wait for the facilitator to decide the event of the day"
+# --------------------------------------------------------------------------- events never wait
 
 
-def test_players_wait_while_the_event_of_the_day_is_undecided(game: Game, dice: list[int]):
-    game.next_day()  # day 2: Marketing push waits (UC-01 step 3, Q19)
-    assert game.board()["event_waiting"] is True
+def test_no_event_waits_on_any_day_and_players_play_on(game: Game, dice: list[int]):
+    game.next_day()  # day 2: the Marketing push of the scenario no longer comes by itself
 
-    for response in (
-        game.roll("analysis"),
-        game.spend(6, "analysis", 1),
-        game.move(6, "development"),
-        game.post(f"/v1/teams/{game.team_id}/refactor", {}),
-    ):
-        assert response.status_code == 409
-        assert response.json()["error"]["message"] == WAIT
-
-    game.dismiss_events()
-    assert game.board()["event_waiting"] is False
+    assert game.events() == []
+    assert "event_waiting" not in game.board()
     dice.append(4)
     assert game.roll("analysis").status_code == 200
 
 
-def test_an_event_of_the_facilitator_does_not_stop_the_dice(game: Game, dice: list[int]):
-    created = game.client.post(
-        f"/v1/sessions/{game.session_id}/events",
-        json={"title": "Fire drill", "description": "Everyone leaves the room for a minute."},
-        headers=game.facilitator,
-    )
+def test_an_event_of_the_facilitator_applies_at_once_and_the_dice_go_on(
+    game: Game, dice: list[int]
+):
+    created = game.trigger(title="Fire drill", description="Everyone leaves the room for a minute.")
     assert created.status_code == 201, created.text
     dice.append(3)
 
-    assert game.board()["event_waiting"] is False  # only scenario events are waited for
+    assert created.json()["status"] == "applied"
+    assert created.json()["team_ids"] == [game.team_id]
+    assert created.json()["team_days"] == {game.team_id: 1}
     assert game.roll("analysis").status_code == 200
-
-
-def test_closing_the_day_dismisses_only_the_events_the_facilitator_saw(game: Game):
-    game.next_day()  # day 2: Marketing push waits
-    [marketing] = game.events()
-    fire_drill = game.client.post(
-        f"/v1/sessions/{game.session_id}/events",
-        json={"title": "Fire drill", "description": "Everyone leaves the room for a minute."},
-        headers=game.facilitator,
-    ).json()  # appeared while the facilitator had the closing dialog open
-
-    refused = game.next_day(dismiss_event_ids=[marketing["id"], str(uuid.uuid4())])
-    closed = game.next_day(dismiss_event_ids=[marketing["id"], fire_drill["id"]])
-
-    assert refused.status_code == 409
-    message = refused.json()["error"]["message"]
-    assert '"Fire drill"' in message
-    assert "Marketing push" not in message
-    assert closed.status_code == 200, closed.text
-    assert closed.json()["current_day"] == 3
-    statuses = {e["title"]: e["status"] for e in game.events() if e["day"] == 2}
-    assert statuses == {"Marketing push": "dismissed", "Fire drill": "dismissed"}
 
 
 # --------------------------------------------------------------------------- reading
@@ -627,15 +678,7 @@ def test_board_is_private_to_the_team_and_its_facilitator(client: TestClient, ga
 def test_results_and_flow_report_money_and_lead_time(
     client: TestClient, game: Game, dice: list[int]
 ):
-    dice.extend([6, 6, 6])
-    for stage in ("analysis", "development", "testing"):
-        game.roll(stage)
-    game.spend(6, "analysis", 2)
-    game.move(6, "development")
-    game.spend(6, "development", 3)
-    game.move(6, "testing")
-    game.spend(6, "testing", 2)
-    game.move(6, "done")
+    play_card_six_to_done(game, dice)
 
     results = client.get(f"/v1/sessions/{game.session_id}/results", headers=game.facilitator)
     assert results.status_code == 200
@@ -643,14 +686,14 @@ def test_results_and_flow_report_money_and_lead_time(
     assert row["team_name"] == "Alpha"
     assert row["done_cards"] == 1
     assert float(row["money_earned"]) == 60.0
-    assert float(row["avg_lead_time_days"]) == 0.0  # pulled and finished on day 1: 1 - 1
-    assert float(row["avg_cycle_time_days"]) == 0.0
+    assert float(row["avg_lead_time_days"]) == 2.0  # pulled on day 1, Done on day 3: 3 - 1
+    assert float(row["avg_cycle_time_days"]) == 2.0  # it never waited a whole day ready
     assert row["money_rank"] == 1
 
     flow = client.get(f"/v1/teams/{game.team_id}/flow", headers=game.player).json()
     done = next(c for c in flow if c["card_number"] == 6)
-    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 1, 0)
-    assert done["cycle_time_days"] == 0
+    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 3, 2)
+    assert done["cycle_time_days"] == 2
     waiting = next(c for c in flow if c["card_number"] == 1)
     assert waiting["pulled_day"] is None
     assert waiting["lead_time_days"] is None

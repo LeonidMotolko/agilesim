@@ -63,9 +63,11 @@ def register(page: Page, email: str, name: str = "Test Facilitator") -> None:
     expect(page.get_by_role("heading", name="Your sessions")).to_be_visible()
 
 
-def create_session(page: Page, name: str) -> None:
-    """Create a game session on the sessions page and open it."""
+def create_session(page: Page, name: str, days: int | None = None) -> None:
+    """Create a game session on the sessions page (8 days unless ``days``) and open it."""
     page.get_by_label("New session name").fill(name)
+    if days is not None:
+        page.get_by_label("Days", exact=True).fill(str(days))
     page.get_by_role("button", name="Create session").click()
     page.get_by_role("link", name=name).click()
     expect(page.get_by_role("heading", name=name)).to_be_visible()
@@ -93,6 +95,43 @@ def join_game(page: Page, code: str, team: str, player: str) -> None:
     page.get_by_label("I agree that my game actions are recorded").check()
     page.get_by_role("button", name="Join", exact=True).click()
     expect(page.get_by_role("heading", name="Your board")).to_be_visible()
+
+
+def vote_captain(player: Page, member: str) -> None:
+    """The player votes for a member of her team as captain ("Ann (you): 0 votes" for herself)."""
+    votes = player.get_by_role("group", name="Vote for your captain")
+    votes.get_by_role("radio", name=re.compile(rf"^{re.escape(member)}( \(you\))?: ")).check()
+    player.get_by_role("button", name="Vote", exact=True).click()
+
+
+def roll_all_dice(player: Page) -> int:
+    """Roll the three dice of the day; returns the face of the Analysis die."""
+    rolled = 0
+    for stage in ("Analysis", "Development", "Testing"):
+        player.get_by_role("button", name=f"Roll the {stage} die").click()
+        face = player.get_by_role("img", name=re.compile(rf"^{stage} die shows [1-6]$"))
+        expect(face).to_be_visible(timeout=SLOW)
+        if stage == "Analysis":
+            rolled = int((face.get_attribute("aria-label") or "").rsplit(" ", 1)[1])
+    return rolled
+
+
+def spend_an_analysis_point(player: Page, rolled: int) -> None:
+    """Spend one Analysis point on the first card in Analysis."""
+    analysis = player.locator('section[aria-label="Analysis"]')
+    analysis.locator("li.card").first.get_by_role("button", name="Work on it").click()
+    player.get_by_role("radio", name=f"Analysis, {rolled} points left").click()
+    player.get_by_role("button", name="Spend", exact=True).click()
+    expect(player.get_by_role("radio", name=f"Analysis, {rolled - 1} points left")).to_be_visible()
+
+
+def force_close_day(page: Page, team: str, day: int) -> None:
+    """The facilitator closes a team's day although nobody rolled or spent (she is asked first)."""
+    page.get_by_role("button", name=f"Close day {day} for {team}").click()
+    check = page.get_by_role("region", name=f"Before closing day {day} of {team}")
+    expect(check).to_be_focused()
+    check.get_by_role("button", name=f"Close day {day} anyway").click()
+    expect(check).to_have_count(0)
 
 
 @pytest.fixture
