@@ -53,6 +53,7 @@ function boardOf(overrides: Partial<Board> = {}): Board {
     emergency_open: false,
     rules_today: [],
     no_roll_stages: [],
+    my_vote_id: null,
     ...overrides,
   };
 }

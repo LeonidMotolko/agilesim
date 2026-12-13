@@ -1189,5 +1189,34 @@ GRANT ALL PRIVILEGES ON game_event_teams TO app_admin;
 
 UPDATE alembic_version SET version_num='0017' WHERE alembic_version.version_num = '0016';
 
+-- Running upgrade 0017 -> 0018
+
+ALTER TABLE game_sessions ADD COLUMN timer_minutes SMALLINT;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_timer_minutes_range CHECK (timer_minutes BETWEEN 1 AND 240);
+
+ALTER TABLE ai_drafts ADD COLUMN team_day SMALLINT;
+
+ALTER TABLE ai_drafts ADD CONSTRAINT ck_ai_drafts_team_day_range CHECK (team_day BETWEEN 0 AND 30);
+
+CREATE FUNCTION bump_survey_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE teams SET state_version = nextval('state_version_seq')
+     WHERE id = (SELECT team_id FROM participants WHERE id = NEW.participant_id);
+    IF NOT FOUND THEN
+        UPDATE game_sessions SET state_version = nextval('state_version_seq')
+         WHERE id = (SELECT session_id FROM participants WHERE id = NEW.participant_id);
+    END IF;
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER ai_drafts_feedback_team_version AFTER INSERT OR UPDATE OF status, content ON ai_drafts FOR EACH ROW WHEN (NEW.kind = 'retro_feedback' AND NEW.status = 'approved' AND NEW.team_id IS NOT NULL) EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER survey_responses_version AFTER INSERT OR UPDATE ON survey_responses FOR EACH ROW EXECUTE FUNCTION bump_survey_version();
+
+UPDATE alembic_version SET version_num='0018' WHERE alembic_version.version_num = '0017';
+
 COMMIT;
 

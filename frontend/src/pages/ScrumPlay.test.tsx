@@ -1,4 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
@@ -26,6 +28,14 @@ const STATE = scrumState({
   ],
 });
 
+function withRouter(page: ReactNode) {
+  return (
+    <MemoryRouter initialEntries={["/play"]}>
+      <AuthProvider>{page}</AuthProvider>
+    </MemoryRouter>
+  );
+}
+
 describe("ScrumPlay", () => {
   beforeEach(() => {
     vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
@@ -50,15 +60,15 @@ describe("ScrumPlay", () => {
 
   it("shows the phase, the timer, the team's sprint and the whiteboard link", async () => {
     render(
-      <AuthProvider>
+      withRouter(
         <ScrumPlay
           sessionId="s1"
           teamId="t1"
           playerName="Anna"
           rejoinToken={null}
           survey={() => <p>Survey here</p>}
-        />
-      </AuthProvider>,
+        />,
+      ),
     );
 
     expect(await screen.findByRole("heading", { name: "Your sprint" })).toBeInTheDocument();
@@ -68,12 +78,18 @@ describe("ScrumPlay", () => {
     expect(screen.getByRole("heading", { name: "Sprint 1 backlog" })).toBeInTheDocument();
     expect(screen.getByText("1 of 4 items, 3 points · Sprinting")).toBeInTheDocument();
     expect(screen.getByText("Not reviewed")).toBeInTheDocument();
-    expect(screen.getByRole("rowheader", { name: "Bridge" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open the team whiteboard" })).toHaveAttribute(
       "href",
       "https://miro.com/board",
     );
-    expect(screen.getByText("Survey here")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sprint" })).toHaveAttribute("aria-current", "page");
+
+    // The product backlog and the survey have their own sections.
+    fireEvent.click(screen.getByRole("link", { name: "Backlog" }));
+    expect(await screen.findByRole("rowheader", { name: "Bridge" })).toBeInTheDocument();
+    expect(screen.getByRole("timer")).toHaveTextContent(/Time left (5:00|4:59)/);
+    fireEvent.click(screen.getByRole("link", { name: "Survey" }));
+    expect(await screen.findByText("Survey here")).toBeInTheDocument();
     expect(api.scrumState).toHaveBeenCalledWith("s1", expect.anything());
   });
 
@@ -86,9 +102,7 @@ describe("ScrumPlay", () => {
       ],
     });
     render(
-      <AuthProvider>
-        <ScrumPlay sessionId="s1" teamId="t1" playerName="Anna" rejoinToken={null} />
-      </AuthProvider>,
+      withRouter(<ScrumPlay sessionId="s1" teamId="t1" playerName="Anna" rejoinToken={null} />),
     );
 
     expect(await screen.findByRole("link", { name: "Open the team whiteboard" })).toHaveAttribute(

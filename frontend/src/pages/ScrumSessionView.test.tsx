@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
@@ -38,8 +39,12 @@ const LOBBY = scrumState({
   timer_seconds_left: null,
 });
 
-function renderView(onSessionChanged = vi.fn()) {
-  render(<ScrumSessionView game={GAME} version="1.0" onSessionChanged={onSessionChanged} />);
+function renderView(onSessionChanged = vi.fn(), path = "/sessions/s1") {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <ScrumSessionView game={GAME} version="1.0" onSessionChanged={onSessionChanged} />
+    </MemoryRouter>,
+  );
   return onSessionChanged;
 }
 
@@ -85,10 +90,12 @@ describe("ScrumSessionView", () => {
     );
     renderView();
 
-    const next = await screen.findByRole("button", { name: "Next phase: Sprinting" });
-    expect(screen.getByRole("heading", { name: "Sprint 1 backlogs" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Product backlog" })).toBeInTheDocument();
-    fireEvent.click(next);
+    fireEvent.click(await screen.findByRole("link", { name: "Sprint" }));
+    expect(await screen.findByRole("heading", { name: "Sprint 1 backlogs" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Backlog" }));
+    expect(await screen.findByRole("heading", { name: "Product backlog" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Next phase: Sprinting" }));
 
     expect(await screen.findByText("The game is not running")).toBeInTheDocument();
     expect(api.nextPhase).toHaveBeenCalledWith("s1");
@@ -108,11 +115,29 @@ describe("ScrumSessionView", () => {
         ],
       }),
     );
-    renderView();
+    renderView(vi.fn(), "/sessions/s1?view=sprint");
 
     expect(await screen.findByRole("heading", { name: "Sprint 1 review" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Velocity" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next phase: Retrospective" })).toBeEnabled();
+    // The phase and its timer stay in the status bar of every section.
+    expect(screen.getByRole("region", { name: "Sprint and phase" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+    expect(await screen.findByRole("button", { name: "Next phase: Retrospective" })).toBeEnabled();
+  });
+
+  it("marks the sections that still stop the start", async () => {
+    vi.mocked(api.scrumState).mockResolvedValue({
+      ...LOBBY,
+      teams: [scrumTeam({ capacity: null })],
+    });
+    renderView();
+
+    expect(
+      await screen.findByRole("link", { name: "Teams, 1 team needs a capacity" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Backlog, the product backlog is empty" }),
+    ).toBeInTheDocument();
   });
 
   it("names the missing preconditions", () => {

@@ -348,3 +348,28 @@ def test_phase_lengths_and_velocity_rules():
     assert phase_minutes(SprintPhase.REVIEW, 2, 2) == 5  # two sprints: no long last sprint
     assert velocity([(2, SprintItemStatus.ACCEPTED), (8, SprintItemStatus.REJECTED)]) == 2
     assert velocity([]) == 0
+
+
+def test_the_phase_timer_is_restarted_only_while_the_game_runs(client: TestClient):
+    """A LegoScrum session keeps its timer per phase (0018): no game timer in the lobby."""
+    headers, session, _ = started(client)
+    lobby = client.post(
+        "/v1/sessions",
+        json={"name": "Scrum group 2", "template": "legoscrum", "sprint_count": 2},
+        headers=headers,
+    ).json()
+
+    in_lobby = client.post(
+        f"/v1/sessions/{lobby['id']}/timer", json={"minutes": 5}, headers=headers
+    )
+    restarted = client.post(
+        f"/v1/sessions/{session['id']}/timer", json={"minutes": 5}, headers=headers
+    )
+
+    assert in_lobby.status_code == 409
+    assert (
+        in_lobby.json()["error"]["message"] == "The phase timer starts with each phase of the game"
+    )
+    assert restarted.status_code == 200, restarted.text
+    assert 295 <= restarted.json()["timer_seconds_left"] <= 300
+    assert restarted.json()["timer_minutes"] is None  # a phase timer is not a game timer

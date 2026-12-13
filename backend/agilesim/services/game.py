@@ -10,7 +10,7 @@ import secrets
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -171,7 +171,8 @@ class GameService:
     # ------------------------------------------------------------------ facilitator: game control
 
     def start(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> GameSession:
-        """Deal the cards to every team, pull the first five (day 1) and open the game."""
+        """Deal the cards to every team, pull the first five (day 1) and open the game; a game
+        timer set in the lobby starts now."""
         # Locked: a second start waits here and then sees that the game is running.
         game = self._owned_game(session_id, facilitator_id, lock=True)
         if game.kind == "scrum":
@@ -218,7 +219,11 @@ class GameService:
 
         game.status = SessionStatus.RUNNING
         game.current_day = 1
-        game.started_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        game.started_at = now
+        if game.timer_minutes:
+            # The game timer set in the lobby counts from the start (0018).
+            game.timer_ends_at = now + timedelta(minutes=game.timer_minutes)
         self._session.commit()
         return game
 
@@ -305,7 +310,7 @@ class GameService:
                 team.finished_at = now
         game.status = SessionStatus.FINISHED
         game.finished_at = now
-        game.timer_ends_at = None
+        game.timer_ends_at = None  # the game timer stops; its length stays for the record
         game.paused_at = None  # a finished game is not paused (m4)
 
     def set_paused(
@@ -319,7 +324,7 @@ class GameService:
         if paused and game.paused_at is None:
             game.paused_at = now
         elif not paused and game.paused_at is not None:
-            # The day timer stood still during the pause (m4).
+            # The game timer stood still during the pause (m4).
             if game.timer_ends_at is not None:
                 game.timer_ends_at += now - game.paused_at
             game.paused_at = None
@@ -418,8 +423,11 @@ class GameService:
         layout = self._layout(game)
         day = team.current_day
         entered = self._repo.entered_on_day(team.id, day)
+        totals = self._repo.squares_totals(game.scenario_id)
         cards = [
-            self._card_out(card, scenario_card, layout, entered_today=card.id in entered)
+            self._card_out(
+                card, scenario_card, layout, entered_today=card.id in entered, totals=totals
+            )
             for card, scenario_card in self._repo.cards_with_scenario(team.id)
         ]
         wip = [
@@ -432,7 +440,12 @@ class GameService:
         ]
         rules = self._repo.day_rules(team.id, day)
         dice = self._dice_today(team, game, layout, rules)
-        captain = captaincy(team, self._participants.members(team.id)).captain
+        members = self._participants.members(team.id)
+        captain = captaincy(team, members).captain
+        # The calling player's own captain vote: the vote form hides once it is set.
+        me: Participant | None = None
+        if role == ROLE_PARTICIPANT:
+            me = next((member for member in members if member.id == caller_id), None)
         return BoardOut(
             team_id=team.id,
             day=day,
@@ -441,6 +454,7 @@ class GameService:
             captain_id=captain.id if captain else None,
             captain_name=captain.display_name if captain else None,
             is_captain=role == ROLE_PARTICIPANT and captain is not None and captain.id == caller_id,
+            my_vote_id=me.captain_vote_id if me is not None else None,
             close_day=self.close_status(team, game, layout, rules),
             wip_limits_enabled=game.wip_limits_enabled,
             cards=cards,
@@ -964,8 +978,13 @@ class GameService:
         layout: Layout,
         *,
         entered_today: bool | None = None,
+        totals: dict[uuid.UUID, dict[uuid.UUID, int]] | None = None,
     ) -> CardOut:
+        """``totals``: the work squares of the scenario's cards, read once for a whole board."""
         squares = self._repo.squares_left(card.id)
+        total = (totals or {}).get(scenario_card.id)
+        if total is None:
+            total = self._repo.squares_total(scenario_card.id)
         if entered_today is None:
             team = self._teams.get(card.team_id)
             day = team.current_day if team is not None else 0
@@ -980,6 +999,7 @@ class GameService:
             state=card.stage_state,
             is_blocked=card.is_blocked,
             squares_left={layout.by_id[stage_id].code: left for stage_id, left in squares.items()},
+            squares_total={layout.by_id[stage_id].code: work for stage_id, work in total.items()},
             entered_today=entered_today,
         )
 

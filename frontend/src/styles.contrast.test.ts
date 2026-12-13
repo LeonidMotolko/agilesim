@@ -95,7 +95,25 @@ function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
-function pairs(palette: Palette): [string, string, string][] {
+/**
+ * The text colour of the selected card's cap (feedback of 13 December): white, or dark text on
+ * Testing, in the light theme; the dark ink on every stage in the dark theme (its own rule in
+ * the dark-theme block after the move buttons).
+ */
+function capColour(theme: "light" | "dark", stage: string, palette: Palette): string {
+  if (theme === "dark") {
+    const block = css.slice(css.indexOf("  .card-selected-tag,"));
+    const colour = /color:\s*(#[0-9a-fA-F]{6})/.exec(block)?.[1];
+    if (colour === undefined) {
+      throw new Error("the dark theme no longer sets the colour of .card-selected-tag");
+    }
+    return resolve(colour, palette);
+  }
+  const selector = stage === "testing" ? ".stage-testing .card-selected-tag" : ".card-selected-tag";
+  return ruleColour(selector, "color", palette);
+}
+
+function pairs(palette: Palette, theme: "light" | "dark"): [string, string, string][] {
   const v = (name: string) => resolve(`--${name}`, palette);
   // The blocked card: 12 % --danger over the card surface (styles.css, .card-blocked).
   const stripe = mix(v("danger"), v("surface"), 0.12);
@@ -140,6 +158,36 @@ function pairs(palette: Palette): [string, string, string][] {
     ],
     ["instructions of the day", v("ink"), v("surface-2")],
     ["hint in the card generator", v("muted"), v("surface-2")],
+    // Feedback of 13 December: the sidebar, its badges, the game timer and the board's clarity.
+    ["section in the sidebar", ruleColour(".sections-link", "color", palette), v("surface")],
+    [
+      "open section in the sidebar",
+      ruleColour('.sections-link[aria-current="page"]', "color", palette),
+      ruleColour('.sections-link[aria-current="page"]', "background", palette),
+    ],
+    [
+      "badge of a section",
+      ruleColour(".nav-badge", "color", palette),
+      ruleColour(".nav-badge", "background", palette),
+    ],
+    [
+      "game timer waiting for the start",
+      ruleColour(".game-timer-waiting", "color", palette),
+      ruleColour(".game-timer", "background", palette),
+    ],
+    [
+      "game timer when the time is up",
+      ruleColour(".game-timer-up", "color", palette),
+      ruleColour(".game-timer-up", "background", palette),
+    ],
+    ["work left on a card", ruleColour(".card-progress-text", "color", palette), v("surface")],
+    ["work left on a blocked card", ruleColour(".card-progress-text", "color", palette), stripe],
+    ["stage done on a blocked card", v("ok"), stripe],
+    ...(["analysis", "development", "testing"] as const).map((stage): [string, string, string] => [
+      `Selected cap on a ${stage} card`,
+      capColour(theme, stage, palette),
+      v(stage),
+    ]),
   ];
 }
 
@@ -155,7 +203,7 @@ describe("theme colours (WCAG AA, NFR-07)", () => {
     ["light", light],
     ["dark", dark],
   ] as const) {
-    for (const [name, foreground, background] of pairs(palette)) {
+    for (const [name, foreground, background] of pairs(palette, theme)) {
       it(`${theme}: ${name} reaches 4.5:1`, () => {
         expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
       });

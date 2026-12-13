@@ -25,6 +25,8 @@ DICE_MAX = 6
 GAME_DAYS = 8
 MIN_GAME_DAYS = 1
 MAX_GAME_DAYS = 30
+# The game timer: at most four hours, a long class (0018).
+MAX_TIMER_MINUTES = 240
 FIRST_ROUND_LAST_DAY = 4  # days 1-4 are played without WIP limits in the classic schedule
 DAY_ONE_PULL = 5  # the five most valuable cards are pulled on day 1
 BLOCK_RELEASE_POINTS = 3  # full Development points that remove a BLOCKED marker

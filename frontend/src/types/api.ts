@@ -47,8 +47,13 @@ export interface GameSession {
   cycle_time_definition: CycleTimeDefinition;
   started_at: string | null;
   finished_at: string | null;
-  /** Advisory day timer (Q14): seconds left, 0 when up, null when off. */
+  /**
+   * Startup Flow: the advisory game timer (Q14): seconds left, 0 when up, null when off or when
+   * it waits in the lobby for the start. LegoScrum: the timer of the current phase.
+   */
   timer_seconds_left: number | null;
+  /** Startup Flow: the length of the game timer the facilitator set (0-240), null when off. */
+  timer_minutes: number | null;
   /** Moves, rolls and spends wait (US-06). */
   paused: boolean;
   /** Money lost when the emergency card is still open after the last day (US-13). */
@@ -136,7 +141,10 @@ export interface Card {
   stage: string;
   state: "in_progress" | "ready" | null;
   is_blocked: boolean;
+  /** Work squares still to cross out, by work stage code. */
   squares_left: Record<string, number>;
+  /** The card's work squares, by work stage code (same keys as `squares_left`). */
+  squares_total: Record<string, number>;
   /**
    * The card entered its stage today (moved, pulled or put there by an event after the day
    * started): it gets no points of that stage today and cannot move again today.
@@ -194,6 +202,8 @@ export interface Board {
   rules_today: string[];
   /** Stages whose die cannot be rolled today because of an applied event. */
   no_roll_stages: string[];
+  /** The calling player's captain vote (a participant id); null before a vote or for the facilitator. */
+  my_vote_id: string | null;
 }
 
 export interface MoveResult {
@@ -506,11 +516,23 @@ export interface DraftReview {
   description?: string;
 }
 
-/** Approved retrospective feedback, as the team sees it (US-23). */
+/** Approved retrospective feedback, as the team sees it (US-23); a team's list is newest first. */
 export interface TeamFeedback {
   draft_id: string;
   content: RetroContent;
   approved_at: string | null;
+  /** 1 = the team's first approved feedback, by approval time. */
+  number: number;
+  /** The team's day when the draft was made; null for drafts from before migration 0018. */
+  team_day: number | null;
+  created_at: string;
+}
+
+/** The published feedback of one team (GET /sessions/{id}/feedback, for the facilitator). */
+export interface SessionFeedback {
+  team_id: string;
+  team_name: string;
+  items: TeamFeedback[];
 }
 
 export type DraftStatus = "draft" | "approved" | "rejected";

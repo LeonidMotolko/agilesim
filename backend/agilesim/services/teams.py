@@ -10,6 +10,7 @@ the members as they are now: a captain who left the team or whose data was delet
 a day.
 """
 
+import uuid
 from dataclasses import dataclass
 
 from agilesim.db.models import Participant, Team
@@ -52,11 +53,19 @@ def refresh_captain(team: Team, members: list[Participant]) -> None:
         team.captain_id = captain_id
 
 
-def team_out(team: Team, members: list[Participant], *, public: bool = False) -> TeamOut:
+def team_out(
+    team: Team,
+    members: list[Participant],
+    *,
+    public: bool = False,
+    viewer_id: uuid.UUID | None = None,
+) -> TeamOut:
     """A team with its day, captain and votes; ``public`` leaves out the players' names (the
-    team list a visitor sees with only the join code)."""
+    team list a visitor sees with only the join code). ``viewer_id``: the calling player, whose
+    own vote is returned when they are a member of this team (the vote form hides once set)."""
     current = captaincy(team, members)
     captain = current.captain
+    viewer = next((member for member in members if member.id == viewer_id), None)
     return TeamOut(
         id=team.id,
         session_id=team.session_id,
@@ -72,4 +81,5 @@ def team_out(team: Team, members: list[Participant], *, public: bool = False) ->
             TeamVoteOut(participant_id=member.id, display_name=member.display_name, votes=count)
             for member, count in current.votes
         ],
+        my_vote_id=None if public or viewer is None else viewer.captain_vote_id,
     )

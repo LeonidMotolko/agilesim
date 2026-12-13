@@ -9,6 +9,7 @@ from tests.e2e.conftest import (
     add_team,
     create_session,
     join_code,
+    open_section,
     unique,
 )
 
@@ -71,12 +72,15 @@ def test_starting_the_game_locks_the_teams(page: Page, facilitator: Account) -> 
     add_team(page, "Rockets")
     assert join_code(page)  # the join code is shown while the game is open
 
+    open_section(page, "Overview")
     page.get_by_role("button", name="Start the game").click()
 
     expect(page.locator(".session-head .status")).to_have_text("running")
+    open_section(page, "Teams")
     expect(page.get_by_role("button", name="Close day 1 for Rockets")).to_be_visible()
     expect(page.get_by_label("Team name")).to_have_count(0)
     # The card list is fixed now; a new card goes straight onto the boards.
+    open_section(page, "Cards")
     expect(page.get_by_role("heading", name="Cards", exact=True)).to_have_count(0)
     expect(page.get_by_role("heading", name="Add a card", exact=True)).to_be_visible()
 
@@ -88,6 +92,7 @@ def test_a_session_has_the_number_of_days_chosen_at_creation(
     create_session(page, name, days=5)
 
     expect(page.locator(".session-head").get_by_text("5 days")).to_be_visible()
+    open_section(page, "Settings")
     days = page.get_by_label("Days of the game")
     expect(days).to_have_value("5")
 
@@ -101,6 +106,7 @@ def test_a_session_has_the_number_of_days_chosen_at_creation(
 
 def test_the_facilitator_edits_the_cards_in_the_lobby(page: Page, facilitator: Account) -> None:
     create_session(page, unique("Group"))
+    open_section(page, "Cards")
     cards = page.locator("section.panel").filter(
         has=page.get_by_role("heading", name="Cards", exact=True)
     )
@@ -135,6 +141,7 @@ def test_the_ai_proposes_cards_and_only_the_accepted_ones_are_saved(
 ) -> None:
     # Without an AI key on the server (as in CI) the proposals are the template set.
     create_session(page, unique("Group"))
+    open_section(page, "Cards")
     cards = page.locator("section.panel").filter(
         has=page.get_by_role("heading", name="Cards", exact=True)
     )

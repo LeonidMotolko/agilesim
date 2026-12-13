@@ -14,6 +14,8 @@ export const WORK_STAGES: WorkStage[] = ["analysis", "development", "testing"];
 export const GAME_DAYS = 8;
 export const MIN_DAYS = 1;
 export const MAX_DAYS = 30;
+/** The longest game timer the facilitator can set, in minutes (POST /sessions/{id}/timer). */
+export const MAX_TIMER_MINUTES = 240;
 export const POLL_MS = 3000;
 /** Live updates (US-04, US-21: within 2 s): the version is asked for every second... */
 export const VERSION_POLL_MS = 1000;

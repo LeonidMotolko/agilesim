@@ -6,7 +6,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agilesim.core.constants import GAME_DAYS, JOIN_CODE_LENGTH, MAX_GAME_DAYS, MIN_GAME_DAYS
+from agilesim.core.constants import (
+    GAME_DAYS,
+    JOIN_CODE_LENGTH,
+    MAX_GAME_DAYS,
+    MAX_TIMER_MINUTES,
+    MIN_GAME_DAYS,
+)
 from agilesim.db.enums import (
     CycleTimeDefinition,
     LeadTimeConvention,
@@ -79,7 +85,13 @@ class SessionOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     timer_seconds_left: int | None = Field(
-        default=None, description="Advisory day timer: seconds left, 0 when up, null when off"
+        default=None,
+        description="Advisory game timer: seconds left, 0 when up, null when it does not run "
+        "(also in the lobby, where a set timer waits for the start)",
+    )
+    timer_minutes: int | None = Field(
+        default=None,
+        description="The length of the game timer that was set, in minutes; null: none set",
     )
     paused: bool = Field(default=False, description="Moves, rolls and spends wait (US-06)")
     emergency_penalty: float = 0
@@ -97,7 +109,12 @@ class PauseRequest(BaseModel):
 
 
 class TimerRequest(BaseModel):
-    minutes: int = Field(ge=0, le=60, description="Length of the day timer; 0 stops it")
+    minutes: int = Field(
+        ge=0,
+        le=MAX_TIMER_MINUTES,
+        description="Length of the timer of the whole game; 0 stops it. Set in the lobby it "
+        "starts with the game, set while the game runs it starts now",
+    )
 
 
 class TeamAssignment(BaseModel):
@@ -128,6 +145,11 @@ class TeamOut(BaseModel):
     votes: list[TeamVoteOut] = Field(
         default_factory=list,
         description="Every member of the team with the votes for them, in the order they joined",
+    )
+    my_vote_id: uuid.UUID | None = Field(
+        default=None,
+        description="The member the calling player voted for as captain; null for the "
+        "facilitator, a visitor and a player who has not voted",
     )
 
 

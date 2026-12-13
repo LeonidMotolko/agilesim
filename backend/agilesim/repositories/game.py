@@ -113,6 +113,22 @@ class GameRepository:
         )
         return dict(rows.tuples().all())
 
+    def squares_total(self, scenario_card_id: uuid.UUID) -> dict[uuid.UUID, int]:
+        """The work squares a card needs per stage, as its scenario card defines them."""
+        rows = self._session.execute(
+            sa.select(ScenarioCardWork.stage_id, ScenarioCardWork.squares).where(
+                ScenarioCardWork.scenario_card_id == scenario_card_id
+            )
+        )
+        return dict(rows.tuples().all())
+
+    def squares_totals(self, scenario_id: uuid.UUID) -> dict[uuid.UUID, dict[uuid.UUID, int]]:
+        """``squares_total`` of every card of a scenario at once (one query for a board)."""
+        totals: dict[uuid.UUID, dict[uuid.UUID, int]] = {}
+        for item in self.scenario_work(scenario_id):
+            totals.setdefault(item.scenario_card_id, {})[item.stage_id] = item.squares
+        return totals
+
     def set_squares_left(self, card_id: uuid.UUID, stage_id: uuid.UUID, value: int) -> None:
         work = self._session.get(CardWork, (card_id, stage_id))
         if work is not None:

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { formatSeconds } from "./DayTimer";
+import { formatSeconds } from "./GameTimer";
 
 /** A short tone at zero (US-31). Silent where the browser has no Web Audio or refuses it. */
 export function beep(): void {
@@ -27,7 +27,7 @@ export function beep(): void {
 
 /**
  * The timer of a sprint phase (US-31): counts down from the seconds the server reported at the
- * last poll, like the day timer, so a wrong device clock does not matter. At zero it shows
+ * last poll, like the game timer, so a wrong device clock does not matter. At zero it shows
  * "Time is up", announces it to screen readers and plays a short tone once, when the time runs
  * out while the page is open (not when the page opens on a timer that is already up).
  */
@@ -72,7 +72,7 @@ export function PhaseTimer({
   const up = left === 0;
   return (
     <span className="phase-timer">
-      <span className={`day-timer${up ? " day-timer-up phase-timer-up" : ""}`} role="timer">
+      <span className={`game-timer${up ? " game-timer-up phase-timer-up" : ""}`} role="timer">
         {label} {formatSeconds(left)}
         {paused && !up ? " (paused)" : null}
       </span>

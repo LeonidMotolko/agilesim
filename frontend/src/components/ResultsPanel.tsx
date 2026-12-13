@@ -69,29 +69,15 @@ export const EMERGENCY_COLUMN: Column<TeamResult> = {
   sortValue: (row) => row.penalty,
 };
 
-export function ResultsPanel({
-  sessionId,
-  version,
-}: {
-  sessionId: string;
-  /** The version of the session: the results are fetched again when it changes. */
-  version?: string | null;
-}) {
-  const load = useCallback((signal: AbortSignal) => api.results(sessionId, signal), [sessionId]);
-  const results = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
-  const [query, setQuery] = useState("");
+/** Downloads of the game log (US-18), under Settings since the sidebar (13 December). */
+export function LogExport({ sessionId }: { sessionId: string }) {
   const exporting = useAction();
 
   const exportLog = (kind: "xlsx" | "csv") =>
     void exporting.run(async () => saveFile(await api.exportLog(sessionId, kind)));
 
-  const rows = filterRows(results.data ?? [], query, (row) => row.team_name);
-  const unresolved = (results.data ?? []).filter((row) => row.emergency_unresolved);
-  const columns = unresolved.length > 0 ? [...RESULT_COLUMNS, EMERGENCY_COLUMN] : RESULT_COLUMNS;
-
   return (
-    <section className="panel">
-      <h2>Results</h2>
+    <>
       <div className="export-actions">
         <span>Download the log:</span>
         <button
@@ -112,6 +98,29 @@ export function ResultsPanel({
         </button>
       </div>
       <ErrorBanner error={exporting.error} />
+    </>
+  );
+}
+
+export function ResultsPanel({
+  sessionId,
+  version,
+}: {
+  sessionId: string;
+  /** The version of the session: the results are fetched again when it changes. */
+  version?: string | null;
+}) {
+  const load = useCallback((signal: AbortSignal) => api.results(sessionId, signal), [sessionId]);
+  const results = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey: version });
+  const [query, setQuery] = useState("");
+
+  const rows = filterRows(results.data ?? [], query, (row) => row.team_name);
+  const unresolved = (results.data ?? []).filter((row) => row.emergency_unresolved);
+  const columns = unresolved.length > 0 ? [...RESULT_COLUMNS, EMERGENCY_COLUMN] : RESULT_COLUMNS;
+
+  return (
+    <section className="panel">
+      <h2>Results</h2>
       <FormField
         label="Find a team"
         value={query}

@@ -223,7 +223,15 @@ function contentOf(form: RetroForm): RetroContent {
  * a number wrong) the server fills a template from the metrics. The facilitator edits it and
  * approves it; the team then sees it on its page. Edited numbers are checked again.
  */
-function Retro({ sessionId, teams }: { sessionId: string; teams: Team[] }) {
+function Retro({
+  sessionId,
+  teams,
+  onPublished,
+}: {
+  sessionId: string;
+  teams: Team[];
+  onPublished?: () => void;
+}) {
   const [teamId, setTeamId] = useState("");
   const [draft, setDraft] = useState<RetroDraft | null>(null);
   const [form, setForm] = useState<RetroForm | null>(null);
@@ -251,6 +259,9 @@ function Retro({ sessionId, teams }: { sessionId: string; teams: Team[] }) {
     const result = await action.run(() => api.reviewDraft(sessionId, draft.draft_id, body));
     if (result !== undefined && result.status !== "draft") {
       setReview(result.status);
+      if (result.status === "approved") {
+        onPublished?.();
+      }
     }
   };
 
@@ -399,6 +410,7 @@ export function AssistantPanel({
   teams,
   aiFreeText,
   onSessionChanged,
+  onFeedbackPublished,
 }: {
   sessionId: string;
   status: SessionStatus;
@@ -407,6 +419,8 @@ export function AssistantPanel({
   aiFreeText: boolean;
   /** The session changed (opt-in switched). */
   onSessionChanged: () => void;
+  /** A retrospective draft was approved: the team sees it now (the history reloads). */
+  onFeedbackPublished?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.assistantStatus(signal), []);
   const assistant = useAsync(load);
@@ -425,7 +439,7 @@ export function AssistantPanel({
             retrospective draft is then a template filled from the game data.
           </p>
           {status !== "lobby" && teams.length > 0 ? (
-            <Retro sessionId={sessionId} teams={teams} />
+            <Retro sessionId={sessionId} teams={teams} onPublished={onFeedbackPublished} />
           ) : null}
         </>
       ) : null}
@@ -439,7 +453,7 @@ export function AssistantPanel({
                 <p className="card-meta">The AI proposes events in the Events panel.</p>
               ) : null}
               {status !== "lobby" && teams.length > 0 ? (
-                <Retro sessionId={sessionId} teams={teams} />
+                <Retro sessionId={sessionId} teams={teams} onPublished={onFeedbackPublished} />
               ) : null}
               <p className="card-meta">
                 Drafts are suggestions: you decide what the teams see. Models:{" "}

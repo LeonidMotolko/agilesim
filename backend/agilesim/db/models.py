@@ -252,6 +252,7 @@ class GameSession(Base):
         sa.CheckConstraint("wip_switched_on_day >= 1", name="wip_switched_on_day_positive"),
         sa.CheckConstraint("sprint_count BETWEEN 1 AND 5", name="sprint_count_range"),
         sa.CheckConstraint("total_days BETWEEN 1 AND 30", name="total_days_range"),
+        sa.CheckConstraint("timer_minutes BETWEEN 1 AND 240", name="timer_minutes_range"),
         sa.CheckConstraint("current_sprint >= 1", name="current_sprint_positive"),
         enum_check("sprint_phase", SprintPhase),
         sa.CheckConstraint(
@@ -283,7 +284,8 @@ class GameSession(Base):
     )
     # How often the facilitator opened the help of a game step (US-32, pilot measure; 0009).
     help_opened: Mapped[int] = mapped_column(sa.Integer(), server_default="0")
-    # When the advisory day timer runs out (Q14; 0010); NULL when no timer runs.
+    # When the advisory game timer runs out (Q14; 0010, a timer of the whole game since 0018);
+    # NULL when no timer runs (also in the lobby: a timer set there starts with the game).
     timer_ends_at: Mapped[datetime | None] = mapped_column()
     # When the facilitator paused the game (US-06; 0011); NULL while it runs.
     paused_at: Mapped[datetime | None] = mapped_column()
@@ -304,6 +306,8 @@ class GameSession(Base):
     board_url: Mapped[str | None] = mapped_column(sa.String(500))
     # Number of days of a Startup Flow game, chosen at creation (0017).
     total_days: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="8")
+    # The length of the game timer the facilitator set, in minutes (0018); NULL: none set.
+    timer_minutes: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
     @property
     def paused(self) -> bool:
@@ -316,7 +320,7 @@ class GameSession(Base):
 
     @property
     def timer_seconds_left(self) -> int | None:
-        """Seconds until the day timer runs out (0 once it has), None when no timer runs.
+        """Seconds until the game timer runs out (0 once it has), None when no timer runs.
 
         Sent as a number instead of a time, so a wrong clock on a player's device does not
         change the countdown. While the game is paused the countdown stands still."""
@@ -607,6 +611,7 @@ class AiDraft(Base):
             "status = 'draft' OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)",
             name="reviewed_has_reviewer",
         ),
+        sa.CheckConstraint("team_day BETWEEN 0 AND 30", name="team_day_range"),
         sa.Index("ix_ai_drafts_session_id_kind", "session_id", "kind"),
     )
 
@@ -629,6 +634,8 @@ class AiDraft(Base):
     )
     reviewed_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = created_at()
+    # The team's day when the draft was made (0018): the players read "Feedback 2 · day 8".
+    team_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
 
 
 # --------------------------------------------------------------------------- append-only logs

@@ -5,6 +5,7 @@ import { itemStatus } from "../components/BacklogEditor";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { LoadingState } from "../components/LoadingState";
 import { ScrumPhaseBar } from "../components/ScrumPhaseBar";
+import { SectionLayout, useSection, type SectionItem } from "../components/SectionLayout";
 import { SprintItemStatusBadge } from "../components/SprintReviewPanel";
 import { VelocityPanel } from "../components/VelocityPanel";
 import { SAFETY_POLL_MS, VERSION_POLL_MS } from "../constants";
@@ -33,6 +34,18 @@ export function phaseHint(state: ScrumState): string {
       return "The game has not started yet. Your facilitator writes the product backlog.";
   }
 }
+
+/** The sections of a LegoScrum player's page (the sidebar of 13 December). */
+export const SCRUM_PLAYER_SECTIONS = ["sprint", "velocity", "backlog", "survey", "help"] as const;
+export type ScrumPlayerSection = (typeof SCRUM_PLAYER_SECTIONS)[number];
+
+const SECTION_LABELS: Record<ScrumPlayerSection, string> = {
+  sprint: "Sprint",
+  velocity: "Velocity",
+  backlog: "Backlog",
+  survey: "Survey",
+  help: "Help",
+};
 
 /**
  * A player's page in a LegoScrum session (US-29-31): the sprint and its phase with the countdown,
@@ -66,6 +79,7 @@ export function ScrumPlay({
   // Live updates: the team's version (it includes the session's) every second, data on change.
   const live = useVersion(loadVersion, VERSION_POLL_MS);
   const scrum = useAsync(loadScrum, { pollMs: SAFETY_POLL_MS, refreshKey: live.version });
+  const section = useSection(SCRUM_PLAYER_SECTIONS, "sprint");
 
   // The facilitator moved the player to another team in the lobby (M1): read her record again.
   const forbidden = live.error?.status === 403;
@@ -98,71 +112,73 @@ export function ScrumPlay({
   const finished = state.status === "finished";
   const planned = (team?.items ?? []).reduce((sum, item) => sum + item.story_points, 0);
 
-  return (
-    <div className="play">
-      <aside className="desk" aria-label="Your desk">
-        <header>
-          <h1>Your sprint</h1>
-          <p className="muted">
-            Playing as {playerName}
-            {team !== undefined ? ` in ${team.team_name}` : ""}
+  const items: SectionItem<ScrumPlayerSection>[] = SCRUM_PLAYER_SECTIONS.map((id) => ({
+    id,
+    label: SECTION_LABELS[id],
+  }));
+
+  const top = (
+    <header className="status-bar play-top">
+      <div className="status-bar-title">
+        <h1>Your sprint</h1>
+        <p className="muted">
+          Playing as {playerName}
+          {team !== undefined ? ` in ${team.team_name}` : ""}
+        </p>
+      </div>
+      <ScrumPhaseBar state={state} />
+      <div className="status-bar-alerts" aria-live="polite">
+        {state.paused && !finished ? (
+          <p className="banner banner-warning" role="status">
+            <strong>Game paused.</strong> Your facilitator stopped the timer for a moment.
           </p>
-        </header>
-        <section className="panel" aria-label="Phase">
-          <ScrumPhaseBar state={state} />
-          <p className="hint">{phaseHint(state)}</p>
-        </section>
-        <div aria-live="polite">
-          {state.paused && !finished ? (
-            <p className="banner banner-warning" role="status">
-              <strong>Game paused.</strong> Your facilitator stopped the timer for a moment.
-            </p>
-          ) : null}
-        </div>
-        <BoardLink url={teamBoardUrl(team, state.board_url)} />
-        {survey?.(live.version)}
-        {rejoinToken !== null ? (
-          <details className="rejoin">
-            <summary>My rejoin code</summary>
-            <p>
-              Keep this code to return after closing the page: <code>{rejoinToken}</code>
-            </p>
-          </details>
         ) : null}
-      </aside>
+      </div>
+    </header>
+  );
 
-      <section className="board-area" aria-label="Sprint">
-        <section className="panel" aria-labelledby="my-sprint-title">
-          <h2 id="my-sprint-title">
-            {state.current_sprint === null
-              ? "Your sprint backlog"
-              : `Sprint ${state.current_sprint} backlog`}
-          </h2>
-          {team !== undefined ? (
-            <p className="card-meta">
-              {team.items.length} of {team.capacity ?? "?"} items, {planned} points
-              {state.phase !== null ? ` · ${phaseLabel(state.phase)}` : ""}
-            </p>
-          ) : null}
-          {team === undefined || team.items.length === 0 ? (
-            <p className="muted">No items in your sprint yet.</p>
-          ) : (
-            <ul className="plain-list sprint-items">
-              {team.items.map((item) => (
-                <li key={item.id}>
-                  <span>
-                    {item.title} <span className="points">{item.story_points} pt</span>
-                    {item.note !== null ? <span className="card-meta"> · {item.note}</span> : null}
-                  </span>
-                  <SprintItemStatusBadge status={item.status} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+  return (
+    <SectionLayout items={items} active={section} top={top}>
+      {section === "sprint" ? (
+        <>
+          <section className="panel" aria-labelledby="my-sprint-title">
+            <h2 id="my-sprint-title">
+              {state.current_sprint === null
+                ? "Your sprint backlog"
+                : `Sprint ${state.current_sprint} backlog`}
+            </h2>
+            <p className="hint">{phaseHint(state)}</p>
+            {team !== undefined ? (
+              <p className="card-meta">
+                {team.items.length} of {team.capacity ?? "?"} items, {planned} points
+                {state.phase !== null ? ` · ${phaseLabel(state.phase)}` : ""}
+              </p>
+            ) : null}
+            {team === undefined || team.items.length === 0 ? (
+              <p className="muted">No items in your sprint yet.</p>
+            ) : (
+              <ul className="plain-list sprint-items">
+                {team.items.map((item) => (
+                  <li key={item.id}>
+                    <span>
+                      {item.title} <span className="points">{item.story_points} pt</span>
+                      {item.note !== null ? (
+                        <span className="card-meta"> · {item.note}</span>
+                      ) : null}
+                    </span>
+                    <SprintItemStatusBadge status={item.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <BoardLink url={teamBoardUrl(team, state.board_url)} />
+        </>
+      ) : null}
 
-        <VelocityPanel state={state} />
+      {section === "velocity" ? <VelocityPanel state={state} /> : null}
 
+      {section === "backlog" ? (
         <section className="panel" aria-labelledby="product-backlog-title">
           <h2 id="product-backlog-title">Product backlog</h2>
           {state.backlog.length === 0 ? (
@@ -192,7 +208,39 @@ export function ScrumPlay({
             </div>
           )}
         </section>
-      </section>
-    </div>
+      ) : null}
+
+      {section === "survey" ? survey?.(live.version) : null}
+
+      {section === "help" ? (
+        <section className="panel rules-help" aria-labelledby="scrum-help-title">
+          <h2 id="scrum-help-title">How to play</h2>
+          <ul className="rules-list">
+            <li>
+              Planning: the Product Owner moves the items your team commits to into your sprint.
+            </li>
+            <li>
+              Sprinting: build your sprint items on the team whiteboard before the time is up.
+            </li>
+            <li>
+              Review: the Product Owner accepts or rejects every item; accepted points are your
+              velocity.
+            </li>
+            <li>
+              Retrospective: talk about the sprint with your Scrum Master: what to keep, what to
+              change.
+            </li>
+          </ul>
+          {rejoinToken !== null ? (
+            <details className="rejoin">
+              <summary>My rejoin code</summary>
+              <p>
+                Keep this code to return after closing the page: <code>{rejoinToken}</code>
+              </p>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
+    </SectionLayout>
   );
 }

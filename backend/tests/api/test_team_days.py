@@ -85,6 +85,29 @@ def test_the_first_member_is_captain_until_the_votes_say_otherwise(client: TestC
     assert (bob.board()["is_captain"], anna.board()["is_captain"]) == (True, False)
 
 
+def test_a_player_reads_the_own_vote_so_the_vote_form_can_close(client: TestClient, db: Session):
+    anna, bob = team_of_two(client, db)
+    ids = member_ids(anna)
+    before = anna.board()["my_vote_id"]
+
+    voted = vote(anna, ids["Bob"])
+    after_vote = anna.board()["my_vote_id"]
+    vote(anna, ids["Anna"])  # "Change vote"
+    teams_url = f"/v1/sessions/{anna.session_id}/teams"
+    [as_anna] = client.get(teams_url, headers=anna.player).json()
+    [as_bob] = client.get(teams_url, headers=bob.player).json()
+    as_facilitator = client.get(f"/v1/teams/{anna.team_id}/board", headers=anna.facilitator)
+
+    assert before is None
+    assert voted.json()["my_vote_id"] == ids["Bob"]
+    assert after_vote == ids["Bob"]
+    assert anna.board()["my_vote_id"] == ids["Anna"]
+    assert as_anna["my_vote_id"] == ids["Anna"]
+    assert (bob.board()["my_vote_id"], as_bob["my_vote_id"]) == (None, None)  # Bob has not voted
+    assert as_facilitator.json()["my_vote_id"] is None
+    assert team(anna)["my_vote_id"] is None  # the facilitator's team list
+
+
 def test_a_vote_goes_only_to_a_member_of_the_own_team(client: TestClient, db: Session):
     alpha, beta = two_teams(client, db)
     anna_id = member_ids(alpha)["Anna"]

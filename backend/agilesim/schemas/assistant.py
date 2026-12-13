@@ -200,6 +200,9 @@ class DraftOut(BaseModel):
     status: AiDraftStatus
     created_at: datetime
     reviewed_at: datetime | None
+    team_day: int | None = Field(
+        default=None, description="The team's day when the draft was made; null without a team"
+    )
 
 
 class DraftReview(BaseModel):
@@ -212,8 +215,24 @@ class DraftReview(BaseModel):
 
 
 class FeedbackOut(BaseModel):
-    """Approved retrospective feedback, as the team sees it (US-23)."""
+    """Approved retrospective feedback, as the team sees it (US-23): one labelled block each
+    ("Feedback 2 · day 8 · 14:32")."""
 
     draft_id: uuid.UUID
+    number: int = Field(
+        description="1 for the team's first approved feedback, 2 for the next (by approval time)"
+    )
+    team_day: int | None = Field(
+        description="The team's day when the draft was made; null for drafts made before 0018"
+    )
+    created_at: datetime = Field(description="When the draft was made")
     content: RetroContent
     approved_at: datetime | None
+
+
+class TeamFeedbackOut(BaseModel):
+    """The published feedback of one team, for the facilitator's history (newest first)."""
+
+    team_id: uuid.UUID
+    team_name: str
+    items: list[FeedbackOut]

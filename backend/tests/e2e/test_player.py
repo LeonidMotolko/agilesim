@@ -12,6 +12,7 @@ from tests.e2e.conftest import (
     create_session,
     join_code,
     join_game,
+    open_section,
     unique,
 )
 
@@ -62,14 +63,23 @@ def test_a_player_joins_a_team_and_sees_an_empty_board_before_the_start(
     player = new_player_page()
     join_game(player, code, "Rockets", "Ann")
 
-    expect(player.get_by_text("Playing as Ann")).to_be_visible()
+    # The board opens first; the status bar names the player and her team.
+    expect(player.get_by_text("Playing as Ann in Rockets")).to_be_visible(timeout=SLOW)
     expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_disabled()
-    expect(player.get_by_text("My rejoin code")).to_be_visible()
     # The instructions of a day and the captain vote are there from the lobby on.
     expect(
         player.get_by_text("Roll all three dice, spend points, then your captain closes the day.")
     ).to_be_visible()
+    # The sidebar asks for the vote until the player has voted.
+    open_section(player, "Team")
     expect(player.get_by_role("group", name="Vote for your captain")).to_be_visible()
+    expect(player.get_by_role("link", name="Team, vote for your captain")).to_be_visible()
+    open_section(player, "Help")
+    expect(player.get_by_text("My rejoin code")).to_be_visible()
+    # The open section is in the address, so a reload keeps it.
+    expect(player).to_have_url(re.compile(r"/play\?view=help$"))
+    player.reload()
+    expect(player.get_by_role("heading", name="How to play")).to_be_visible()
 
 
 def test_a_player_cannot_open_the_facilitator_pages(
@@ -106,7 +116,11 @@ def test_the_facilitator_puts_a_waiting_player_into_a_team(
         player.get_by_text("Your facilitator is putting the players into teams.")
     ).to_be_visible()
 
-    expect(page.get_by_text("1 participant has no team")).to_be_visible(timeout=SLOW)
+    # The sidebar marks the Participants section; the section says who has no team.
+    open_section(page, "Participants")
+    expect(page.get_by_role("status").filter(has_text="1 participant has no team")).to_be_visible(
+        timeout=SLOW
+    )
     page.get_by_role("combobox", name="Team of Ben").select_option(label="Rockets")
 
     expect(player.get_by_role("heading", name="Your board")).to_be_visible(timeout=SLOW)
@@ -123,11 +137,13 @@ def test_a_player_answers_the_confidence_question(
 
     player = new_player_page()
     join_game(player, code, "Rockets", "Ann")
+    open_section(player, "Survey")
     expect(player.get_by_role("heading", name="How confident are you in Kanban?")).to_be_visible()
     player.get_by_role("button", name="4 of 5", exact=True).click()
     expect(player.get_by_text("Thank you for your answer.")).to_be_visible()
 
     page.reload()
+    open_section(page, "Participants")
     survey = page.locator("section.panel").filter(
         has=page.get_by_role("heading", name="Confidence survey", exact=True)
     )

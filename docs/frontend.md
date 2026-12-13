@@ -46,7 +46,8 @@ flowchart TD
       Layout --- RequireAuth --- ErrorBoundary --- Toasts
       BoardView --- Dice --- DayStrip --- SortableTable
       TeamsPanel --- ParticipantsPanel --- EventsPanel --- ResultsPanel --- RoundsPanel
-      TeamBoardViewer --- AssistantPanel --- StepBar --- CloseDayCheck --- DayTimer
+      TeamBoardViewer --- AssistantPanel --- StepBar --- CloseDayCheck --- GameTimer
+      SectionLayout["SectionLayout (status bar, sidebar, one section)"] --- FeedbackList["FeedbackList (FeedbackBlocks, FeedbackHistory)"]
       SessionCards["SessionCards (CardsEditor, CardGenerator, AddCardForm)"] --- TeamPicker
       FormField --- ErrorBanner --- LoadingState --- ApiStatus
       ConfirmButton --- CommitSelect
@@ -91,8 +92,8 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
 | `/sessions` | `SessionsPage` | facilitator | List and create game sessions: "Game" chooses Startup Flow (Kanban, with "Days", 1 to 30, default 8, and its settings) or LegoScrum (Scrum, with the number of sprints, 1 to 5, default 3). The list shows "Day N of T" (N: the furthest team) or the sprint |
 | `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions, scenario templates (US-28) |
-| `/sessions/:sessionId` | `SessionPage` | facilitator | Lobby: teams, "Days of the game" (1 to 30), the card list (`CardsEditor`, with "Generate with AI"), start. During the game: pause, WIP switch (any day), "Finish the game" (asks first), day timer, step bar, teams panel (each team's day, captain, votes, "Set captain", "Back to vote", "Close day N" per team with `CloseDayCheck` before a forced close), events panel (library with "Trigger", own event, AI proposal, all with a team picker), "Add a card" (`AddCardForm`), dashboard, AI assistant, rounds, results, live team boards. There is no session-wide "Close day" and no event lock any more. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
-| `/play` | `PlayPage` | player | The team board: "Your team's day" (`CaptainPanel`: instructions, captain, unmet close-day conditions, the captain's "Close day N", the captain vote), dice, spend points, move cards, the events that hit the team today. Each work stage shows "In progress" and "Done" columns. It first reads the session (`GET /sessions/{id}`); in a LegoScrum session it shows `ScrumPlay` (sprint page) instead |
+| `/sessions/:sessionId` | `SessionPage` | facilitator | One section at a time from the sidebar (`?view=`, see [Session sections](#session-sections-feedback-of-13-december)): Overview (day strip, start, pause, WIP switch on any day, "Finish the game" after asking, step bar, the game timer's form), Teams (each team's day, captain, votes, "Set captain", "Back to vote", "Close day N" per team with `CloseDayCheck` before a forced close), Boards (live team boards), Dashboard, Events (library with "Trigger", own event, AI proposal, all with a team picker), Cards (the lobby's `CardsEditor` with "Generate with AI", "Add a card" during the game), Assistant (chat, retrospective drafts, the published feedback per team), Results (results and rounds), Participants (who joined, teams, the confidence survey), Settings ("Days of the game" in the lobby, the session's settings, the log exports). There is no session-wide "Close day" and no event lock any more. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
+| `/play` | `PlayPage` | player | Sections from the sidebar: Board (today's events, dice, spend points, the board: move cards, drag), Team (`CaptainPanel`: instructions, captain, unmet close-day conditions, the captain's "Close day N", the captain vote or "You voted for …"), Feedback (the published feedback blocks), Survey (the confidence question), Help (rules and the rejoin code). The status bar keeps the day, the game timer and the paused and emergency banners in view. Each work stage shows "In progress" and "Done" columns. It first reads the session (`GET /sessions/{id}`); in a LegoScrum session it shows `ScrumPlay` (sprint page) instead |
 | `*` | `NotFoundPage` | public | Unknown address |
 
 `RequireAuth` guards the facilitator and player routes. Without a session it redirects to
@@ -148,14 +149,14 @@ loading state. Requests are cancelled with `AbortController` when the page close
 | `listParticipants`, `assignTeam`, `me` | `GET /sessions/{id}/participants`, `PUT …/participants/{pid}/team` (US-03), `GET /participants/me` (a waiting player learns the team) |
 | `refactor` | `POST /teams/{tid}/refactor` (US-14: the whole Development roll of the technical-debt day; later rolls +1) |
 | `pause`, `correctCard` | `POST /sessions/{id}/pause`, `POST /teams/{tid}/cards/{cid}/correct` (US-06: manual correction with a comment) |
-| `setTimer` | `POST /sessions/{id}/timer` (advisory day timer, Q14; 0 stops it) |
+| `setTimer` | `POST /sessions/{id}/timer` (`minutes` 0-240: the advisory timer of the whole game, Q14; 0 stops it; set in the lobby it starts with the game; LegoScrum: restarts the phase timer while running) |
 | `step`, `openHelp` | `GET /sessions/{id}/step` (the step bar, US-32), `POST …/help` (counts a help opening) |
 | `rounds` | `GET /sessions/{id}/rounds`: Retrospective 1 and both rounds side by side (US-22) |
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
 | `startGame`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/wip-limits` (any day), `GET …/results` |
 | `mySurvey`, `answerSurvey`, `surveyResults`, `exportSurvey` | `GET/POST /participants/me/survey`, `GET /sessions/{id}/survey`, `…/survey.csv` (US-25) |
 | `listEvents`, `eventLibrary`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events` (every event carries `effect_text`, `team_ids` and `team_days`), `GET …/events/library` (the scenario's event cards), `POST …/events` (`library_code`, or an own event: title, text, `effect`, `stage`, `amount`, `points`, `from_ai`; both with `team_ids`, default every team playing; applied at once), `…/events/{id}/apply`, `…/dismiss` (only for a waiting draft) |
-| `board`, `flow`, `teamFeedback` | `GET /teams/{id}/board`, `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback) |
+| `board`, `flow`, `teamFeedback`, `sessionFeedback` | `GET /teams/{id}/board` (cards with `squares_left` and `squares_total`, the player's `my_vote_id`), `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback, newest first, each with `number`, `team_day`, `created_at`), `GET /sessions/{id}/feedback` (the facilitator's history: every team with its `items`) |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend` (`help: true` for help to another stage), `…/cards/{card}/move` |
 | `assistantStatus`, `assistantChat`, `proposeEvent`, `retroDraft`, `reviewDraft` | `GET /assistant/status`, `POST /sessions/{id}/assistant/chat`, `…/event-proposal` (`hint`, `team_ids`: one library or own event, a proposal only), `…/retro`, `…/drafts/{draft}/review` (with the edited text) ([ai-assistant.md](ai-assistant.md)) |
 | `eventEffect` | `POST /sessions/{id}/assistant/event-effect` (`text`): the AI's effect for an own event, a proposal only; needs the opt-in (409 otherwise) |
@@ -198,7 +199,7 @@ flowchart LR
     E -->|switch the WIP limits on or off, any day| E
     E -->|set a captain, back to the vote| E
     E -->|close a team's day, forced after a question| E
-    E -->|pause / resume, timer, correction| E
+    E -->|pause / resume, game timer, correction| E
     E -->|dashboard of all teams, one team's board| E
     E -->|every team after its last day, or Finish the game| F[Game over: results, rounds, export, survey, AI feedback]
 ```
@@ -225,6 +226,7 @@ flowchart LR
     D -->|move a card whose stage work is done: drag or button| D
     D -->|refactor after Technical debt| D
     D -->|captain: Close day N once all dice are rolled and a point is spent| D
+    D -->|Feedback: a block per published feedback| D
     D -->|after the team's last day| E[Read-only board, survey after the game, approved feedback]
 ```
 
@@ -298,6 +300,27 @@ flowchart LR
     H[Facilitator: Close day N] -->|422: asked, then force| G
 ```
 
+## Session sections (feedback of 13 December)
+
+After the supervisor saw a Kanban game on 13 December, the long session pages became pages in
+sections, the day timer became a timer for the whole game, the board shows more clearly what a
+card still needs, the vote form folds away after a vote, and the published feedback has its own
+place. LegoScrum pages use the same sidebar with their own sections and keep their logic.
+
+| Part | What it does |
+| --- | --- |
+| `SectionLayout` | The status bar (`top`), a sidebar `<nav aria-label="Session sections">` of links and the open section. The section is in the address (`?view=teams`, read by `useSection(ids, fallback)`), so reload and Back keep it; an unknown value opens the fallback. The active link has `aria-current="page"`. When another section opens, its first `h1`/`h2` takes the focus (or the section itself when it has none); the first render leaves the focus alone. A badge (`SectionBadge`: a short mark and a sentence) is drawn `aria-hidden` and read as ", 2 events wait for you" after the section's name. Under 900 px the list folds behind a "Sections: <open section>" button (`aria-expanded`); a choice or Escape closes it. `SectionPlaceholder` fills a section that has nothing yet (Boards, Dashboard and Results in the lobby) with a heading and one sentence |
+| Facilitator sections (`SessionPage`) | Overview, Teams, Boards, Dashboard, Events, Cards, Assistant, Results, Participants, Settings. Badges: Events (events that wait for a decision, `waitingEvents()`), Participants (participants without a team). The status bar (`.session-head`): name, status, days, "WIP limits on", "Paused" (an `aria-live` line), the game timer, the join code |
+| Player sections (`PlayPage`) | Board, Team, Feedback, Survey, Help. Badges: Team ("Close" when the captain can close the day, else "Vote" until the player has voted, `teamBadge()`), Feedback (feedback the player has not opened; the newest opened number is kept in `localStorage` per team, and a toast says when one arrives on another section), Survey (a question is open). The status bar: "Your board", "Playing as Ann in Rockets", the day strip, the game timer and the paused, emergency and game-over messages in a live region |
+| LegoScrum sections | Facilitator (`ScrumSessionView`): Overview, Teams, Sprint (planning or review, velocity), Backlog, Participants; badges for teams without a capacity and an empty backlog in the lobby; the phase bar with its timer in the status bar. Player (`ScrumPlay`): Sprint, Velocity, Backlog, Survey, Help |
+| `GameTimer` | "Game time 1:23:45" (hours only when there are any), "Time is up" at zero with a polite announcement, "(paused)" while the game is paused; it counts from the server's `timer_seconds_left`. A timer set in the lobby (`timer_minutes`, no seconds yet) shows "Game time 1:30:00 (starts with the game)" on the facilitator's page. It replaced `DayTimer`; `formatSeconds` moved here and `PhaseTimer` uses it |
+| `GameTimerControl` (Overview) | "Length in minutes" (1 to 240, checked before the request), "Set game timer" / "Change game timer" in the lobby, "Start game timer" / "Restart game timer" during the game, "Stop game timer" (sends 0); hidden after the game |
+| `BoardView` / `StageProgress` | Every card in a work stage shows the squares left in its stage as a number and a bar: "Development 3 left of 5" (`squares_total`), "Development done", "No Testing work". The card chosen with "Work on it" gets a ring and a cap in its stage colour with "Selected", lifted above the other cards |
+| `SpendPanel` | Names the chosen card and what it needs from its own stage: "ID-104 needs 3 Development points; you have 5" (`spendNeed()`), in a live region, with an edge in the card's stage colour |
+| `CaptainPanel` | With `my_vote_id` set, the vote form gives way to "You voted for Anna." and "Change vote", which opens the form with the vote ticked (focus on it); "Keep my vote" or a saved vote closes it again and the focus returns to "Change vote" |
+| `FeedbackList` | `FeedbackBlocks`: one `<details>` per feedback, labelled "Feedback 2 · day 8 · 14:32" (`feedbackLabel()`: number, the team's day of the draft, the local time of the approval), newest first and open, older ones folded. The player's Feedback section (`FeedbackCard`) lists `GET /teams/{id}/feedback`; `FeedbackHistory` in the facilitator's Assistant section lists `GET /sessions/{id}/feedback` per team (teams without feedback are left out) and reloads after an approval on the page (`onFeedbackPublished`) |
+| `LogExport` | The XLSX and CSV downloads, now under Settings |
+
 ## LegoScrum (phase 2)
 
 A simplified LegoScrum (US-26, US-29 to US-31, UC-03). The facilitator is the Product Owner; the
@@ -308,7 +331,7 @@ when a sprint's velocity is shown (from its review on).
 
 | Component | What it does |
 | --- | --- |
-| `ScrumSessionView` (page part) | The facilitator's LegoScrum page: phase bar, "Start sprint 1" with a checklist of what is missing (a team, a capacity for every team, a backlog), "Next phase: …" / "Next sprint: …" / "Finish the game", pause, restart of the phase timer, and the panels below. No events, rounds, results, export, dashboard, team boards or assistant. |
+| `ScrumSessionView` (page part) | The facilitator's LegoScrum page in sections (see above): phase bar, "Start sprint 1" with a checklist of what is missing (a team, a capacity for every team, a backlog), "Next phase: …" / "Next sprint: …" / "Finish the game", pause, restart of the phase timer, and the panels below. No events, rounds, results, export, dashboard, team boards or assistant. |
 | `ScrumPhaseBar`, `PhaseTimer` | Sprint N of M, the four phases with the current one, the phase length and its countdown. At zero: "Time is up" in red, an `aria-live="assertive"` message and a short Web Audio tone once (silent where the browser refuses it) (US-31). |
 | `ScrumTeamsPanel` | Add teams (lobby) and set each team's capacity (1 to 50); each team's own whiteboard link (https, checked like the shared one) with Save, Remove and an "Open" link, or "Uses the shared whiteboard" |
 | `BoardLinkPanel`, `BoardLink` | "Shared whiteboard (fallback)": the session's https link for teams without their own; `BoardLink` opens a board in a new tab (`noopener`); `teamBoardUrl()` picks the team's link, else the shared one |
@@ -352,7 +375,8 @@ flowchart LR
 ## Interface quality
 
 - **Responsive:** the board scrolls and wraps on narrow screens; forms and tables adapt
-  (CSS grid with `minmax`, media queries).
+  (CSS grid with `minmax`, media queries); the session sidebar folds into a "Sections" menu
+  under 900 px.
 - **Themes:** light and dark from CSS custom properties, chosen by the system setting (`prefers-color-scheme`).
   Every text colour pair of both themes reaches WCAG AA (4.5:1); `styles.contrast.test.ts`
   recomputes the ratios from `styles.css`, including the striped blocked card that axe cannot
@@ -366,7 +390,8 @@ flowchart LR
   back to the trigger afterwards, `CloseDayCheck` takes it when it opens and the team's "Close
   day" gets it back, the captain's panel heading takes it after "Close day N", the card form
   takes it on "Edit" and gives it back to the row's "Edit", the cards heading takes it after a
-  removal, and the AI card dialog takes it when it opens.
+  removal, the AI card dialog takes it when it opens, the heading of a section takes it when the
+  section opens from the sidebar, and the vote form and "Change vote" hand it to each other.
 - **Announcements:** toasts are read out through two live regions that are in the page from the
   first render (polite for info, assertive for errors). They have `aria-live` but no role, so
   they never add a second `alert` or `status` next to the page's own banners. Info toasts close
@@ -404,7 +429,7 @@ HTTP client (`http.test.ts`), error texts, validation, table sort and filter, `u
 `Toasts` (live regions), `Dice` and `BoardView` (focus after a roll and a move), `ConfirmButton`,
 `Layout` (page titles), the theme contrast (`styles.contrast.test.ts`), `SortableTable`,
 `LoginPage`, `PlayPage` helpers, `ApiStatus`,
-`AssistantPanel`, `CloseDayCheck`, `DayTimer`, `EventsPanel` (effect fields per effect, the
+`AssistantPanel`, `CloseDayCheck`, `GameTimer`, `EventsPanel` (effect fields per effect, the
 server's messages, the AI fill and the opt-in hint, `effect_text`; the library, the team picker,
 the AI's event proposal), `ParticipantsPanel`, `RoundsPanel`, `StepBar`, `TeamBoardViewer` and
 `App`; `PlayPage` and `Dice` also cover today's rules and the locked die. The feedback of 12
@@ -415,7 +440,13 @@ vote, the captain's close, `eventsOfTeamDay`), `SessionPage` (per-team close onl
 finish, the lobby's days and cards, `DaysSetting`), `SessionsPage` (days) and `validateDays`. LegoScrum: `scrum.test.ts`, `PhaseTimer` (with `ScrumPhaseBar`),
 `BacklogEditor`, `ScrumTeamsPanel`, `SprintPlanningPanel`, `SprintReviewPanel`, `VelocityPanel`,
 `BoardLinkPanel`, `ScrumSessionView`, `ScrumPlay`, plus LegoScrum cases in `SessionsPage` and
-`PlayPage`; their shared test data is in `src/testing/scrumFixtures.ts`. The current list and count are in the latest `frontend` CI run.
+`PlayPage`; their shared test data is in `src/testing/scrumFixtures.ts`. The feedback of 13
+December: `SectionLayout` (address, `aria-current`, focus on the heading, badges, the folded
+menu), `GameTimer`, `FeedbackList` (labels, order, folding), `BoardView` (`StageProgress`, the
+selected card), `PlayPage` (sections, badges, `spendNeed`, "You voted for …" and "Change vote",
+the feedback blocks), `SessionPage` (sections, `GameTimerControl`, badges, the published
+history), `ScrumSessionView` and `ScrumPlay` (their sections) and the new colour pairs in
+`styles.contrast.test.ts`. The current list and count are in the latest `frontend` CI run.
 End-to-end tests in a real browser are in `backend/tests/e2e/` and are described in
 [testing.md](testing.md).
 

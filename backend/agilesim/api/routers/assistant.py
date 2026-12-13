@@ -4,7 +4,8 @@ retrospective drafts.
 Only the facilitator who runs a session can use its assistant. Without an API key on the server
 the chat, the event proposal and the effect of an own event answer 503 ``assistant_disabled``;
 the card proposals and the retrospective draft still work with their template (US-23). The
-approved feedback of a team is readable by its players.
+approved feedback of a team is readable by its players, and the facilitator reads what she
+published to every team of her session.
 """
 
 import uuid
@@ -27,6 +28,7 @@ from agilesim.schemas.assistant import (
     FeedbackOut,
     RetroDraftOut,
     RetroRequest,
+    TeamFeedbackOut,
 )
 
 router = APIRouter(tags=["assistant"])
@@ -121,5 +123,15 @@ def review_draft(
 def team_feedback(
     team_id: uuid.UUID, participant: CurrentParticipant, service: AssistantServiceDep
 ) -> list[FeedbackOut]:
-    """The retrospective feedback the facilitator approved for the player's team."""
+    """The retrospective feedback the facilitator approved for the player's team, newest first;
+    each item is numbered per team (1 = the first approved) and carries the team's day."""
     return service.team_feedback(team_id, participant.id)
+
+
+@router.get("/sessions/{session_id}/feedback")
+def session_feedback(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: AssistantServiceDep
+) -> list[TeamFeedbackOut]:
+    """The feedback published to each team of the session (every team, in the order they were
+    added, with its approved feedback newest first): the facilitator's history."""
+    return service.session_feedback(session_id, facilitator.id)

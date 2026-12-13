@@ -69,9 +69,11 @@ function renderPanel(
   {
     aiFreeText = true,
     onSessionChanged = vi.fn(),
+    onFeedbackPublished = vi.fn(),
   }: {
     aiFreeText?: boolean;
     onSessionChanged?: () => void;
+    onFeedbackPublished?: () => void;
   } = {},
 ) {
   return render(
@@ -81,6 +83,7 @@ function renderPanel(
       teams={TEAMS}
       aiFreeText={aiFreeText}
       onSessionChanged={onSessionChanged}
+      onFeedbackPublished={onFeedbackPublished}
     />,
   );
 }
@@ -214,7 +217,8 @@ describe("AssistantPanel", () => {
   it("drafts retrospective feedback, warns about unchecked numbers and records the review", async () => {
     vi.mocked(api.retroDraft).mockResolvedValue(DRAFT);
     vi.mocked(api.reviewDraft).mockResolvedValue(reviewed("approved"));
-    renderPanel("finished");
+    const onFeedbackPublished = vi.fn();
+    renderPanel("finished", { onFeedbackPublished });
 
     fireEvent.change(await screen.findByLabelText("Team"), { target: { value: "t2" } });
     fireEvent.click(screen.getByRole("button", { name: "Draft feedback" }));
@@ -227,6 +231,8 @@ describe("AssistantPanel", () => {
     await waitFor(() => expect(screen.getByText(/Draft approved/)).toBeInTheDocument());
     // Not edited: the draft is approved as it is.
     expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d1", { approve: true });
+    // The published history next to the tool reloads at once.
+    expect(onFeedbackPublished).toHaveBeenCalledTimes(1);
   });
 
   it("sends the edited retrospective and shows why edited numbers were refused", async () => {
