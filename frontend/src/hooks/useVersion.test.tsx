@@ -268,12 +268,14 @@ describe("useVersion with the live stream", () => {
   });
 
   it("drops a stream that stays silent and opens a new one", async () => {
+    // The stream is handed over directly (no fetch Response around it): cancelling a fetch
+    // body does not settle under fake timers, while a plain ReadableStream does.
     const first = serverStream();
-    // The same answer every time, as in the tests above; a second read of its spent body fails,
-    // which is just another failed reconnect.
-    const fetchMock = vi.fn().mockResolvedValue(streamResponse(first.body));
-    vi.stubGlobal("fetch", fetchMock);
-    const { result } = renderHook(() => useVersion(versions("1"), 1000, { stream: openLive }));
+    const open = vi
+      .fn<(signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>>()
+      .mockResolvedValueOnce(first.body)
+      .mockImplementation(() => Promise.resolve(serverStream().body));
+    const { result } = renderHook(() => useVersion(versions("1"), 1000, { stream: open }));
     await settle();
     first.send(READY);
     await settle();
@@ -281,10 +283,11 @@ describe("useVersion with the live stream", () => {
 
     // Silence for 45 s: the stream is given up and opened again a second later.
     await advance(LIVE_STALL_MS);
+    expect(first.cancel).toHaveBeenCalled();
     expect(result.current.live).toBe("reconnecting");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(1);
     await advance(1_000);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it("closes the stream and stops checking when the page unmounts", async () => {
