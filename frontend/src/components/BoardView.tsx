@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 
-import { STAGES, WORK_STAGES, nextStage, stageLabel } from "../constants";
+import { STAGES, WORK_STAGES, nextStage, stageLabel, stateLabel } from "../constants";
 import type { Board, Card, WipCounter } from "../types/api";
 
 /** Moves a card; may resolve to false when the move failed (then focus stays where it is). */
@@ -23,6 +23,11 @@ interface BoardViewProps {
 }
 
 const MAX_SQUARES = 5;
+/** The two columns of a work stage; the API's state "ready" is labelled "Done". */
+const SUB_COLUMNS: { state: "in_progress" | "ready"; label: string }[] = [
+  { state: "in_progress", label: stateLabel("in_progress") },
+  { state: "ready", label: stateLabel("ready") },
+];
 const LANDING_MS = 520;
 /** The data type a dragged card carries; other drags (text, files) are not accepted. */
 const DRAG_TYPE = "application/x-agilesim-card";
@@ -156,8 +161,24 @@ function WorkSquares({ card }: { card: Card }) {
   );
 }
 
+/**
+ * Why a card that entered its column today cannot be worked on or moved (one step per day), in
+ * the words of the server's refusal; null for any other card.
+ */
+export function enteredTodayReason(card: Card, day: number): string | null {
+  if (!card.entered_today || card.stage === "done") {
+    return null;
+  }
+  if (card.stage === "backlog") {
+    return `ID-${card.number} was added today: it can be pulled from day ${day + 1}`;
+  }
+  const stage = stageLabel(card.stage);
+  return `ID-${card.number} entered ${stage} today: it can take ${stage} points and move from day ${day + 1}`;
+}
+
 function CardTile({
   card,
+  day,
   onMove,
   onSelect,
   selected,
@@ -167,6 +188,7 @@ function CardTile({
   onDragEnd,
 }: {
   card: Card;
+  day: number;
   onMove?: MoveHandler;
   onSelect?: (card: Card) => void;
   selected: boolean;
@@ -177,8 +199,11 @@ function CardTile({
 }) {
   const target = nextStage(card.stage);
   const label = target === null ? null : stageLabel(target);
+  // One step per day: a card that entered its column today waits for the next day.
+  const waitReason = enteredTodayReason(card, day);
+  const reasonId = `entered-${card.id}`;
   // A card can be dragged only by a player, only forward, and not while a move is being sent.
-  const draggable = onMove !== undefined && target !== null && !busy;
+  const draggable = onMove !== undefined && target !== null && !busy && waitReason === null;
   const classes = ["card", `stage-${card.stage}`];
   if (selected) {
     classes.push("card-selected");
@@ -214,12 +239,23 @@ function CardTile({
       <p className="card-badges">
         {card.is_blocked ? <span className="badge badge-danger">Blocked</span> : null}
         {card.is_emergency ? <span className="badge badge-danger">Emergency</span> : null}
-        {card.state === "ready" ? <span className="badge badge-ok">Ready</span> : null}
+        {waitReason !== null ? <span className="badge badge-entered">Entered today</span> : null}
       </p>
+      {onMove !== undefined && waitReason !== null ? (
+        <p className="card-wait" id={reasonId}>
+          {waitReason}
+        </p>
+      ) : null}
       {onMove !== undefined ? (
         <div className="card-actions">
           {onSelect !== undefined && isWorkStage(card.stage) ? (
-            <button type="button" className="secondary" onClick={() => onSelect(card)}>
+            <button
+              type="button"
+              className="secondary"
+              disabled={waitReason !== null}
+              aria-describedby={waitReason !== null ? reasonId : undefined}
+              onClick={() => onSelect(card)}
+            >
               Work on it
             </button>
           ) : null}
@@ -227,7 +263,8 @@ function CardTile({
             <button
               type="button"
               className={`move stage-${target}`}
-              disabled={busy}
+              disabled={busy || waitReason !== null}
+              aria-describedby={waitReason !== null ? reasonId : undefined}
               onClick={() => onMove(card, target)}
             >
               Move to {label}
@@ -306,6 +343,37 @@ export function BoardView({
     setOver(null);
   }
 
+  // A long column scrolls; tabIndex lets the keyboard reach and scroll it also on a read-only
+  // board, where the cards hold no buttons (NFR-07).
+  function renderCards(label: string, cards: Card[], dropHere: boolean) {
+    return (
+      <ul className="column-body" tabIndex={0} aria-label={label}>
+        {dropHere ? (
+          <li className="column-drop-hint" aria-hidden="true">
+            Drop ID-{dragged?.number} here
+          </li>
+        ) : null}
+        {cards.length === 0 && !dropHere ? (
+          <li className="column-empty">Nothing here yet</li>
+        ) : null}
+        {cards.map((card) => (
+          <CardTile
+            key={card.id}
+            card={card}
+            day={board.day}
+            onMove={move}
+            onSelect={onSelect}
+            selected={selectedCardId === card.id}
+            busy={busy}
+            dragging={dragged?.id === card.id}
+            onDragStart={startDrag}
+            onDragEnd={endDrag}
+          />
+        ))}
+      </ul>
+    );
+  }
+
   function accepts(stage: string, event: DragEvent<HTMLElement>): boolean {
     return (
       dragged !== null &&
@@ -362,31 +430,24 @@ export function BoardView({
                 enforced={board.wip_limits_enabled}
               />
             </div>
-            {/* A long column scrolls; tabIndex lets the keyboard reach and scroll it also on
-                a read-only board, where the cards hold no buttons (NFR-07). */}
-            <ul className="column-body" tabIndex={0} aria-label={`${stage.label} cards`}>
-              {dropTarget === stage.code ? (
-                <li className="column-drop-hint" aria-hidden="true">
-                  Drop ID-{dragged?.number} here
-                </li>
-              ) : null}
-              {cards.length === 0 && dropTarget !== stage.code ? (
-                <li className="column-empty">Nothing here yet</li>
-              ) : null}
-              {cards.map((card) => (
-                <CardTile
-                  key={card.id}
-                  card={card}
-                  onMove={move}
-                  onSelect={onSelect}
-                  selected={selectedCardId === card.id}
-                  busy={busy}
-                  dragging={dragged?.id === card.id}
-                  onDragStart={startDrag}
-                  onDragEnd={endDrag}
-                />
-              ))}
-            </ul>
+            {isWorkStage(stage.code) ? (
+              // A work stage has two columns, as in the supervisor's logging table: the cards
+              // still worked on, and the cards whose work of the stage is done (state "ready").
+              <div className="column-split">
+                {SUB_COLUMNS.map((sub) => (
+                  <div key={sub.state} className="subcolumn">
+                    <h4 className="subcolumn-head">{sub.label}</h4>
+                    {renderCards(
+                      `${stage.label} ${sub.label.toLowerCase()} cards`,
+                      cards.filter((card) => (card.state === "ready") === (sub.state === "ready")),
+                      dropTarget === stage.code && sub.state === "in_progress",
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              renderCards(`${stage.label} cards`, cards, dropTarget === stage.code)
+            )}
           </section>
         );
       })}

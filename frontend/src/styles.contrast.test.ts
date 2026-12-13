@@ -120,6 +120,26 @@ function pairs(palette: Palette): [string, string, string][] {
     ],
     ["muted text on a panel", v("muted"), v("surface")],
     ["muted text on the page", v("muted"), v("paper")],
+    // Feedback of 12 December: the In progress / Done heads, the "Entered today" mark and its
+    // reason, a finished team, the pressed Accept / Drop of a proposed card, the instructions.
+    // A column is 80 % surface over the page (styles.css, .column).
+    ["In progress / Done head in a column", v("muted"), mix(v("surface"), v("paper"), 0.8)],
+    ["Entered today badge on a card", ruleColour(".badge-entered", "color", palette), v("surface")],
+    [
+      "Entered today badge on a blocked card",
+      ruleColour(".badge-entered", "color", palette),
+      stripe,
+    ],
+    ["wait reason on a card", ruleColour(".card-wait", "color", palette), v("surface")],
+    ["wait reason on a blocked card", ruleColour(".card-wait", "color", palette), stripe],
+    ["Finished chip of a team", ruleColour(".chip-done", "color", palette), v("surface")],
+    [
+      "pressed Accept or Drop",
+      ruleColour('.proposal button[aria-pressed="true"]', "color", palette),
+      ruleColour('.proposal button[aria-pressed="true"]', "background", palette),
+    ],
+    ["instructions of the day", v("ink"), v("surface-2")],
+    ["hint in the card generator", v("muted"), v("surface-2")],
   ];
 }
 

@@ -18,6 +18,7 @@ function card(overrides: Partial<Card> = {}): Card {
     state: "in_progress",
     is_blocked: false,
     squares_left: { analysis: 0, development: 3, testing: 1 },
+    entered_today: false,
     ...overrides,
   };
 }
@@ -49,7 +50,7 @@ describe("CorrectionForm", () => {
     });
   });
 
-  it("offers Done and the backlog without a state", () => {
+  it("offers Done and the backlog without a state, and labels the ready state Done", () => {
     render(<CorrectionForm teamId="t1" cards={[card()]} onDone={vi.fn()} />);
 
     const options = Array.from((screen.getByLabelText("Move to") as HTMLSelectElement).options).map(
@@ -58,11 +59,11 @@ describe("CorrectionForm", () => {
     expect(options).toEqual([
       "Backlog",
       "Analysis in progress",
-      "Analysis ready",
+      "Analysis done",
       "Development in progress",
-      "Development ready",
+      "Development done",
       "Testing in progress",
-      "Testing ready",
+      "Testing done",
       "Done",
     ]);
     expect(screen.getByText("ID-105 (Development in progress)")).toBeInTheDocument();

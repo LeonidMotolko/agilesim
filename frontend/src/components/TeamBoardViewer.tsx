@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from "react";
 
-import { SAFETY_POLL_MS, stageLabel } from "../constants";
+import { SAFETY_POLL_MS, stageLabel, stateLabel } from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -10,7 +10,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { LoadingState } from "./LoadingState";
 import { useToast } from "./Toasts";
 
-/** Where a correction can put a card: every column, each work stage in progress or ready. */
+/** Where a correction can put a card: every column, each work stage in progress or done. */
 export const CORRECTION_TARGETS: {
   value: string;
   stage: StageCode;
@@ -26,9 +26,14 @@ export const CORRECTION_TARGETS: {
   { value: "done", stage: "done", state: null },
 ];
 
+/** "Analysis in progress", "Analysis done" (the API's "ready"), "Backlog", "Done". */
+function columnName(stage: string, state: Card["state"]): string {
+  const name = stageLabel(stage);
+  return state === null ? name : `${name} ${stateLabel(state).toLowerCase()}`;
+}
+
 function targetLabel(target: (typeof CORRECTION_TARGETS)[number]): string {
-  const stage = stageLabel(target.stage);
-  return target.state === null ? stage : `${stage} ${target.state.replace("_", " ")}`;
+  return columnName(target.stage, target.state);
 }
 
 /**
@@ -85,8 +90,7 @@ export function CorrectionForm({
             <option value="">Choose a card</option>
             {sorted.map((card) => (
               <option key={card.id} value={card.id}>
-                ID-{card.number} ({stageLabel(card.stage)}
-                {card.state === null ? "" : ` ${card.state.replace("_", " ")}`})
+                ID-{card.number} ({columnName(card.stage, card.state)})
               </option>
             ))}
           </select>

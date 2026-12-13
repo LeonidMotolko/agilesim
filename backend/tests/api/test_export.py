@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import register_facilitator
-from tests.api.test_game import Game, new_game
+from tests.api.test_game import Game, new_game, play_card_six_to_done
 
 pytestmark = pytest.mark.db
 
@@ -20,18 +20,6 @@ XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 @pytest.fixture
 def game(client: TestClient, db: Session) -> Game:
     return new_game(client, db)
-
-
-def play_card_six_to_done(game: Game, dice: list[int]) -> None:
-    dice.extend([6, 6, 6])
-    for stage in ("analysis", "development", "testing"):
-        game.roll(stage)
-    game.spend(6, "analysis", 2)
-    game.move(6, "development")
-    game.spend(6, "development", 3)
-    game.move(6, "testing")
-    game.spend(6, "testing", 2)
-    game.move(6, "done")
 
 
 def sheet_rows(content: bytes, sheet: int = 1) -> list[dict[str, str]]:
@@ -78,10 +66,11 @@ def test_the_xlsx_has_a_sheet_per_team_in_the_logging_table_layout(
     by_card = {row["A"]: row for row in cards}
     assert set(by_card) == {f"ID-{n}" for n in range(1, 7)}
     six = by_card["ID-6"]
-    # Day 1 for every state it went through, Done on day 1, its value, Lead and Cycle Time 0.
+    # One step a day: the day each state was entered (team days), Done on day 3, its value,
+    # Lead and Cycle Time 2.
     states = [six.get(column) for column in "CDEFGHI"]
-    assert states == ["1"] * 7
-    assert [six.get(column) for column in "JKL"] == ["60", "0", "0"]
+    assert states == ["1", "1", "1", "2", "2", "3", "3"]
+    assert [six.get(column) for column in "JKL"] == ["60", "2", "2"]
     never_pulled = by_card["ID-1"]  # stays in the backlog: a row with empty state cells
     assert set(never_pulled) == {"A", "B"}
     assert total["A"] == "Total"
@@ -117,7 +106,7 @@ def test_the_csv_has_a_row_per_logged_movement(client: TestClient, game: Game, d
     assert six[-1]["by"] == "Anna"
     assert six[-2]["by"] == "Anna"  # crossing the last square made the card ready
     assert six[-1]["request_id"]
-    assert six[-1]["day"] == "1"
+    assert six[-1]["day"] == "3"
     assert six[-1]["manual"] == "no"
     assert six[0]["from"] == "Backlog"  # pulled onto the start board
     assert all(row["team"] == "Alpha" for row in rows)

@@ -6,12 +6,21 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from agilesim.core.constants import CARD_TITLE_MAX, CARD_VALUE_MAX, CARD_WORK_MAX
 from agilesim.db.enums import AiDraftKind, AiDraftStatus
+from agilesim.schemas.cards import CardBody, CardWorkSquares
 from agilesim.schemas.game import EventOut
 from agilesim.schemas.text import CleanMultilineText, CleanText, OptionalMultilineText
 
 MAX_MESSAGE_LENGTH = 1000
 MAX_HISTORY = 12
+# Card proposals (POST /sessions/{id}/assistant/cards): the bounds of the card body of
+# POST /sessions/{id}/cards, so an accepted proposal always saves.
+MAX_CARD_INSTRUCTION = 1000
+MAX_PROPOSED_CARDS = 30
+MAX_CARD_TITLE = CARD_TITLE_MAX
+MAX_CARD_VALUE = CARD_VALUE_MAX
+MAX_CARD_SQUARES = CARD_WORK_MAX
 
 
 class AssistantStatusOut(BaseModel):
@@ -54,22 +63,40 @@ class EventProposalRequest(BaseModel):
     hint: OptionalMultilineText = Field(
         default="", max_length=300, description="Optional wish of the facilitator"
     )
+    team_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=50,
+        description="The teams the event would hit; omitted or empty: every team still playing",
+    )
 
 
 class AffectedCards(BaseModel):
     team_id: uuid.UUID
     team_name: str
-    cards: list[int] = Field(description="Card numbers the event affects on this team's board")
+    cards: list[int] = Field(description="Card numbers the event would affect on this board now")
 
 
 class EventProposalOut(BaseModel):
-    """The AI's wording of today's scheduled event (US-24); nothing changes until approval."""
+    """The AI's proposal of one event for the chosen teams (US-24); nothing changes in the game.
 
-    event: EventOut = Field(description="The scheduled event, as it is now")
+    To apply it the facilitator triggers it with POST /sessions/{id}/events: a library event with
+    ``{library_code, team_ids}``, an own event with ``{title, description, effect, stage,
+    amount, points, from_ai: true, team_ids}``. She records her decision (and edited wording)
+    with the draft review."""
+
+    kind: Literal["library", "own"] = Field(
+        description="library: an event card of the scenario; own: an own event with an effect"
+    )
+    library_code: str | None = Field(description="The library event's code (kind library)")
     title: str
     description: str
-    action: str = Field(description="The event's effect, checked against the allowed list")
-    affected: list[AffectedCards] = Field(description="What applying the event will do")
+    effect: str = Field(description="The effect, checked against the library or the catalogue")
+    stage: str | None = Field(description="Own event: the stage the effect concerns")
+    amount: int | None = Field(description="Own event: number of cards (block, pull)")
+    points: int | None = Field(description="Own event: points to unblock, or the roll change")
+    effect_text: str = Field(description="What the event will do, as the server enforces it")
+    team_ids: list[uuid.UUID] = Field(description="The teams the event would hit")
+    affected: list[AffectedCards] = Field(description="What triggering the event would do now")
     reason: str
     draft_id: uuid.UUID
     model: str
@@ -96,6 +123,38 @@ class EventEffectOut(BaseModel):
     points: int | None
     effect_text: str = Field(description="What the event will do, as the server enforces it")
     reason: str
+    model: str
+
+
+class CardsRequest(BaseModel):
+    instruction: CleanMultilineText = Field(
+        max_length=MAX_CARD_INSTRUCTION,
+        description="What the cards are about, typed by the facilitator, for example '20 cards "
+        "for a fintech startup, values 10-120'; sent to the AI because she pressed Generate",
+    )
+    count: int = Field(ge=1, le=MAX_PROPOSED_CARDS, description="How many cards to propose")
+
+
+# A proposed card is checked with the card body of POST /sessions/{id}/cards itself (the one
+# definition of a valid card), so an accepted proposal always saves with the bulk endpoint.
+ProposedCard = CardBody
+ProposedCardWork = CardWorkSquares
+
+
+class CardsProposalOut(BaseModel):
+    """Proposed backlog cards; nothing is saved (the facilitator accepts or drops each one)."""
+
+    cards: list[ProposedCard]
+    source: Literal["ai", "template"] = Field(
+        description="template: the AI is off, rate-limited, too slow or failed, so a generic "
+        "set is offered"
+    )
+    fallback_reason: str | None = Field(
+        default=None, description="Why the template set is offered (source template)"
+    )
+    dropped: int = Field(
+        default=0, description="AI cards left out because they broke the card rules"
+    )
     model: str
 
 

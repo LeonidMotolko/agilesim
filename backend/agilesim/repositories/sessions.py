@@ -16,9 +16,10 @@ class SessionRepository:
         self._session = session
 
     def latest_scenario(self, code: str) -> Scenario | None:
+        """The latest shared version of a template (a session's private copy never counts)."""
         return self._session.scalars(
             sa.select(Scenario)
-            .where(Scenario.code == code)
+            .where(Scenario.code == code, Scenario.owner_session_id.is_(None))
             .order_by(Scenario.version.desc())
             .limit(1)
         ).one_or_none()
@@ -38,6 +39,9 @@ class SessionRepository:
             .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         ).one_or_none()
+
+    def get_scenario(self, scenario_id: uuid.UUID) -> Scenario | None:
+        return self._session.get(Scenario, scenario_id)
 
     def get_by_join_code(self, join_code: str) -> GameSession | None:
         return self._session.scalars(
@@ -92,6 +96,15 @@ class TeamRepository:
             )
         )
 
+    def get_for_update(self, team_id: uuid.UUID) -> Team | None:
+        """The team row, locked until the commit (``FOR NO KEY UPDATE``, like ``lock_team``)."""
+        return self._session.scalars(
+            sa.select(Team)
+            .where(Team.id == team_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+
     def name_exists(self, session_id: uuid.UUID, name: str) -> bool:
         return (
             self._session.scalars(
@@ -140,6 +153,16 @@ class ParticipantRepository:
         )
         return int(self._session.scalar(query) or 0)
 
+    def members(self, team_id: uuid.UUID) -> list[Participant]:
+        """The players of a team in the order they joined (the first one wins a tied vote)."""
+        return list(
+            self._session.scalars(
+                sa.select(Participant)
+                .where(Participant.team_id == team_id)
+                .order_by(Participant.joined_at, Participant.id)
+            )
+        )
+
     def list_for_session(self, session_id: uuid.UUID) -> list[Participant]:
         return list(
             self._session.scalars(
@@ -164,6 +187,9 @@ class ParticipantRepository:
             role=role,
             token_hash=token_hash,
             consent_given_at=datetime.now(UTC),
+            # The database clock at the insert, not the transaction's start: the join order
+            # decides a tied captain vote, even for players who join in one transaction.
+            joined_at=sa.func.clock_timestamp(),
         )
         self._session.add(participant)
         self._session.flush()

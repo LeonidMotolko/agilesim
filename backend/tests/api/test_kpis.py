@@ -1,9 +1,11 @@
 """KPI evidence of the business analysis (Table 6 and Table 20), measured in every CI run.
 
-One scripted Startup Flow game is played through the API for all eight days: the dice are
-chosen, the five scenario events are decided (four applied, the critical bug dismissed), the WIP
-limits are switched on for Round 2, and six of the ten cards reach Done on four different days.
-Each test plays the game again, because every test runs in its own rolled-back transaction.
+One scripted Startup Flow game is played through the API for all eight days with the rules of
+0017: the dice are chosen, the facilitator triggers four library events on the days the scenario
+suggests them (this test scenario has no emergency card, so no critical bug), the WIP limits are
+switched on for Round 2, every card takes one step a day at most (a card that entered a column
+today waits), the captain closes every day, and six of the ten cards reach Done on four different
+days. Each test plays the game again, because every test runs in its own rolled-back transaction.
 
 - K1, logging completeness: every change of a card the game made is in ``card_movements`` once,
   in the order of play; every Done card has a recorded state for every day from its pull to Done
@@ -45,8 +47,9 @@ CARDS = 10  # cards 1..10 worth 10..100 (Analysis 2, Development 3, Testing 2 sq
 # the team on day 1 already, so the event pulls only card 4 (the "still in the backlog" rule).
 MARKETING_CARDS = [5, 4]
 # Faces of the Analysis, Development and Testing dice, day by day. Chosen so that the block of
-# day 3 is removed on day 3, the WIP limits of Round 2 keep ready cards waiting, and one card
-# waits a whole day in a ready state (Cycle Time shorter than Lead Time).
+# day 3 is removed on day 3, the WIP limits of Round 2 keep ready cards waiting, one card waits a
+# whole day in a ready state (Cycle Time shorter than Lead Time) and some point is spent every
+# day (the captain's close-day condition).
 FACES = (
     (5, 4, 4),
     (1, 6, 1),
@@ -57,13 +60,13 @@ FACES = (
     (3, 4, 4),
     (2, 6, 2),
 )
-# The facilitator's decision on the scenario event of each day (Q19: before any die is used).
-DECISIONS = {
-    2: ("Marketing push", "apply"),
-    3: ("Integration error", "apply"),
-    4: ("Testing pile-up", "apply"),
-    6: ("Technical debt", "apply"),  # the team does not refactor
-    7: ("Critical bug", "dismiss"),  # this test scenario has no emergency card
+# The library event the facilitator triggers at the start of a day (0017: no fixed days; the
+# script keeps the days the scenario suggests).
+TRIGGERS = {
+    2: ("marketing_push", "Marketing push"),
+    3: ("integration_error", "Integration error"),
+    4: ("testing_pile_up", "Testing pile-up"),
+    6: ("technical_debt", "Technical debt"),  # the team does not refactor
 }
 WIP_ON_DAY = 5  # the facilitator switches the limits on when Round 2 starts (US-15)
 # What the script must produce, traced by hand through the rules (card: pulled day, Done day,
@@ -129,17 +132,19 @@ def move(script: ScriptedGame, number: int, to_stage: str, day: int) -> None:
 
 
 def decide_event(script: ScriptedGame, day: int) -> None:
-    """Apply or dismiss the scenario event of the day and note the cards it pulled or blocked."""
+    """Trigger the library event of the day and note the cards it pulled or blocked."""
     game = script.game
-    waiting = [event for event in game.events() if event["status"] == "proposed"]
-    decision = DECISIONS.get(day)
-    assert [event["title"] for event in waiting] == ([decision[0]] if decision else [])
-    if decision is None:
+    assert all(event["status"] == "applied" for event in game.events())  # nothing ever waits
+    trigger = TRIGGERS.get(day)
+    if trigger is None:
         return
     before = by_number(game)
-    url = f"/v1/sessions/{game.session_id}/events/{waiting[0]['id']}/{decision[1]}"
-    response = game.client.post(url, headers=game.facilitator)
-    assert response.status_code == 200, response.text
+    response = game.trigger(trigger[0])
+    assert response.status_code == 201, response.text
+    assert (response.json()["title"], response.json()["team_days"]) == (
+        trigger[1],
+        {game.team_id: day},
+    )
     after = by_number(game)
     moved = [n for n in after if after[n]["stage"] != before[n]["stage"]]
     pulled = [n for n in MARKETING_CARDS if n in moved]  # the event's order of the named cards
@@ -155,12 +160,15 @@ def decide_event(script: ScriptedGame, day: int) -> None:
 
 def spend_the_dice(script: ScriptedGame, day: int, left: dict[str, int]) -> None:
     """Points go to the cards of their own stage, the most valuable first, nearest to Done first;
-    a blocked Development card gets 3 Development points to remove the block, nothing more."""
+    a blocked Development card gets 3 Development points to remove the block, nothing more. A
+    card that entered its column today (pulled by the event) gets nothing today."""
     cards = by_number(script.game)
     for stage in reversed(WORK):
         in_stage = sorted((n for n in cards if cards[n]["stage"] == stage), reverse=True)
         for number in in_stage:
             card = cards[number]
+            if card["entered_today"]:
+                continue
             if card["is_blocked"]:
                 if stage == "development" and left[stage] >= BLOCK_POINTS:
                     body = spend(script, number, stage, BLOCK_POINTS)
@@ -189,7 +197,12 @@ def move_the_cards(script: ScriptedGame, day: int) -> None:
     for number in order:
         card = cards[number]
         stage = card["stage"]
-        if stage not in WORK or card["state"] != "ready" or card["is_blocked"]:
+        if (
+            stage not in WORK
+            or card["state"] != "ready"
+            or card["is_blocked"]
+            or card["entered_today"]
+        ):
             continue
         target = ORDER[ORDER.index(stage) + 1]
         if target in WORK and limits_on and count[target] >= WIP_LIMITS[target]:
@@ -216,7 +229,6 @@ def scripted_game(client: TestClient, db: Session, dice: list[int]) -> ScriptedG
     started = sorted((n for n in cards if cards[n]["stage"] == "analysis"), reverse=True)
     script.changes += [(n, "analysis", "in_progress", 1) for n in started]
 
-    status = "running"
     for day, faces in enumerate(FACES, start=1):
         decide_event(script, day)
         if day == WIP_ON_DAY:
@@ -229,10 +241,10 @@ def scripted_game(client: TestClient, db: Session, dice: list[int]) -> ScriptedG
             left[stage] = rolled.json()["points_left"]
         spend_the_dice(script, day, left)
         move_the_cards(script, day)
-        closed = game.next_day(skip_events=False)  # every event was decided: nothing to skip
+        # Every die is rolled and points were spent: the captain (Anna) closes the day.
+        closed = game.close_day(expected_day=day)
         assert closed.status_code == 200, closed.text
-        status = closed.json()["status"]
-    assert status == "finished"
+    assert game.session()["status"] == "finished"
     return script
 
 

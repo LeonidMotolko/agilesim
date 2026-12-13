@@ -3,7 +3,10 @@ import type {
   AssistantStatus,
   Board,
   Card,
+  CardBody,
+  CardCreate,
   CardFlow,
+  CardProposals,
   ChatMessage,
   ChatReply,
   DashboardTeam,
@@ -18,6 +21,8 @@ import type {
   GameSession,
   GameStep,
   JoinResponse,
+  LibraryEvent,
+  LibraryEventTrigger,
   Me,
   MoveResult,
   MySurvey,
@@ -27,6 +32,7 @@ import type {
   ScrumSettings,
   ScrumState,
   SessionAdmin,
+  SessionCard,
   SessionSettings,
   SpendResult,
   StageCode,
@@ -34,6 +40,7 @@ import type {
   SurveyResults,
   Team,
   TeamFeedback,
+  TeamState,
   TeamResult,
   Template,
   TemplateEdit,
@@ -47,6 +54,7 @@ import { download, request } from "./http";
 const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, { signal });
 const post = <T>(path: string, body?: unknown, auth = true) =>
   request<T>("POST", path, { body, auth });
+const put = <T>(path: string, body: unknown) => request<T>("PUT", path, { body });
 const remove = (path: string) => request<null>("DELETE", path);
 
 export interface Credentials {
@@ -70,8 +78,8 @@ export const api = {
   createSession: (name: string, settings: SessionSettings | ScrumSettings) =>
     post<GameSession>("/sessions", { name, ...settings }),
   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
-  /** A setting the facilitator may change during the game: the AI opt-in (US-23). */
-  updateSettings: (sessionId: string, settings: { ai_free_text: boolean }) =>
+  /** The AI opt-in (US-23, any time) or the number of days (Startup Flow, lobby only). */
+  updateSettings: (sessionId: string, settings: { ai_free_text?: boolean; total_days?: number }) =>
     request<GameSession>("PATCH", `/sessions/${sessionId}/settings`, { body: settings }),
   /** Changes with every change of the session or its boards: poll it, reload on change. */
   sessionVersion: (sessionId: string, signal?: AbortSignal) =>
@@ -79,8 +87,9 @@ export const api = {
   /** US-21: all teams at a glance. */
   dashboard: (sessionId: string, signal?: AbortSignal) =>
     get<DashboardTeam[]>(`/sessions/${sessionId}/dashboard`, signal),
+  /** Each team's day, finished state, captain and votes (Kanban); players may read it too. */
   listTeams: (sessionId: string, signal?: AbortSignal) =>
-    get<Team[]>(`/sessions/${sessionId}/teams`, signal),
+    get<TeamState[]>(`/sessions/${sessionId}/teams`, signal),
   listParticipants: (sessionId: string, signal?: AbortSignal) =>
     get<Participant[]>(`/sessions/${sessionId}/participants`, signal),
   /** US-03: the facilitator puts a participant into a team (null: no team). */
@@ -116,12 +125,24 @@ export const api = {
     post<JoinResponse>("/rejoin", { rejoin_token: rejoinToken }, false),
 
   startGame: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/start`),
-  /** Closes the day; `dismissEventIds` dismisses only the waiting events the facilitator saw. */
-  nextDay: (sessionId: string, dismissEventIds: string[] | null = null) =>
-    post<GameSession>(
-      `/sessions/${sessionId}/next-day`,
-      dismissEventIds === null ? {} : { dismiss_event_ids: dismissEventIds },
-    ),
+  /** Ends the game for every team now (the facilitator). */
+  finishSession: (sessionId: string) => post<GameSession>(`/sessions/${sessionId}/finish`),
+  /**
+   * Closes one team's day: the captain, or the facilitator. `expectedDay` is the day the caller
+   * sees (409 when it was closed meanwhile); `force` (facilitator only) skips the conditions
+   * "every die rolled" and "a point spent today", which otherwise refuse with 422.
+   */
+  closeTeamDay: (teamId: string, expectedDay: number, force = false) =>
+    post<Board>(`/teams/${teamId}/next-day`, { expected_day: expectedDay, force }),
+  /** A player votes for a member of her own team as captain; voting again changes the vote. */
+  captainVote: (teamId: string, participantId: string) =>
+    post<TeamState>(`/teams/${teamId}/captain-vote`, { participant_id: participantId }),
+  /** The facilitator sets the captain (a participant), or hands the choice back to the vote (null). */
+  setCaptain: (sessionId: string, teamId: string, participantId: string | null) =>
+    put<TeamState>(`/sessions/${sessionId}/teams/${teamId}/captain`, {
+      participant_id: participantId,
+    }),
+  /** The limits can be switched on and off on any day. */
   setWipLimits: (sessionId: string, enabled: boolean) =>
     post<GameSession>(`/sessions/${sessionId}/wip-limits`, { enabled }),
   results: (sessionId: string, signal?: AbortSignal) =>
@@ -146,13 +167,39 @@ export const api = {
 
   listEvents: (sessionId: string, signal?: AbortSignal) =>
     get<GameEvent[]>(`/sessions/${sessionId}/events`, signal),
-  /** An own event for today with an effect the server enforces (422 names a wrong parameter). */
-  createEvent: (sessionId: string, body: EventCreate) =>
+  /** The scenario's event cards, which the facilitator can trigger on any day. */
+  eventLibrary: (sessionId: string, signal?: AbortSignal) =>
+    get<LibraryEvent[]>(`/sessions/${sessionId}/events/library`, signal),
+  /**
+   * An event that applies at once to each chosen team's current day: a library event
+   * (`library_code`) or an own event with an effect the server enforces (422 names a wrong
+   * parameter). Without `team_ids` it hits every team still playing.
+   */
+  createEvent: (sessionId: string, body: EventCreate | LibraryEventTrigger) =>
     post<GameEvent>(`/sessions/${sessionId}/events`, body),
   applyEvent: (sessionId: string, eventId: string) =>
     post<GameEvent>(`/sessions/${sessionId}/events/${eventId}/apply`),
   dismissEvent: (sessionId: string, eventId: string) =>
     post<GameEvent>(`/sessions/${sessionId}/events/${eventId}/dismiss`),
+
+  /** The session's own card list (Startup Flow): 409 for a session made before card editing. */
+  listCards: (sessionId: string, signal?: AbortSignal) =>
+    get<SessionCard[]>(`/sessions/${sessionId}/cards`, signal),
+  /**
+   * In the lobby: a card for the backlog list. While the game runs: also on the boards of
+   * `team_ids` (all teams when omitted), in the backlog or in Analysis.
+   */
+  addCard: (sessionId: string, body: CardCreate) =>
+    post<SessionCard>(`/sessions/${sessionId}/cards`, body),
+  /** Several cards at once (the accepted AI proposals), lobby only, at most 50. */
+  addCards: (sessionId: string, cards: CardBody[]) =>
+    post<SessionCard[]>(`/sessions/${sessionId}/cards/bulk`, { cards }),
+  /** Lobby only (409 otherwise). */
+  updateCard: (sessionId: string, cardId: string, body: CardBody) =>
+    put<SessionCard>(`/sessions/${sessionId}/cards/${cardId}`, body),
+  /** Lobby only (409 otherwise). */
+  deleteCard: (sessionId: string, cardId: string) =>
+    remove(`/sessions/${sessionId}/cards/${cardId}`),
 
   board: (teamId: string, signal?: AbortSignal) => get<Board>(`/teams/${teamId}/board`, signal),
   teamVersion: (teamId: string, signal?: AbortSignal) =>
@@ -181,12 +228,21 @@ export const api = {
   assistantStatus: (signal?: AbortSignal) => get<AssistantStatus>("/assistant/status", signal),
   assistantChat: (sessionId: string, body: { message: string; history: ChatMessage[] }) =>
     post<ChatReply>(`/sessions/${sessionId}/assistant/chat`, body),
-  /** US-24: the AI words today's scheduled event; nothing changes until the review. */
-  proposeEvent: (sessionId: string, hint: string) =>
-    post<EventProposal>(`/sessions/${sessionId}/assistant/event-proposal`, { hint }),
+  /**
+   * US-24: the AI proposes one library or own event for the teams (all still playing when
+   * omitted); nothing changes until the facilitator triggers it with `createEvent`.
+   */
+  proposeEvent: (sessionId: string, hint: string, teamIds?: string[]) =>
+    post<EventProposal>(
+      `/sessions/${sessionId}/assistant/event-proposal`,
+      teamIds === undefined ? { hint } : { hint, team_ids: teamIds },
+    ),
   /** The AI turns the facilitator's event text into an allowed effect (needs the opt-in). */
   eventEffect: (sessionId: string, text: string) =>
     post<EventEffectProposal>(`/sessions/${sessionId}/assistant/event-effect`, { text }),
+  /** Proposed cards from the facilitator's instruction; nothing is saved (template without AI). */
+  proposeCards: (sessionId: string, instruction: string, count: number) =>
+    post<CardProposals>(`/sessions/${sessionId}/assistant/cards`, { instruction, count }),
   retroDraft: (sessionId: string, teamId: string) =>
     post<RetroDraft>(`/sessions/${sessionId}/assistant/retro`, { team_id: teamId }),
   reviewDraft: (sessionId: string, draftId: string, review: DraftReview) =>

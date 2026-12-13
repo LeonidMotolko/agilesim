@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from agilesim.db.enums import EventSource
 from agilesim.db.models import Card, GameEvent
-from tests.api.test_events import BIG_BACKLOG, apply, events, go_to_day
+from tests.api.test_events import BIG_BACKLOG, apply, events
 from tests.api.test_game import Game, new_game, two_teams
 
 pytestmark = pytest.mark.db
@@ -30,11 +30,11 @@ def add_event(game: Game, title: str = "Own event", **effect: Any):
 
 
 def add_and_apply(game: Game, title: str = "Own event", **effect: Any) -> dict:
+    """An own event applies at once to every team still playing (0017)."""
     created = add_event(game, title, **effect)
     assert created.status_code == 201, created.text
-    applied = apply(game.client, game, created.json())
-    assert applied.status_code == 200, applied.text
-    return applied.json()
+    assert created.json()["status"] == "applied"
+    return created.json()
 
 
 def to_development(game: Game, dice: list[int], numbers: tuple[int, ...] = (6, 5)) -> None:
@@ -47,8 +47,9 @@ def to_development(game: Game, dice: list[int], numbers: tuple[int, ...] = (6, 5
 
 
 def to_testing(game: Game, dice: list[int]) -> None:
-    """Day 1: cards 6 and 5 go through Analysis and Development into Testing (in progress)."""
+    """Cards 6 and 5 enter Development on day 1 and Testing on day 2 (one step a day)."""
     to_development(game, dice)
+    game.next_day()  # day 2
     dice.append(6)
     assert game.roll("development").status_code == 200
     for number in (6, 5):
@@ -65,9 +66,25 @@ def blocked(game: Game) -> list[int]:
 
 def test_every_scenario_event_explains_its_effect(client: TestClient, db: Session):
     game = new_game(client, db, cards=BIG_BACKLOG, emergency=True)
-    go_to_day(game, 7)
+    codes = (
+        "marketing_push",
+        "integration_error",
+        "testing_pile_up",
+        "technical_debt",
+        "critical_bug",
+    )
+    for code in codes:
+        assert game.trigger(code).status_code == 201
 
-    by_day = {event["day"]: event for event in events(client, game)}
+    by_title = {event["title"]: event for event in events(client, game)}
+    # Keyed by the day the scenario suggests each event.
+    by_day = {
+        2: by_title["Marketing push"],
+        3: by_title["Integration error"],
+        4: by_title["Testing pile-up"],
+        6: by_title["Technical debt"],
+        7: by_title["Critical bug"],
+    }
 
     marketing = by_day[2]
     assert marketing["effect_text"] == (
@@ -257,6 +274,7 @@ def test_a_block_in_testing_is_removed_only_by_testing_points(
 ):
     game = new_game(client, db)
     to_testing(game, dice)
+    game.next_day()  # day 3: the cards entered Testing yesterday
 
     event = add_and_apply(
         game, "Test server down", effect="block_top_card", stage="testing", points=2
@@ -269,10 +287,11 @@ def test_a_block_in_testing_is_removed_only_by_testing_points(
     assert blocked(game) == [6]  # card 5 is less valuable
     refused_move = game.move(6, "done")
     assert refused_move.json()["error"]["message"] == "Card blocked"
-    dice.append(5)
+    dice.extend([5, 6])
     game.roll("testing")
+    game.roll("analysis")
 
-    help_refused = game.spend(6, "analysis", 2, help=True)  # 2 Analysis points are left
+    help_refused = game.spend(6, "analysis", 2, help=True)
     assert help_refused.status_code == 422
     assert help_refused.json()["error"]["message"] == (
         "Card blocked: only Testing points can unblock it"
@@ -303,6 +322,7 @@ def test_a_block_hits_the_most_valuable_cards_of_every_team(
 
     assert blocked(alpha) == [5, 6]
     assert blocked(beta) == [5, 6]
+    alpha.next_day()  # day 2 of both teams: the cards entered Development yesterday
     dice.append(4)
     beta.roll("development")
     freed = beta.spend(6, "development", 1)  # one point frees a card of this event
@@ -316,6 +336,7 @@ def test_a_block_takes_ready_cards_too_but_not_blocked_ones(
     """BA US-12: the most valuable card in Development, whether in progress or ready."""
     game = new_game(client, db)
     to_development(game, dice)
+    game.next_day()  # day 2
     dice.append(3)
     game.roll("development")
     game.spend(6, "development", 3)  # card 6 is ready in Development
@@ -341,6 +362,7 @@ def test_a_block_skips_cards_that_left_the_stage_or_are_blocked_already(
     to_development(game, dice, (6, 5, 4))
     add_and_apply(game, "Outage", effect="block_top_card")
     assert blocked(game) == [6]
+    game.next_day()  # day 2
     dice.append(3)
     assert game.roll("development").status_code == 200
     assert game.spend(5, "development", 3).status_code == 200
@@ -403,10 +425,12 @@ def test_with_a_skipped_die_the_day_can_be_closed_after_the_other_rolls(
 
     game.roll("analysis")
     game.roll("development")
+    game.spend(6, "analysis", 1)
 
     step = client.get(f"/v1/sessions/{game.session_id}/step", headers=game.facilitator).json()
-    assert step["title"] == "Close day 1"
-    assert step["detail"].startswith("1 of 1 teams have rolled the 2 dice allowed today.")
+    assert step["code"] == "close"
+    assert step["detail"].startswith("Alpha: day 1, ready to close.")
+    assert game.close_day().status_code == 200
 
 
 def test_a_skip_lasts_only_for_the_day_of_the_event(
@@ -415,8 +439,7 @@ def test_a_skip_lasts_only_for_the_day_of_the_event(
     game = new_game(client, db)
     add_and_apply(game, "Testers at a workshop", effect="skip_roll", stage="testing")
 
-    game.next_day()
-    game.dismiss_events()  # day 2: Marketing push
+    game.next_day()  # day 2
 
     board = game.board()
     assert (board["rules_today"], board["no_roll_stages"]) == ([], [])
@@ -424,16 +447,15 @@ def test_a_skip_lasts_only_for_the_day_of_the_event(
     assert game.roll("testing").status_code == 200
 
 
-def test_a_skip_needs_the_event_applied_and_keeps_an_earlier_roll(
+def test_a_skip_triggered_after_the_roll_keeps_the_roll(
     client: TestClient, db: Session, dice: list[int]
 ):
     game = new_game(client, db)
-    created = add_event(game, "Testers at a workshop", effect="skip_roll", stage="testing").json()
     dice.append(5)
 
-    rolled = game.roll("testing")  # the event waits: the players are not stopped by it
+    rolled = game.roll("testing")
     assert rolled.status_code == 200
-    assert apply(client, game, created).status_code == 200
+    add_and_apply(game, "Testers at a workshop", effect="skip_roll", stage="testing")
 
     board = game.board()
     assert [die["stage"] for die in board["dice"]] == ["testing"]  # the roll stays
@@ -518,7 +540,6 @@ def test_a_modifier_lasts_only_for_the_day_of_the_event(
     game = new_game(client, db)
     add_and_apply(game, "Focus day", effect="roll_modifier", stage="analysis", points=3)
     game.next_day()
-    game.dismiss_events()
     dice.append(2)
 
     assert game.roll("analysis").json()["points"] == 2

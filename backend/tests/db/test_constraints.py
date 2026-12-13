@@ -17,6 +17,7 @@ from agilesim.db.models import (
     DiceRoll,
     Facilitator,
     GameEvent,
+    GameEventTeam,
     GameSession,
     Participant,
     PointSpend,
@@ -375,7 +376,7 @@ def test_applied_event_needs_confirmation_and_timestamps(db: Session) -> None:
         db.flush()
 
 
-def test_a_scenario_event_is_instantiated_once_per_session(db: Session) -> None:
+def test_a_library_event_can_be_triggered_again_in_a_session(db: Session) -> None:
     session = f.make_session(db)
     event = db.scalars(
         sa.select(ScenarioEvent).where(ScenarioEvent.scenario_id == f.startup_flow(db).id)
@@ -395,8 +396,49 @@ def test_a_scenario_event_is_instantiated_once_per_session(db: Session) -> None:
     db.add(instance())
     db.flush()
     db.add(instance())
+    db.flush()  # the unique key of 0004 went with the library (0017)
 
-    with failing(db, IntegrityError, match="uq_game_events_session_scenario_event"):
+    count = sa.select(sa.func.count()).select_from(GameEvent)
+    assert db.scalar(count.where(GameEvent.session_id == session.id)) == 2
+
+
+def test_an_event_hits_only_teams_of_its_own_session(db: Session) -> None:
+    session = f.make_session(db)
+    foreign_team = f.make_team(db, f.make_session(db))
+    event = GameEvent(
+        session_id=session.id, day=1, title="Fire drill", description="d", source="manual"
+    )
+    db.add(event)
+    db.flush()
+    db.add(GameEventTeam(event_id=event.id, team_id=foreign_team.id, session_id=session.id, day=1))
+
+    with failing(db, IntegrityError, match="fk_game_event_teams_team"):
+        db.flush()
+
+
+def test_shared_template_versions_are_unique_but_private_copies_repeat_them(db: Session) -> None:
+    session = f.make_session(db)
+    db.add(
+        Scenario(
+            code="startup-flow", version=1, kind="kanban", name="Copy", owner_session_id=session.id
+        )
+    )
+    db.flush()  # a session's private copy keeps the template's code and version
+
+    db.add(Scenario(code="startup-flow", version=1, kind="kanban", name="Second template"))
+    with failing(db, IntegrityError, match="uq_scenarios_code_version"):
+        db.flush()
+    db.expunge_all()
+    db.add(
+        Scenario(
+            code="startup-flow",
+            version=1,
+            kind="kanban",
+            name="Second copy",
+            owner_session_id=session.id,
+        )
+    )
+    with failing(db, IntegrityError, match="uq_scenarios_owner_session_id"):
         db.flush()
 
 
@@ -546,6 +588,11 @@ INVALID_STATEMENTS = [
         "scenario_event_id = (SELECT id FROM scenario_events LIMIT 1)",
     ),
     ("ck_cards_unblock_points_range", "UPDATE cards SET unblock_points = 7"),
+    # Every team at its own pace (0017)
+    ("ck_game_sessions_total_days_range", "UPDATE game_sessions SET total_days = 31"),
+    ("ck_teams_current_day_non_negative", "UPDATE teams SET current_day = -1"),
+    ("ck_teams_wip_from_day_positive", "UPDATE teams SET wip_from_day = 0"),
+    ("ck_game_event_teams_day_positive", "UPDATE game_event_teams SET day = 0"),
 ]
 
 
@@ -566,17 +613,21 @@ def one_row_of_each(db: Session) -> None:
             ),
             CardWork(card_id=card.id, stage_id=analysis.id, squares_left=3),
             SessionStageLimit(session_id=team.session_id, stage_id=analysis.id, wip_limit=2),
-            GameEvent(
-                session_id=team.session_id,
-                day=2,
-                title="Manual event",
-                description="d",
-                source=EventSource.MANUAL,
-            ),
             SurveyResponse(participant_id=participant.id, phase="pre", confidence=3),
             AiDraft(session_id=team.session_id, kind="event", prompt="p", content="c", model="m"),
         ]
     )
+    db.flush()
+    event = GameEvent(
+        session_id=team.session_id,
+        day=2,
+        title="Manual event",
+        description="d",
+        source=EventSource.MANUAL,
+    )
+    db.add(event)
+    db.flush()
+    db.add(GameEventTeam(event_id=event.id, team_id=team.id, session_id=team.session_id, day=2))
     db.flush()
     item = BacklogItem(session_id=team.session_id, title="Tower", story_points=3, priority=1)
     db.add(item)

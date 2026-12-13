@@ -8,8 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import join, register_facilitator
-from tests.api.test_events import apply, event_with
-from tests.api.test_game import Game, new_game, two_teams
+from tests.api.test_game import Game, new_game, play_card_six_to_done, two_teams
 
 pytestmark = pytest.mark.db
 
@@ -53,9 +52,9 @@ def test_the_team_version_changes_with_every_roll_spend_and_move(game: Game, dic
 
 def test_the_session_version_follows_its_teams_events_and_days(client: TestClient, game: Game):
     seen = [session_version(game)]
-    game.next_day()  # day 2: a new day and a new event
+    game.next_day()  # day 2 of the team
     seen.append(session_version(game))
-    apply(client, game, event_with(client, game, "pull_cards"))
+    game.trigger("marketing_push")
     seen.append(session_version(game))
     session = client.get(f"/v1/sessions/{game.session_id}", headers=game.facilitator).json()
     join(client, session["join_code"], "Boris")  # a player waiting for a team
@@ -64,6 +63,32 @@ def test_the_session_version_follows_its_teams_events_and_days(client: TestClien
         f"/v1/sessions/{game.session_id}/timer", json={"minutes": 5}, headers=game.facilitator
     )
     seen.append(session_version(game))
+
+    assert len(set(seen)) == len(seen)
+
+
+def test_the_team_version_follows_its_day_its_captain_and_new_cards(
+    client: TestClient, db: Session
+):
+    alpha = new_game(client, db, start=False)
+    boris = join(client, alpha.session()["join_code"], "Boris", alpha.team_id)
+    client.post(f"/v1/sessions/{alpha.session_id}/start", headers=alpha.facilitator)
+    seen = [team_version(alpha)]
+
+    alpha.close_day(force=True, headers=alpha.facilitator)  # a new day of the team
+    seen.append(team_version(alpha))
+    client.post(
+        f"/v1/teams/{alpha.team_id}/captain-vote",
+        json={"participant_id": boris["participant"]["id"]},
+        headers=alpha.player,
+    )  # a vote and a new captain
+    seen.append(team_version(alpha))
+    client.post(
+        f"/v1/sessions/{alpha.session_id}/cards",
+        json={"title": "Late idea", "value": 30, "work": {"analysis": 1}},
+        headers=alpha.facilitator,
+    )  # a card on the board
+    seen.append(team_version(alpha))
 
     assert len(set(seen)) == len(seen)
 
@@ -138,19 +163,14 @@ def test_the_dashboard_shows_every_team_at_a_glance(game: Game, dice: list[int])
     assert (start["blocked_cards"], start["done_cards"], start["money_earned"]) == (0, 0, 0)
     assert start["avg_lead_time_days"] is None
 
-    dice.extend([6, 6, 6])
-    for stage in ("analysis", "development", "testing"):
-        game.roll(stage)
-    game.spend(6, "analysis", 2)
-    game.move(6, "development")
-    game.spend(6, "development", 3)
-    game.move(6, "testing")
-    game.spend(6, "testing", 2)
-    game.move(6, "done")
+    assert (start["current_day"], start["finished"]) == (1, False)
+
+    play_card_six_to_done(game, dice)
     [after] = dashboard(game)
 
     assert [column["count"] for column in after["columns"]] == [4, 0, 0]
-    assert (after["done_cards"], after["money_earned"], after["avg_lead_time_days"]) == (1, 60, 0)
+    assert (after["done_cards"], after["money_earned"], after["avg_lead_time_days"]) == (1, 60, 2)
+    assert after["current_day"] == 3
 
 
 def test_the_dashboard_shows_the_limits_once_they_are_on(game: Game):

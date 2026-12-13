@@ -108,3 +108,33 @@ def test_revision_0016_can_be_undone(engine: Engine, database_url: str) -> None:
 
     with engine.connect() as connection:
         assert connection.scalar(privilege) is True
+
+
+def test_revision_0017_can_be_undone(engine: Engine, database_url: str) -> None:
+    privilege = sa.text("SELECT has_table_privilege('app_write', 'scenario_cards', 'UPDATE')")
+    with engine.connect() as connection:
+        assert connection.scalar(privilege) is True
+
+    migrate.downgrade("0016", url=database_url)
+
+    assert "game_event_teams" not in sa.inspect(engine).get_table_names()
+    assert columns(engine, "teams").isdisjoint(
+        {"current_day", "finished_at", "captain_id", "captain_by_facilitator", "wip_from_day"}
+    )
+    assert "total_days" not in columns(engine, "game_sessions")
+    assert "captain_vote_id" not in columns(engine, "participants")
+    assert "owner_session_id" not in columns(engine, "scenarios")
+    with engine.connect() as connection:
+        assert connection.scalar(privilege) is False
+        leftovers = connection.scalars(
+            sa.text(
+                "SELECT proname FROM pg_proc WHERE proname IN "
+                "('guard_card_list', 'bump_card_list_version')"
+            )
+        ).all()
+    assert leftovers == []
+
+    migrate.upgrade("head", url=database_url)
+
+    assert {"current_day", "captain_id", "wip_from_day"} <= columns(engine, "teams")
+    assert "game_event_teams" in sa.inspect(engine).get_table_names()

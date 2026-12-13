@@ -104,7 +104,7 @@ def test_while_the_game_runs_only_a_player_without_a_team_gets_one(client: TestC
     assert me["team_id"] == game.team_id
 
 
-def test_the_day_timer_counts_down_for_everybody_and_stops_with_the_day(game: Game):
+def test_the_day_timer_counts_down_for_everybody_and_stops_with_the_game(game: Game):
     url = f"/v1/sessions/{game.session_id}/timer"
 
     started = game.client.post(url, json={"minutes": 5}, headers=game.facilitator)
@@ -115,9 +115,13 @@ def test_the_day_timer_counts_down_for_everybody_and_stops_with_the_day(game: Ga
     stopped = game.client.post(url, json={"minutes": 0}, headers=game.facilitator)
     assert stopped.json()["timer_seconds_left"] is None
     game.client.post(url, json={"minutes": 10}, headers=game.facilitator)
-    assert game.next_day().json()["timer_seconds_left"] is None  # a new day, no timer
+    # Every team has its own day (0017): a team's new day does not stop the session's timer.
+    assert game.next_day().json()["timer_seconds_left"] > 0
+    finish = f"/v1/sessions/{game.session_id}/finish"
+    ended = game.client.post(finish, headers=game.facilitator)
+    assert ended.json()["timer_seconds_left"] is None
     too_long = game.client.post(url, json={"minutes": 61}, headers=game.facilitator)
-    assert too_long.status_code == 422
+    assert too_long.status_code == 422  # the schema refuses it before the game state
     assert game.client.post(url, json={"minutes": 5}, headers=game.player).status_code == 403
 
 

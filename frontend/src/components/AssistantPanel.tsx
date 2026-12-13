@@ -5,8 +5,6 @@ import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
 import type {
   ChatMessage,
-  EventProposal,
-  GameEvent,
   RetroContent,
   RetroDraft,
   SessionStatus,
@@ -177,146 +175,6 @@ function Chat({ sessionId, allowed }: { sessionId: string; allowed: boolean }) {
           </button>
         </div>
       </form>
-    </div>
-  );
-}
-
-/**
- * US-24: the AI words today's scheduled event. Its effect stays the scenario's; the facilitator
- * edits the text, approves or rejects it, and then applies the event in the Events panel.
- */
-function EventIdea({
-  sessionId,
-  event,
-  hintAllowed,
-  onApproved,
-}: {
-  sessionId: string;
-  event: GameEvent;
-  hintAllowed: boolean;
-  onApproved: () => void;
-}) {
-  const [hint, setHint] = useState("");
-  const [proposal, setProposal] = useState<EventProposal | null>(null);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [review, setReview] = useState<"approved" | "rejected" | null>(null);
-  const action = useAction();
-
-  const propose = async () => {
-    // The wish is typed text: it goes to the AI only with the opt-in on.
-    const result = await action.run(() =>
-      api.proposeEvent(sessionId, hintAllowed ? hint.trim() : ""),
-    );
-    if (result !== undefined) {
-      setProposal(result);
-      setTitle(result.title);
-      setDescription(result.description);
-      setReview(null);
-    }
-  };
-
-  const decide = async (approve: boolean) => {
-    if (proposal === null) {
-      return;
-    }
-    const body = approve
-      ? { approve, title: title.trim(), description: description.trim() }
-      : { approve };
-    const result = await action.run(() => api.reviewDraft(sessionId, proposal.draft_id, body));
-    if (result !== undefined && result.status !== "draft") {
-      setReview(result.status);
-      if (result.status === "approved") {
-        onApproved();
-      }
-    }
-  };
-
-  const editable = proposal !== null && review === null;
-
-  return (
-    <div className="assistant-block">
-      <h3>Event of the day</h3>
-      <p className="card-meta">
-        Today: <strong>{event.title}</strong>. The AI can word it for your group; what the event
-        does stays the same.
-      </p>
-      <label htmlFor="assistant-hint">Your wish (optional)</label>
-      <input
-        id="assistant-hint"
-        maxLength={300}
-        value={hint}
-        disabled={!hintAllowed}
-        onChange={(change) => setHint(change.target.value)}
-        placeholder={
-          hintAllowed ? "For example: something about testing" : "Needs the AI opt-in above"
-        }
-      />
-      <button type="button" disabled={action.busy} onClick={() => void propose()}>
-        Propose event text
-      </button>
-      {action.busy ? <LoadingState label="Writing the event…" /> : null}
-      <Problem error={action.error} />
-      {proposal !== null ? (
-        <div className="assistant-result">
-          <label htmlFor="proposal-title">Title</label>
-          <input
-            id="proposal-title"
-            maxLength={120}
-            value={title}
-            disabled={!editable}
-            onChange={(change) => setTitle(change.target.value)}
-          />
-          <label htmlFor="proposal-description">What happens</label>
-          <textarea
-            id="proposal-description"
-            rows={3}
-            maxLength={2000}
-            value={description}
-            disabled={!editable}
-            onChange={(change) => setDescription(change.target.value)}
-          />
-          <p className="card-meta">Action: {proposal.event.effect_text}</p>
-          {proposal.affected.length > 0 ? (
-            <ul className="affected" aria-label="Cards the event affects">
-              {proposal.affected.map((team) => (
-                <li key={team.team_id}>
-                  {team.team_name}:{" "}
-                  {team.cards.length > 0
-                    ? team.cards.map((number) => `ID-${number}`).join(", ")
-                    : "no card"}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <p className="card-meta">Why: {proposal.reason}</p>
-          {review === null ? (
-            <div className="card-actions">
-              <button
-                type="button"
-                disabled={action.busy || title.trim() === "" || description.trim() === ""}
-                onClick={() => void decide(true)}
-              >
-                Approve the text
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                disabled={action.busy}
-                onClick={() => void decide(false)}
-              >
-                Reject
-              </button>
-            </div>
-          ) : (
-            <p className="card-meta" role="status">
-              {review === "approved"
-                ? "Approved: the event has the new text. Apply it in Events."
-                : "Rejected: the event keeps its text."}
-            </p>
-          )}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -540,7 +398,6 @@ export function AssistantPanel({
   status,
   teams,
   aiFreeText,
-  scheduledEvent,
   onSessionChanged,
 }: {
   sessionId: string;
@@ -548,9 +405,7 @@ export function AssistantPanel({
   teams: Team[];
   /** The AI opt-in of the session (SessionOut.ai_free_text). */
   aiFreeText: boolean;
-  /** Today's scheduled event while it still waits, or null (US-24). */
-  scheduledEvent: GameEvent | null;
-  /** The session or its events changed (opt-in switched, event text approved). */
+  /** The session changed (opt-in switched). */
   onSessionChanged: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.assistantStatus(signal), []);
@@ -580,14 +435,8 @@ export function AssistantPanel({
           <div className="assistant-grid">
             <Chat sessionId={sessionId} allowed={aiFreeText} />
             <div>
-              {status === "running" && scheduledEvent !== null ? (
-                <EventIdea
-                  key={scheduledEvent.id}
-                  sessionId={sessionId}
-                  event={scheduledEvent}
-                  hintAllowed={aiFreeText}
-                  onApproved={onSessionChanged}
-                />
+              {status === "running" ? (
+                <p className="card-meta">The AI proposes events in the Events panel.</p>
               ) : null}
               {status !== "lobby" && teams.length > 0 ? (
                 <Retro sessionId={sessionId} teams={teams} />

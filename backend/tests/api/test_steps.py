@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from tests.api.conftest import register_facilitator
-from tests.api.test_game import Game, new_game
+from tests.api.test_game import Game, new_game, two_teams
 
 pytestmark = pytest.mark.db
 
@@ -21,30 +21,39 @@ def step(client: TestClient, game: Game) -> dict:
     return response.json()
 
 
-def test_the_step_follows_the_day(client: TestClient, game: Game, dice: list[int]):
-    first = step(client, game)
-    assert (first["code"], first["day"], first["close_allowed"]) == ("play", 1, True)
-    assert first["title"] == "Day 1: pull cards, then roll the dice"
-    assert first["detail"].startswith("0 of 1 teams have rolled all three dice today.")
-    assert "three dice" in first["help"]
+def test_the_step_follows_each_team(client: TestClient, db: Session, dice: list[int]):
+    alpha, _ = two_teams(client, db)
 
+    first = step(client, alpha)
     dice.extend([3, 4, 5])
-    game.roll("analysis")
-    assert step(client, game)["code"] == "play"  # one die is not "rolled" (m10)
-    game.roll("development")
-    game.roll("testing")
-    assert step(client, game)["title"] == "Close day 1"
+    for stage in ("analysis", "development", "testing"):
+        alpha.roll(stage)
+    alpha.spend(6, "analysis", 1)
+    alpha_ready = step(client, alpha)
+    alpha.close_day()  # Anna, the captain of Alpha
+    moved_on = step(client, alpha)
 
-    game.next_day()  # day 2: Marketing push waits
-    waiting = step(client, game)
-    assert waiting["code"] == "decide_event"
-    assert waiting["title"] == "Day 2: confirm the event"
-    assert waiting["close_allowed"] is False
-    assert "Marketing push" in waiting["detail"]
+    assert (first["code"], first["day"], first["close_allowed"]) == ("play", 1, True)
+    assert first["title"] == "Teams play at their own pace"
+    assert first["detail"].startswith("Alpha: day 1; Beta: day 1.")
+    assert "three dice" in first["help"]
+    assert alpha_ready["detail"].startswith("Alpha: day 1, ready to close; Beta: day 1.")
+    assert moved_on["day"] == 2
+    assert moved_on["detail"].startswith("Alpha: day 2; Beta: day 1.")
+
+
+def test_the_step_is_to_close_when_every_team_can(client: TestClient, game: Game, dice: list[int]):
+    dice.extend([3, 4, 5])
+    for stage in ("analysis", "development", "testing"):
+        game.roll(stage)
+    game.spend(6, "analysis", 1)
+
+    ready = step(client, game)
+
+    assert (ready["code"], ready["title"]) == ("close", "Captains can close their days")
 
 
 def test_a_paused_game_says_so_first(client: TestClient, game: Game):
-    game.next_day()  # an event waits too, but the pause comes first
     game.client.post(
         f"/v1/sessions/{game.session_id}/pause", json={"paused": True}, headers=game.facilitator
     )
@@ -59,14 +68,10 @@ def test_a_paused_game_says_so_first(client: TestClient, game: Game):
     assert "stands still" in paused["help"]
 
 
-def test_the_step_asks_for_the_wip_limits_in_round_two(client: TestClient, game: Game):
+def test_the_step_no_longer_asks_for_the_wip_limits(client: TestClient, game: Game):
     for _ in range(4):
-        game.next_day()
+        game.next_day()  # day 5: the limits are switched on whenever the facilitator wants
 
-    wip = step(client, game)
-    assert (wip["code"], wip["title"]) == ("switch_on_wip", "Day 5: switch on the WIP limits")
-    assert wip["close_allowed"] is False  # m7: Round 2 is not played without the limits
-    game.wip_limits()
     assert step(client, game)["code"] == "play"
 
 

@@ -10,9 +10,10 @@ export const STAGES: { code: StageCode; label: string }[] = [
 
 export const WORK_STAGES: WorkStage[] = ["analysis", "development", "testing"];
 
+/** Days of a Startup Flow game unless the facilitator chooses another number (1 to 30). */
 export const GAME_DAYS = 8;
-/** Days 1-4 are Round 1, without WIP limits; the facilitator switches them on from day 4. */
-export const FIRST_ROUND_LAST_DAY = 4;
+export const MIN_DAYS = 1;
+export const MAX_DAYS = 30;
 export const POLL_MS = 3000;
 /** Live updates (US-04, US-21: within 2 s): the version is asked for every second... */
 export const VERSION_POLL_MS = 1000;
@@ -22,6 +23,14 @@ export const SAFETY_POLL_MS = 15000;
 export const SPEND_MAX = 7;
 /** Help from another stage counts half, so it needs at least 2 points (US-09). */
 export const HELP_MIN_POINTS = 2;
+
+/** The label of a card's state in a work stage: "ready" is shown as "Done" (supervisor's table). */
+export function stateLabel(state: "in_progress" | "ready" | null): string {
+  if (state === "ready") {
+    return "Done";
+  }
+  return state === "in_progress" ? "In progress" : "";
+}
 
 export function stageLabel(code: string): string {
   return STAGES.find((stage) => stage.code === code)?.label ?? code;

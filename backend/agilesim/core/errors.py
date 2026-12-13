@@ -40,6 +40,13 @@ class ConflictError(DomainError):
     code = "conflict"
 
 
+class GoneError(DomainError):
+    """An endpoint that no longer exists; the message says what replaced it."""
+
+    status_code = 410
+    code = "gone"
+
+
 class RuleViolationError(DomainError):
     """The action is well-formed but a rule of the game forbids it (WIP limit, wrong stage...)."""
 

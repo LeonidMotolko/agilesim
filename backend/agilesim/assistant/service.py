@@ -1,4 +1,5 @@
-"""The assistant's use cases: chat with tools, event proposal and retrospective draft."""
+"""The assistant's use cases: chat with tools, event proposal, card proposals and the
+retrospective draft."""
 
 import json
 import logging
@@ -9,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ValidationError
@@ -24,10 +25,12 @@ from agilesim.assistant.tools import (
     TOOL_DEFINITIONS,
     TOOL_NAMES,
     SessionTools,
+    affected_cards,
+    event_library,
+    playing_teams,
     restore_team_names,
 )
 from agilesim.config import Settings
-from agilesim.core.constants import GAME_DAYS
 from agilesim.core.errors import (
     AssistantDisabledError,
     AssistantUnavailableError,
@@ -40,18 +43,26 @@ from agilesim.core.errors import (
 from agilesim.db.enums import (
     AiDraftKind,
     AiDraftStatus,
-    EventSource,
-    EventStatus,
     SessionStatus,
 )
-from agilesim.db.models import AiDraft, GameEvent, GameSession, Participant
-from agilesim.repositories.events import EventRepository
+from agilesim.db.models import AiDraft, GameSession, Participant, ScenarioEvent, Team
 from agilesim.repositories.sessions import SessionRepository, TeamRepository
-from agilesim.rules.events import EffectError, EffectParams, check_effect, effect_text
+from agilesim.rules.events import (
+    EffectError,
+    EffectParams,
+    check_effect,
+    effect_text,
+    template_params,
+)
 from agilesim.schemas.assistant import (
+    MAX_CARD_SQUARES,
+    MAX_CARD_TITLE,
+    MAX_CARD_VALUE,
     MAX_HISTORY,
     AffectedCards,
     AssistantStatusOut,
+    CardsProposalOut,
+    CardsRequest,
     ChatReply,
     ChatRequest,
     DraftOut,
@@ -61,6 +72,8 @@ from agilesim.schemas.assistant import (
     EventProposalOut,
     EventProposalRequest,
     FeedbackOut,
+    ProposedCard,
+    ProposedCardWork,
     RetroContent,
     RetroDraftOut,
     ToolUse,
@@ -82,14 +95,29 @@ EFFECT_OUTSIDE = "The AI could not turn the text into an allowed effect; choose 
 # The retrospective draft waits for the AI in a worker thread, so it can stop waiting after
 # assistant_retro_timeout_seconds (US-23) and offer the template text instead.
 _RETRO_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="retro-draft")
+# Card proposals: 30 cards of about 40 output tokens each, with room to spare; the fast model
+# writes them in about 5 to 12 s. The facilitator waits at most CARDS_TIMEOUT_SECONDS, then gets
+# the template set; a repair is tried only while CARDS_REPAIR_SECONDS of that time are left.
+CARDS_MAX_TOKENS = 3000
+CARDS_TIMEOUT_SECONDS = 25.0
+CARDS_REPAIR_SECONDS = 10.0
+_CARD_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="card-proposals")
 
 
 class _EventAnswer(BaseModel):
+    choice: str  # "library" or "own"
+    library_code: str | None = None
+    effect: str | None = None
+    stage: str | None = None
+    amount: int | None = None
+    points: int | None = None
     title: str
     description: str
-    action: str
-    cards: list[int] = []
     reason: str
+
+
+def _library_params(template: ScenarioEvent) -> EffectParams:
+    return template_params(template.effect, template.effect_amount, template.effect_card_numbers)
 
 
 class _EffectAnswer(BaseModel):
@@ -100,6 +128,11 @@ class _EffectAnswer(BaseModel):
     amount: int | None = None
     points: int | None = None
     reason: str
+
+
+class _CardsAnswer(BaseModel):
+    # Each card is checked on its own (valid_cards): one broken card drops only itself.
+    cards: list[Any]
 
 
 def _cards(count: int) -> str:
@@ -139,6 +172,81 @@ def template_retro(metrics: dict[str, Any]) -> RetroContent:
         to_improve=to_improve[:4],
         experiments=experiments,
     )
+
+
+# Generic features of a small web product, for the template card set.
+TEMPLATE_CARD_TITLES = (
+    "User sign-up",
+    "Login with e-mail",
+    "Product search",
+    "Shopping cart",
+    "Online payment",
+    "Order history",
+    "Push notifications",
+    "User profile page",
+    "Admin dashboard",
+    "Password reset",
+    "Customer reviews",
+    "Discount codes",
+    "Mobile layout",
+    "Invoice export",
+    "Usage analytics",
+    "Help centre",
+    "Live chat support",
+    "Referral programme",
+    "Dark mode",
+    "Data backup",
+    "Two-factor login",
+    "E-mail newsletter",
+    "Wish list",
+    "Delivery tracking",
+    "Multi-language interface",
+    "Subscription plans",
+    "Social sharing",
+    "Onboarding tour",
+    "Feedback form",
+    "Public API",
+)
+
+
+def template_cards(count: int) -> list[ProposedCard]:
+    """A generic card set offered when the AI is off, rate-limited, too slow or failed: the same
+    ``count`` cards every time, values 20 to 120 in steps of 5, work 1 to 6 squares per stage."""
+    cards = []
+    for index in range(min(count, len(TEMPLATE_CARD_TITLES))):
+        cards.append(
+            ProposedCard(
+                title=TEMPLATE_CARD_TITLES[index],
+                # 8 and 21 share no factor, so the first 21 cards all get different values.
+                value=20 + (index * 8) % 21 * 5,
+                work=ProposedCardWork(
+                    analysis=1 + (index * 5) % 4,
+                    development=1 + (index * 7 + 2) % 6,
+                    testing=1 + (index * 3 + 1) % 5,
+                ),
+            )
+        )
+    return cards
+
+
+def valid_cards(raw: list[Any], count: int) -> tuple[list[ProposedCard], int]:
+    """The AI's cards that keep the card rules (``ProposedCard``), titles unique (any case), at
+    most ``count``; and how many were dropped as invalid or repeated."""
+    kept: list[ProposedCard] = []
+    titles: set[str] = set()
+    dropped = 0
+    for item in raw:
+        try:
+            card = ProposedCard.model_validate(item)
+        except ValidationError:
+            dropped += 1
+            continue
+        if card.title.casefold() in titles:
+            dropped += 1
+            continue
+        titles.add(card.title.casefold())
+        kept.append(card)
+    return kept[:count], dropped
 
 
 @dataclass
@@ -283,60 +391,80 @@ class AssistantService:
 
     # ------------------------------------------------------------------ event proposal
 
-    def _scheduled_event_today(self, game: GameSession) -> tuple[GameEvent, Any]:
-        for event, template in EventRepository(self._session).list_for_session(game.id):
-            if (
-                event.day == game.current_day
-                and event.source is EventSource.TEMPLATE
-                and template is not None
-                and event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED)
-            ):
-                return event, template
-        raise ConflictError("No scheduled event waits today")
+    def _target_teams(self, game: GameSession, team_ids: list[uuid.UUID] | None) -> list[Team]:
+        """The teams an event would hit: the chosen ones, or every team still playing."""
+        teams = self._teams.list_for_session(game.id)
+        if team_ids:
+            by_id = {team.id: team for team in teams}
+            unknown = [team_id for team_id in team_ids if team_id not in by_id]
+            if unknown:
+                raise NotFoundError("Team not found in this session")
+            chosen = [by_id[team_id] for team_id in dict.fromkeys(team_ids)]
+            if not playing_teams(chosen):
+                raise ConflictError("The chosen teams have finished the game")
+            return playing_teams(chosen)
+        playing = playing_teams(teams)
+        if not playing:
+            raise ConflictError("No team is still playing")
+        return playing
 
     def propose_event(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: EventProposalRequest
     ) -> EventProposalOut:
-        """Word today's scheduled event for the board state (US-24, Q22).
+        """Propose one event for the chosen teams (US-24, after the supervisor's feedback of
+        12 December): one event of the session's library (the scenario's event cards, usable on
+        any day) or an own event with one effect of the catalogue, worded for the boards.
 
-        The scenario fixes the event days and effects; the AI writes the text and names the
-        action and the cards. An action outside the allowed list (the event's own effect) or a
-        card the rules would not touch discards the draft. Nothing changes in the game until the
-        facilitator approves the draft (``review_draft``) and then applies the event.
+        There is no day schedule: the AI picks what fits the data. Its choice is checked against
+        the library codes and ``check_effect``; anything else is repaired once and then discards
+        the draft (422). The affected cards are computed by the system, not by the model.
+        Nothing changes in the game: the proposal is a draft; the facilitator triggers the
+        event herself (POST /sessions/{id}/events with the proposal's fields) or drops it, and
+        records her decision with ``review_draft``.
         """
         game = self._owned(session_id, facilitator_id)
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("Events can be proposed only while the game is running")
-        event, template = self._scheduled_event_today(game)
+        teams = self._target_teams(game, body.team_ids)
+        library = {template.code: template for template in event_library(self._session, game)}
         client = self._ready(facilitator_id)
         # Without the opt-in nothing the facilitator typed goes to the model (US-23 AC1): team
-        # labels instead of names, no session name, own events by their effect only, and the
-        # scenario's text of the event instead of a wording she edited (SessionTools).
+        # labels instead of names, no session name, own events by their effect only, card
+        # numbers without titles (SessionTools, neutral mode).
         neutral = not game.ai_free_text
         tools = SessionTools(self._session, game, facilitator_id, neutral=neutral)
         labels = tools.team_labels()
         names = tools.label_names()
-        affected = EventService(self._session).affected_cards(game, template)
-        allowed_cards = {number for _, numbers in affected for number in numbers}
+        library_affected = {
+            code: affected_cards(self._session, game, _library_params(template), teams)
+            for code, template in library.items()
+        }
         facts = {
             "overview": tools.overview(),
-            "teams": [tools.team_metrics(team) for team in self._teams.list_for_session(game.id)],
+            "teams": [tools.team_metrics(team) for team in teams],
         }
-        allowed = [template.effect.value]
         hint = body.hint.strip() if game.ai_free_text else ""
-        title, description = (
-            (template.title, template.description) if neutral else (event.title, event.description)
-        )
         prompt = prompts.EVENT_PROPOSAL_TEMPLATE.format(
-            day=game.current_day,
-            days=GAME_DAYS,
-            event=json.dumps(
-                {"title": title, "description": description, "effect": template.effect.value},
-                ensure_ascii=False,
+            days=game.total_days,
+            teams=json.dumps(
+                {tools.team_label(team): team.current_day for team in teams}, ensure_ascii=False
             ),
-            allowed=", ".join(allowed),
-            affected=json.dumps(
-                {labels.get(team.id, team.name): numbers for team, numbers in affected},
+            library=json.dumps(
+                [
+                    {
+                        "code": template.code,
+                        "title": template.title,
+                        "description": template.description,
+                        "effect": effect_text(_library_params(template)),
+                        "affected_cards": {
+                            labels.get(team.id, team.name): numbers
+                            for team, numbers in library_affected[template.code]
+                        },
+                    }
+                    for template in library.values()
+                ],
                 ensure_ascii=False,
             ),
             facts=json.dumps(facts, ensure_ascii=False),
@@ -346,22 +474,36 @@ class AssistantService:
         usage = _Usage("event_proposal", game.id)
         model = self._settings.assistant_fast_model
         outside = False
+        chosen: list[EffectParams] = []
 
         def check(answer: _EventAnswer) -> str | None:
             nonlocal outside
             outside = False
+            chosen.clear()
             if not answer.title.strip() or len(answer.title) > MAX_EVENT_TITLE:
                 return f"the title must have 1 to {MAX_EVENT_TITLE} characters"
             if not answer.description.strip() or len(answer.description) > MAX_EVENT_DESCRIPTION:
                 return f"the description must have 1 to {MAX_EVENT_DESCRIPTION} characters"
-            if answer.action.strip() not in allowed:
-                outside = True
-                return f"the action must be one of: {', '.join(allowed)}"
-            unknown = sorted(set(answer.cards) - allowed_cards)
-            if unknown:
-                outside = True
-                return f"these cards are not affected by the event: {unknown}"
-            return None
+            choice = answer.choice.strip()
+            if choice == "library":
+                template = library.get((answer.library_code or "").strip())
+                if template is None:
+                    outside = True
+                    return f"the library_code must be one of: {', '.join(library) or '(none)'}"
+                chosen.append(_library_params(template))
+                return None
+            if choice == "own":
+                try:
+                    params = check_effect(
+                        (answer.effect or "").strip(), answer.stage, answer.amount, answer.points
+                    )
+                except EffectError as exc:
+                    outside = True
+                    return str(exc)
+                chosen.append(params)
+                return None
+            outside = True
+            return "the choice must be library or own"
 
         try:
             answer, reply = self._structured(
@@ -370,9 +512,13 @@ class AssistantService:
         except AssistantUnavailableError as exc:
             if outside:
                 raise RuleViolationError(
-                    "The AI proposed an action outside the allowed list; the draft was discarded"
+                    "The AI proposed an event outside the library and the catalogue; the draft "
+                    "was discarded"
                 ) from exc
             raise
+        params = chosen[0]
+        kind: Literal["library", "own"] = "library" if answer.choice.strip() == "library" else "own"
+        library_code = (answer.library_code or "").strip() if kind == "library" else None
         if names:
             # The facilitator reads the real team names where the model wrote "Team 1".
             answer = answer.model_copy(
@@ -382,7 +528,27 @@ class AssistantService:
                     "reason": restore_team_names(answer.reason, names),
                 }
             )
-        content = {**answer.model_dump(), "event_id": str(event.id)}
+        title = answer.title.strip()
+        description = answer.description.strip()
+        reason = answer.reason.strip()
+        affected = (
+            library_affected[library_code]
+            if library_code is not None
+            else affected_cards(self._session, game, params, teams)
+        )
+        own = kind == "own"
+        content = {
+            "kind": kind,
+            "library_code": library_code,
+            "title": title,
+            "description": description,
+            "effect": params.effect.value,
+            "stage": params.stage if own else None,
+            "amount": params.amount if own else None,
+            "points": params.points if own else None,
+            "team_ids": [str(team.id) for team in teams],
+            "reason": reason,
+        }
         draft = AiDraft(
             session_id=game.id,
             kind=AiDraftKind.EVENT,
@@ -394,17 +560,23 @@ class AssistantService:
         self._session.flush()
         self._session.refresh(draft)  # reads created_at, set by the database
         self._session.commit()
-        usage.log("ok", event_id=str(event.id))
+        usage.log("ok", event_kind=kind, effect=params.effect.value)
         return EventProposalOut(
-            event=EventService.out_of(event, template),
-            title=answer.title.strip(),
-            description=answer.description.strip(),
-            action=answer.action.strip(),
+            kind=kind,
+            library_code=library_code,
+            title=title,
+            description=description,
+            effect=params.effect.value,
+            stage=params.stage if own else None,
+            amount=params.amount if own else None,
+            points=params.points if own else None,
+            effect_text=effect_text(params),
+            team_ids=[team.id for team in teams],
             affected=[
                 AffectedCards(team_id=team.id, team_name=team.name, cards=numbers)
                 for team, numbers in affected
             ],
-            reason=answer.reason,
+            reason=reason,
             draft_id=draft.id,
             model=draft.model,
         )
@@ -431,8 +603,7 @@ class AssistantService:
             raise ConflictError("Events can be added only while the game is running")
         client = self._ready(facilitator_id)
         prompt = prompts.EVENT_EFFECT_TEMPLATE.format(
-            day=game.current_day,
-            days=GAME_DAYS,
+            days=game.total_days,
             text=json.dumps(body.text.strip(), ensure_ascii=False),
         )
         session_key = game.id
@@ -482,6 +653,86 @@ class AssistantService:
             model=reply.model or model,
         )
 
+    # ------------------------------------------------------------------ card proposals
+
+    def propose_cards(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: CardsRequest
+    ) -> CardsProposalOut:
+        """Backlog cards written from the facilitator's instruction (supervisor's feedback of
+        12 December): proposals only, nothing is saved.
+
+        The instruction is her typed text; it goes to the fast model because she pressed
+        "Generate" in a dialog that says so (an explicit request, like the effect of an own
+        event), and nothing else of the session is sent: no session, team or player names, no
+        game data. The model answers through ``submit_cards``; every card is checked like the
+        card body (``ProposedCard``) and an invalid or repeated card is dropped. When no card is
+        valid the answer is repaired once. When the AI is off, rate-limited, slower than
+        ``CARDS_TIMEOUT_SECONDS`` or fails, the template set is offered with the reason.
+        The facilitator saves the cards she accepts with POST /sessions/{id}/cards/bulk.
+        """
+        game = self._owned(session_id, facilitator_id)
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
+        if game.status is SessionStatus.FINISHED:
+            raise ConflictError("The game is over")
+        try:
+            client = self._ready(facilitator_id)
+        except AssistantDisabledError:
+            return _template_proposal(
+                body.count, "The AI assistant is not configured; generic cards are shown"
+            )
+        except TooManyRequestsError as exc:
+            return _template_proposal(body.count, str(exc))
+        prompt = prompts.CARDS_TEMPLATE.format(
+            count=body.count,
+            instruction=json.dumps(body.instruction, ensure_ascii=False),
+            title_max=MAX_CARD_TITLE,
+            value_max=MAX_CARD_VALUE,
+            squares_max=MAX_CARD_SQUARES,
+        )
+        session_key = game.id
+        self._session.commit()  # no transaction stays open while the AI answers (A14)
+        usage = _Usage("cards", session_key)
+        model = self._settings.assistant_fast_model
+        kept: list[ProposedCard] = []
+        dropped = [0]
+
+        def check(answer: _CardsAnswer) -> str | None:
+            cards, dropped[0] = valid_cards(answer.cards, body.count)
+            kept[:] = cards
+            if not cards:
+                return (
+                    f"no card kept the rules: a title of 1 to {MAX_CARD_TITLE} characters, a "
+                    f"value of 0 to {MAX_CARD_VALUE}, and 0 to {MAX_CARD_SQUARES} squares per "
+                    "stage with at least one above 0"
+                )
+            return None
+
+        timeout = CARDS_TIMEOUT_SECONDS
+        future = _CARD_WORKERS.submit(
+            self._structured,
+            client,
+            usage,
+            model,
+            prompt,
+            prompts.SUBMIT_CARDS_TOOL,
+            _CardsAnswer,
+            check,
+            max_tokens=CARDS_MAX_TOKENS,
+            repair_until=time.monotonic() + timeout - CARDS_REPAIR_SECONDS,
+        )
+        try:
+            _, reply = future.result(timeout=timeout)
+        except FutureTimeoutError:
+            usage.log("timeout")
+            return _template_proposal(body.count, f"The AI did not answer within {timeout:g} s")
+        except AssistantUnavailableError as exc:
+            return _template_proposal(body.count, str(exc))
+        usage.log("ok", cards=len(kept), dropped=dropped[0])
+        return CardsProposalOut(
+            cards=list(kept), source="ai", dropped=dropped[0], model=reply.model or model
+        )
+
     # ------------------------------------------------------------------ retrospective draft
 
     def _retro_facts(self, tools: SessionTools, team: Any) -> dict[str, Any]:
@@ -529,8 +780,8 @@ class AssistantService:
         names = tools.label_names()
         prompt = prompts.RETRO_FEEDBACK_TEMPLATE.format(
             team=tools.team_label(team),
-            day=game.current_day,
-            days=GAME_DAYS,
+            day=team.current_day,
+            days=game.total_days,
             facts=json.dumps(facts, ensure_ascii=False),
         )
         content: RetroContent | None = None
@@ -635,8 +886,10 @@ class AssistantService:
     ) -> DraftOut:
         """Approve (possibly edited) or reject a draft (US-23, US-24).
 
-        An edited retrospective is checked against the game data again. An approved event draft
-        gives today's scheduled event its (edited) wording; the facilitator then applies it.
+        An edited retrospective is checked against the game data again. An event draft records
+        the facilitator's decision on the proposal and keeps her edited wording; it changes no
+        board: she triggers the event herself with POST /sessions/{id}/events (no event waits
+        and nothing locks the game any more).
         """
         body = review if isinstance(review, DraftReview) else DraftReview(approve=review)
         game = self._owned(session_id, facilitator_id)
@@ -657,18 +910,11 @@ class AssistantService:
                     )
             draft.content = body.content.model_dump_json()
         if body.approve and draft.kind is AiDraftKind.EVENT:
-            # Locked like apply and dismiss: the wording never changes while the day closes.
-            SessionRepository(self._session).get_for_update(game.id)
             data = json.loads(draft.content)
-            found = EventRepository(self._session).get(game.id, uuid.UUID(data["event_id"]))
-            if found is None:
-                raise NotFoundError("The event of this draft no longer exists")
-            event = found[0]
-            if event.status not in (EventStatus.PROPOSED, EventStatus.CONFIRMED):
-                raise ConflictError(f"The event is already {event.status.value}")
-            event.title = (body.title or data["title"]).strip()[:120]
-            event.description = (body.description or data["description"]).strip()[:2000]
-            data.update(title=event.title, description=event.description)
+            data.update(
+                title=(body.title or data["title"]).strip()[:120],
+                description=(body.description or data["description"]).strip()[:2000],
+            )
             draft.content = json.dumps(data, ensure_ascii=False)
         draft.status = AiDraftStatus.APPROVED if body.approve else AiDraftStatus.REJECTED
         draft.reviewed_by = facilitator_id
@@ -737,15 +983,19 @@ class AssistantService:
         *,
         accept_after_repair: bool = False,
         repair_until: float | None = None,
+        max_tokens: int | None = None,
     ) -> tuple[T, LlmReply]:
         """Make the model answer through ``tool``, validate, and repair once if needed.
 
         With ``accept_after_repair`` an answer that is well-formed but still fails ``check``
         after the repair is returned anyway (the caller reports the problem to the user). With
         ``repair_until`` (a ``time.monotonic()`` value) the repair is skipped when it is too late
-        for a second answer.
+        for a second answer. ``max_tokens`` defaults to the limit of the retrospective or of an
+        event answer.
         """
         messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+        if max_tokens is None:
+            max_tokens = RETRO_MAX_TOKENS if tool is prompts.SUBMIT_RETRO_TOOL else EVENT_MAX_TOKENS
         problem = "no answer"
         for attempt in range(2):
             try:
@@ -754,9 +1004,7 @@ class AssistantService:
                     system=prompts.SYSTEM_PROMPT,
                     messages=messages,
                     tools=[tool],
-                    max_tokens=RETRO_MAX_TOKENS
-                    if tool is prompts.SUBMIT_RETRO_TOOL
-                    else EVENT_MAX_TOKENS,
+                    max_tokens=max_tokens,
                     # Not forced with tool_choice: the chat model refuses a forced tool (the API
                     # answers 400, seen in production). The prompt asks for the tool, it is the
                     # only one offered, and an answer without it is repaired once below.
@@ -816,6 +1064,13 @@ class AssistantService:
                     )
         usage.log("invalid_answer", problem=problem[:200])
         raise AssistantUnavailableError(f"The AI answer could not be used: {problem[:200]}")
+
+
+def _template_proposal(count: int, reason: str) -> CardsProposalOut:
+    logger.info("card proposals from the template: %s", reason)
+    return CardsProposalOut(
+        cards=template_cards(count), source="template", fallback_reason=reason, model=TEMPLATE_MODEL
+    )
 
 
 def _unquote_lists(arguments: dict[str, Any]) -> dict[str, Any]:

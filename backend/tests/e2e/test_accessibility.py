@@ -6,7 +6,10 @@ Security Policy), and an init script is added by the browser itself, so the poli
 
 The app follows the system theme (``prefers-color-scheme`` in styles.css), so every screen is
 audited in the light and in the dark theme, and the audits include the states with the
-strongest colours: an error banner, a rolled die and a paused game. Text on the striped blocked
+strongest colours: an error banner, a rolled die and a paused game. The panels of the
+feedback of 12 December are audited too: the lobby's card list with the AI's proposals, the
+teams panel with the question before a day is forced closed, the events library and "Add a
+card", and the player's captain vote and close-day conditions. Text on the striped blocked
 card is out of axe's reach (it reports text over a background image as "incomplete"); the
 colour pairs of both themes are checked by frontend/src/styles.contrast.test.ts.
 """
@@ -27,6 +30,7 @@ from tests.e2e.conftest import (
     join_code,
     join_game,
     unique,
+    vote_captain,
 )
 
 AXE_URL = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.10.2/axe.min.js"
@@ -124,17 +128,49 @@ def test_the_game_screens_are_accessible(
     code = join_code(page)
     assert_accessible(page, "session lobby" + theme)
 
+    # The lobby's card list with the AI's proposals (the template set without an AI key).
+    cards = page.locator("section.panel").filter(
+        has=page.get_by_role("heading", name="Cards", exact=True)
+    )
+    cards.get_by_role("button", name="Generate with AI").click()
+    generator = cards.get_by_role("region", name="Generate cards with AI")
+    generator.get_by_label("What cards do you want?").fill("Cards for a fintech startup")
+    generator.get_by_label("Number of cards").fill("2")
+    generator.get_by_role("button", name="Generate", exact=True).click()
+    expect(generator.get_by_role("button", name="Add accepted cards (0)")).to_be_visible(
+        timeout=SLOW
+    )
+    generator.get_by_role("button", name=re.compile(r"^Accept card 1, ")).click()
+    assert_accessible(page, "session lobby, proposed cards" + theme)
+    generator.get_by_role("button", name="Close", exact=True).click()
+
     player = with_axe(new_player_page(), axe_source, color_scheme)
     join_game(player, code, team, "Ann")
     assert_accessible(player, "player board before the start" + theme)
 
     page.get_by_role("button", name="Start the game").click()
-    expect(page.get_by_role("button", name="Close day 1")).to_be_visible()
+    expect(page.get_by_role("button", name=f"Close day 1 for {team}")).to_be_visible()
     dashboard = page.locator("section.panel").filter(
         has=page.get_by_role("heading", name="Dashboard", exact=True)
     )
     expect(dashboard.get_by_role("row").filter(has_text=team)).to_be_visible(timeout=SLOW)
+    # The page now also holds the teams panel, the events library with its team picker and
+    # "Add a card".
+    expect(page.get_by_role("button", name="Trigger Marketing push")).to_be_visible()
     assert_accessible(page, "facilitator dashboard, day 1" + theme)
+
+    # The question before a day is forced closed (nobody rolled yet), then cancelled.
+    page.get_by_role("button", name=f"Close day 1 for {team}").click()
+    check = page.get_by_role("region", name=f"Before closing day 1 of {team}")
+    expect(check).to_be_visible()
+    assert_accessible(page, "facilitator, force close question" + theme)
+    check.get_by_role("button", name="Cancel").click()
+
+    # The player's team day: the captain vote and, for the captain, the close-day conditions.
+    vote_captain(player, "Ann")
+    expect(player.get_by_role("button", name="Close day 1")).to_be_disabled(timeout=SLOW)
+    expect(player.get_by_role("list", name="Before the day can be closed:")).to_be_visible()
+    assert_accessible(player, "player board, captain before closing" + theme)
 
     analysis = player.locator('section[aria-label="Analysis"]')
     expect(analysis.locator("li.card")).to_have_count(5, timeout=SLOW)

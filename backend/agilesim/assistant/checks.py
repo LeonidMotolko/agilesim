@@ -12,11 +12,16 @@ from agilesim.core.constants import (
     BLOCK_RELEASE_POINTS,
     DAY_ONE_PULL,
     DICE_MAX,
-    FIRST_ROUND_LAST_DAY,
     GAME_DAYS,
     HELP_DIVISOR,
 )
 from agilesim.core.errors import TooManyRequestsError
+
+# A session lasts 1 to 30 days (total_days): a number after "day" up to this names a day.
+MAX_DAY_NUMBER = 30
+# Days 4 and 5 of the default game, where advice usually puts the switch to WIP limits; kept as
+# rule numbers after the fixed rounds were dropped, so such advice is not flagged.
+_USUAL_ROUND_DAYS = (4, 5)
 
 # "1,585" is one number (thousands separator); a decimal uses a point ("4.6").
 _NUMBER = re.compile(r"(?<![\w.,])(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?![\d,]\d)")
@@ -29,8 +34,7 @@ RULE_NUMBERS = frozenset(
         BLOCK_RELEASE_POINTS,
         DAY_ONE_PULL,
         DICE_MAX,
-        FIRST_ROUND_LAST_DAY,
-        FIRST_ROUND_LAST_DAY + 1,
+        *_USUAL_ROUND_DAYS,
         GAME_DAYS,
         HELP_DIVISOR,
     }
@@ -418,7 +422,7 @@ def check_claims(texts: Iterable[str], facts: Any) -> list[Problem]:
     for text in texts:
         for found in _NUMBER.finditer(text):
             value = float(found.group(0).replace(",", ""))
-            if value <= GAME_DAYS and _DAY_NUMBER.search(
+            if value <= MAX_DAY_NUMBER and _DAY_NUMBER.search(
                 text[max(0, found.start() - 6) : found.start()]
             ):
                 continue  # the number of a day names it, it is not a count

@@ -1,4 +1,4 @@
-"""Use cases of game sessions: create, add teams, join as a player."""
+"""Use cases of game sessions: create, add teams, join as a player, choose the team captain."""
 
 import secrets
 import string
@@ -25,7 +25,9 @@ from agilesim.repositories.sessions import (
     SessionRepository,
     TeamRepository,
 )
-from agilesim.schemas.sessions import JoinRequest, JoinResponse, ParticipantOut
+from agilesim.schemas.sessions import JoinRequest, JoinResponse, ParticipantOut, TeamOut
+from agilesim.services.teams import refresh_captain, team_out
+from agilesim.services.templates import copy_scenario
 
 SCENARIO_CODE = "startup-flow"
 SCRUM_SCENARIO_CODE = "legoscrum"
@@ -53,8 +55,12 @@ class SessionService:
     ) -> GameSession:
         """A new session in the lobby; the metric conventions are fixed for the whole game.
 
-        ``settings``: ``emergency_penalty``, ``dev_bonus_capped``, ``ai_free_text`` and, for a
-        LegoScrum session, ``sprint_count`` (US-26)."""
+        ``settings``: ``emergency_penalty``, ``dev_bonus_capped``, ``ai_free_text``,
+        ``total_days`` and, for a LegoScrum session, ``sprint_count`` (US-26).
+
+        A Startup Flow session plays on its own copy of the latest template (0017): the
+        facilitator edits the cards of her session in the lobby, and the template and every
+        other session stay as they are."""
         code = SCRUM_SCENARIO_CODE if settings.get("sprint_count") else SCENARIO_CODE
         scenario = self._games.latest_scenario(code)
         if scenario is None:
@@ -74,6 +80,10 @@ class SessionService:
                     cycle_time_definition=cycle_time_definition,
                     **settings,
                 )
+                if code == SCENARIO_CODE:
+                    own = copy_scenario(self._session, scenario, owner_session_id=game.id)
+                    game.scenario_id = own.id
+                    self._session.flush()
                 self._session.commit()
             except IntegrityError:  # another request took the code between check and insert
                 self._session.rollback()
@@ -116,6 +126,13 @@ class SessionService:
     def list_teams(self, session_id: uuid.UUID) -> list[Team]:
         return self._teams.list_for_session(self.get(session_id).id)
 
+    def team_outs(self, session_id: uuid.UUID) -> list[TeamOut]:
+        """The teams of a session with their day, captain and votes."""
+        return [self.team_out(team) for team in self.list_teams(session_id)]
+
+    def team_out(self, team: Team) -> TeamOut:
+        return team_out(team, self._participants.members(team.id))
+
     def list_participants(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID
     ) -> list[Participant]:
@@ -145,23 +162,105 @@ class SessionService:
             and participant.team_id != team_id
         ):
             raise ConflictError("Players change teams only in the lobby")
+        new_team: Team | None = None
         if team_id is not None:
-            team = self._teams.get(team_id)
-            if team is None or team.session_id != game.id:
+            new_team = self._teams.get(team_id)
+            if new_team is None or new_team.session_id != game.id:
                 raise NotFoundError("Team not found in this session")
+        old_team_id = participant.team_id
+        if old_team_id != team_id:
+            # A vote belongs to the team: the player's own vote and the votes for the player
+            # are dropped when the player changes teams (0017).
+            participant.captain_vote_id = None
+            for member in self._participants.list_for_session(game.id):
+                if member.captain_vote_id == participant.id:
+                    member.captain_vote_id = None
         participant.team_id = team_id
+        self._session.flush()
+        old_team = self._teams.get(old_team_id) if old_team_id is not None else None
+        for team in (old_team, new_team):
+            if team is not None:
+                refresh_captain(team, self._participants.members(team.id))
         self._session.commit()
         return participant
 
     def update_settings(
-        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, ai_free_text: bool | None
+        self,
+        session_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        *,
+        ai_free_text: bool | None,
+        total_days: int | None = None,
     ) -> GameSession:
-        """Change a setting that may change during the game (US-23: the AI opt-in)."""
+        """Change a setting: the AI opt-in at any time (US-23), the number of days in the lobby."""
         game = self.owned(session_id, facilitator_id)
+        if total_days is not None and total_days != game.total_days:
+            if game.status is not SessionStatus.LOBBY:
+                raise ConflictError("The number of days can be changed only in the lobby")
+            game.total_days = total_days
         if ai_free_text is not None:
             game.ai_free_text = ai_free_text
         self._session.commit()
         return game
+
+    # ------------------------------------------------------------------ the team captain (0017)
+
+    def vote_captain(
+        self, team_id: uuid.UUID, voter_id: uuid.UUID, candidate_id: uuid.UUID
+    ) -> TeamOut:
+        """A player votes for a member of the own team as captain; voting again changes the
+        vote. The member with the most votes is the captain (a tie: who joined first)."""
+        team = self._teams.get(team_id)
+        if team is None:
+            raise NotFoundError("Team not found")
+        voter = self._participants.get(voter_id)
+        if voter is None or voter.team_id != team.id:
+            raise ForbiddenError("You are not a player of this team")
+        game = self.get(team.session_id)
+        self._captain_changes_allowed(game)
+        candidate = self._participants.get(candidate_id)
+        if candidate is None or candidate.team_id != team.id:
+            raise RuleViolationError("Vote for a member of your own team")
+        voter.captain_vote_id = candidate.id
+        self._session.flush()
+        members = self._participants.members(team.id)
+        refresh_captain(team, members)
+        self._session.commit()
+        return team_out(team, members)
+
+    def set_captain(
+        self,
+        session_id: uuid.UUID,
+        team_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        participant_id: uuid.UUID | None,
+    ) -> TeamOut:
+        """The facilitator sets the captain (an override of the vote), or with None hands the
+        choice back to the vote."""
+        game = self.owned(session_id, facilitator_id)
+        team = self._teams.get(team_id)
+        if team is None or team.session_id != game.id:
+            raise NotFoundError("Team not found in this session")
+        self._captain_changes_allowed(game)
+        members = self._participants.members(team.id)
+        if participant_id is None:
+            team.captain_by_facilitator = False
+        else:
+            chosen = next((member for member in members if member.id == participant_id), None)
+            if chosen is None:
+                raise RuleViolationError("The captain must be a member of the team")
+            team.captain_by_facilitator = True
+            team.captain_id = chosen.id
+        refresh_captain(team, members)
+        self._session.commit()
+        return team_out(team, members)
+
+    @staticmethod
+    def _captain_changes_allowed(game: GameSession) -> None:
+        if game.kind == "scrum":
+            raise ConflictError("This is a LegoScrum session")
+        if game.status is SessionStatus.FINISHED:
+            raise ConflictError("The session is finished")
 
     def set_timer(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, minutes: int
@@ -198,6 +297,10 @@ class SessionService:
             participant = self._participants.add(
                 game.id, request.team_id, request.display_name, token_hash
             )
+            if request.team_id is not None:
+                team = self._teams.get(request.team_id)
+                if team is not None:  # checked above; the first member is the first captain
+                    refresh_captain(team, self._participants.members(team.id))
             self._session.commit()
         except IntegrityError as exc:
             self._session.rollback()
@@ -221,11 +324,12 @@ class SessionService:
         participant = self._participants.get(participant_id)
         return participant.session_id if participant else None
 
-    def teams_by_join_code(self, join_code: str) -> list[Team]:
+    def teams_by_join_code(self, join_code: str) -> list[TeamOut]:
+        """The teams a visitor can join: no player names before joining (data minimisation)."""
         game = self._games.get_by_join_code(join_code.upper())
         if game is None:
             raise NotFoundError("No session with this join code")
-        return self._teams.list_for_session(game.id)
+        return [team_out(team, [], public=True) for team in self._teams.list_for_session(game.id)]
 
     # ------------------------------------------------------------------ helpers
 

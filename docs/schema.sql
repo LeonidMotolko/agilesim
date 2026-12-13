@@ -1030,5 +1030,164 @@ GRANT INSERT ON scenarios, scenario_stages, scenario_cards, scenario_card_work, 
 
 UPDATE alembic_version SET version_num='0016' WHERE alembic_version.version_num = '0015';
 
+-- Running upgrade 0016 -> 0017
+
+ALTER TABLE game_sessions ADD COLUMN total_days SMALLINT DEFAULT 8 NOT NULL;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_total_days_range CHECK (total_days BETWEEN 1 AND 30);
+
+ALTER TABLE teams ADD COLUMN current_day SMALLINT DEFAULT 0 NOT NULL;
+
+ALTER TABLE teams ADD CONSTRAINT ck_teams_current_day_non_negative CHECK (current_day >= 0);
+
+ALTER TABLE teams ADD COLUMN finished_at TIMESTAMP WITH TIME ZONE;
+
+ALTER TABLE teams ADD COLUMN captain_id UUID;
+
+ALTER TABLE teams ADD CONSTRAINT fk_teams_captain_id_participants FOREIGN KEY(captain_id) REFERENCES participants (id) ON DELETE SET NULL;
+
+ALTER TABLE teams ADD COLUMN captain_by_facilitator BOOLEAN DEFAULT false NOT NULL;
+
+ALTER TABLE teams ADD COLUMN wip_from_day SMALLINT;
+
+ALTER TABLE teams ADD CONSTRAINT ck_teams_wip_from_day_positive CHECK (wip_from_day >= 1);
+
+CREATE INDEX ix_teams_captain_id ON teams (captain_id);
+
+ALTER TABLE participants ADD COLUMN captain_vote_id UUID;
+
+ALTER TABLE participants ADD CONSTRAINT fk_participants_captain_vote_id_participants FOREIGN KEY(captain_vote_id) REFERENCES participants (id) ON DELETE SET NULL;
+
+CREATE INDEX ix_participants_captain_vote_id ON participants (captain_vote_id);
+
+ALTER TABLE scenarios ADD COLUMN owner_session_id UUID;
+
+ALTER TABLE scenarios ADD CONSTRAINT fk_scenarios_owner_session_id_game_sessions FOREIGN KEY(owner_session_id) REFERENCES game_sessions (id) ON DELETE CASCADE;
+
+ALTER TABLE scenarios DROP CONSTRAINT uq_scenarios_code_version;
+
+CREATE UNIQUE INDEX uq_scenarios_code_version ON scenarios (code, version) WHERE owner_session_id IS NULL;
+
+CREATE UNIQUE INDEX uq_scenarios_owner_session_id ON scenarios (owner_session_id);
+
+ALTER TABLE scenario_cards ADD COLUMN added_during_game BOOLEAN DEFAULT false NOT NULL;
+
+ALTER TABLE game_events DROP CONSTRAINT uq_game_events_session_scenario_event;
+
+ALTER TABLE game_events ADD CONSTRAINT uq_game_events_id_session UNIQUE (id, session_id);
+
+CREATE TABLE game_event_teams (
+    event_id UUID NOT NULL,
+    team_id UUID NOT NULL,
+    session_id UUID NOT NULL,
+    day SMALLINT,
+    CONSTRAINT pk_game_event_teams PRIMARY KEY (event_id, team_id),
+    CONSTRAINT fk_game_event_teams_event FOREIGN KEY(event_id, session_id)
+        REFERENCES game_events (id, session_id) ON DELETE CASCADE,
+    CONSTRAINT fk_game_event_teams_team FOREIGN KEY(team_id, session_id)
+        REFERENCES teams (id, session_id) ON DELETE CASCADE,
+    CONSTRAINT ck_game_event_teams_day_positive CHECK (day >= 1)
+);
+
+CREATE INDEX ix_game_event_teams_team_id_day ON game_event_teams (team_id, day);
+
+UPDATE teams t SET current_day = g.current_day, wip_from_day = g.wip_switched_on_day, finished_at = CASE WHEN g.status = 'finished' THEN g.finished_at END FROM game_sessions g WHERE g.id = t.session_id;
+
+INSERT INTO game_event_teams (event_id, team_id, session_id, day) SELECT e.id, t.id, e.session_id, CASE WHEN e.status = 'applied' THEN e.day END FROM game_events e JOIN teams t ON t.session_id = e.session_id;
+
+CREATE OR REPLACE VIEW card_daily_state AS
+SELECT f.card_id,
+       f.team_id,
+       d.day,
+       st.code AS stage_code,
+       latest.to_state AS stage_state
+  FROM card_flow f
+ CROSS JOIN LATERAL generate_series(
+           CAST(f.pulled_day AS integer),
+           CAST(COALESCE(f.done_day,
+                         (SELECT t.current_day FROM teams t WHERE t.id = f.team_id)) AS integer)
+       ) AS d(day)
+ CROSS JOIN LATERAL (
+       SELECT m.to_stage_id, m.to_state
+         FROM card_movements m
+        WHERE m.card_id = f.card_id AND m.day <= d.day
+        ORDER BY m.id DESC
+        LIMIT 1
+       ) AS latest
+  JOIN scenario_stages st ON st.id = latest.to_stage_id;
+
+CREATE FUNCTION guard_card_list() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    row_scenario UUID;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        row_scenario := OLD.scenario_id;
+    ELSE
+        row_scenario := OLD.scenario_id;
+        IF NEW.scenario_id IS DISTINCT FROM OLD.scenario_id THEN
+            RAISE EXCEPTION 'a row of % cannot move to another scenario', TG_TABLE_NAME
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+    END IF;
+    IF pg_trigger_depth() > 1
+       OR pg_has_role(current_user, 'app_admin', 'MEMBER')
+       OR EXISTS (SELECT FROM pg_class c
+                   WHERE c.oid = TG_RELID AND pg_has_role(current_user, c.relowner, 'MEMBER'))
+       OR EXISTS (SELECT FROM scenarios s JOIN game_sessions g ON g.id = s.owner_session_id
+                   WHERE s.id = row_scenario AND g.status = 'lobby') THEN
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION '% on % is allowed only on the card list of a session in the lobby',
+        TG_OP, TG_TABLE_NAME
+        USING ERRCODE = 'restrict_violation';
+END
+$$;
+
+CREATE FUNCTION bump_card_list_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    row_scenario UUID;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        row_scenario := OLD.scenario_id;
+    ELSE
+        row_scenario := NEW.scenario_id;
+    END IF;
+    UPDATE game_sessions SET state_version = nextval('state_version_seq')
+     WHERE id = (SELECT owner_session_id FROM scenarios WHERE id = row_scenario);
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER teams_play_version BEFORE UPDATE OF current_day, finished_at, captain_id, captain_by_facilitator, wip_from_day ON teams FOR EACH ROW EXECUTE FUNCTION set_state_version();
+
+CREATE TRIGGER cards_new_team_version AFTER INSERT ON cards FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER game_event_teams_team_version AFTER INSERT OR UPDATE ON game_event_teams FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+CREATE TRIGGER scenario_cards_guard BEFORE UPDATE OR DELETE ON scenario_cards FOR EACH ROW EXECUTE FUNCTION guard_card_list();
+
+CREATE TRIGGER scenario_card_work_guard BEFORE UPDATE OR DELETE ON scenario_card_work FOR EACH ROW EXECUTE FUNCTION guard_card_list();
+
+CREATE TRIGGER scenario_cards_session_version AFTER INSERT OR UPDATE OR DELETE ON scenario_cards FOR EACH ROW EXECUTE FUNCTION bump_card_list_version();
+
+CREATE TRIGGER scenario_card_work_session_version AFTER INSERT OR UPDATE OR DELETE ON scenario_card_work FOR EACH ROW EXECUTE FUNCTION bump_card_list_version();
+
+GRANT UPDATE, DELETE ON scenario_cards, scenario_card_work TO app_write;
+
+GRANT SELECT ON game_event_teams TO app_read;
+
+GRANT INSERT ON game_event_teams TO app_write;
+
+GRANT UPDATE (day) ON game_event_teams TO app_write;
+
+GRANT ALL PRIVILEGES ON game_event_teams TO app_admin;
+
+UPDATE alembic_version SET version_num='0017' WHERE alembic_version.version_num = '0016';
+
 COMMIT;
 

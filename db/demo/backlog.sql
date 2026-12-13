@@ -4,7 +4,7 @@
 BEGIN;
 
 CREATE TEMPORARY TABLE demo_scenario ON COMMIT DROP AS
-SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1;
+SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1 AND owner_session_id IS NULL;
 CREATE TEMPORARY TABLE demo_stage ON COMMIT DROP AS
 SELECT st.code, st.id
   FROM scenario_stages st JOIN demo_scenario s ON s.id = st.scenario_id;

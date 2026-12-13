@@ -9,7 +9,7 @@ DELETE FROM game_sessions WHERE join_code IN ('DEMO01', 'DEMO02');
 DELETE FROM facilitators WHERE email = 'demo.facilitator@example.com';
 
 CREATE TEMPORARY TABLE demo_scenario ON COMMIT DROP AS
-SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1;
+SELECT id FROM scenarios WHERE code = 'startup-flow' AND version = 1 AND owner_session_id IS NULL;
 CREATE TEMPORARY TABLE demo_stage ON COMMIT DROP AS
 SELECT st.code, st.id
   FROM scenario_stages st JOIN demo_scenario s ON s.id = st.scenario_id;
@@ -126,10 +126,10 @@ SELECT CAST('e7d8001a-8a07-5ac3-bd57-89b8468bbe7a' AS uuid), st.id, v.wip_limit
   FROM (VALUES ('analysis', 2), ('development', 3), ('testing', 2)) AS v(stage, wip_limit)
   JOIN demo_stage st ON st.code = v.stage;
 
-INSERT INTO teams (id, session_id, name) VALUES
-  ('208dd7db-c09e-5fb5-9289-c677edb41015', 'e7d8001a-8a07-5ac3-bd57-89b8468bbe7a', 'Alpha'),
-  ('bef5f642-dfa7-588b-ada6-db77c165203e', 'e7d8001a-8a07-5ac3-bd57-89b8468bbe7a', 'Beta'),
-  ('1cdcf7f1-232f-5869-93c4-1d5f9bb0f74b', '7acc3679-8dc6-5584-be45-ae7b398e5d19', 'Gamma');
+INSERT INTO teams (id, session_id, name, current_day, finished_at) VALUES
+  ('208dd7db-c09e-5fb5-9289-c677edb41015', 'e7d8001a-8a07-5ac3-bd57-89b8468bbe7a', 'Alpha', 8, '2026-11-10 11:11:00+00'),
+  ('bef5f642-dfa7-588b-ada6-db77c165203e', 'e7d8001a-8a07-5ac3-bd57-89b8468bbe7a', 'Beta', 8, '2026-11-10 11:11:00+00'),
+  ('1cdcf7f1-232f-5869-93c4-1d5f9bb0f74b', '7acc3679-8dc6-5584-be45-ae7b398e5d19', 'Gamma', 0, NULL);
 
 -- Participants: only the SHA-256 hash of the join token is stored.
 INSERT INTO participants (id, session_id, team_id, display_name, role, token_hash,
@@ -651,6 +651,11 @@ SELECT CAST('e7d8001a-8a07-5ac3-bd57-89b8468bbe7a' AS uuid), e.id, e.day, e.titl
        CAST('2026-11-10 10:15:00+00' AS timestamptz) + (e.day - 1) * interval '7 minutes',
        CAST('2026-11-10 10:15:00+00' AS timestamptz) + (e.day - 1) * interval '7 minutes'
   FROM scenario_events e JOIN demo_scenario s ON s.id = e.scenario_id;
+-- Each applied event hit both teams on its day (since 0017 every team has its own day).
+INSERT INTO game_event_teams (event_id, team_id, session_id, day)
+SELECT e.id, t.id, e.session_id, e.day
+  FROM game_events e JOIN teams t ON t.session_id = e.session_id
+ WHERE e.session_id = CAST('e7d8001a-8a07-5ac3-bd57-89b8468bbe7a' AS uuid) AND e.status = 'applied';
 INSERT INTO game_events (session_id, day, title, description, source, status) VALUES
   ('e7d8001a-8a07-5ac3-bd57-89b8468bbe7a', 5, 'Key tester is ill', 'The Testing die counts half today. Proposed by the AI assistant, dismissed by the facilitator.', 'ai', 'dismissed');
 

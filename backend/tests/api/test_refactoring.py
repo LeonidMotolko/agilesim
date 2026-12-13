@@ -1,11 +1,11 @@
-"""The technical-debt event of day 6: a team refactors, later Development rolls get +1 (US-14)."""
+"""The technical-debt event: a team refactors, later Development rolls get +1 (US-14)."""
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from tests.api.test_events import apply, event_with, go_to_day
-from tests.api.test_game import WAIT, Game, new_game
+from tests.api.test_events import go_to_day
+from tests.api.test_game import Game, new_game, two_teams
 
 pytestmark = pytest.mark.db
 
@@ -28,10 +28,10 @@ def test_refactoring_takes_the_whole_roll_and_adds_one_to_later_rolls(
 ):
     go_to_day(game, 6)
     early = refactor(game)
-    assert early.status_code == 409  # the event of the day is decided first (Q19)
-    assert early.json()["error"]["message"] == WAIT
+    assert early.status_code == 422  # the facilitator has not triggered the event yet
+    assert "technical-debt event" in early.json()["error"]["message"]
 
-    assert apply(client, game, event_with(client, game, "dev_roll_bonus")).status_code == 200
+    assert game.trigger("technical_debt").status_code == 201
     assert game.board()["refactoring_available"] is True
     assert refactor(game).json()["error"]["message"] == "Roll the Development die first"
     dice.append(3)
@@ -47,7 +47,6 @@ def test_refactoring_takes_the_whole_roll_and_adds_one_to_later_rolls(
     assert refactor(game).status_code == 409  # once per team
 
     game.next_day()  # day 7
-    game.dismiss_events()  # the critical bug is not played here
     dice.extend([3, 6])
     rolled = game.roll("development")
     assert (rolled.json()["value"], rolled.json()["points"]) == (3, 4)  # a 3 counts as 4
@@ -57,7 +56,7 @@ def test_refactoring_takes_the_whole_roll_and_adds_one_to_later_rolls(
 
 def test_refactoring_needs_the_whole_roll(client: TestClient, game: Game, dice: list[int]):
     go_to_day(game, 6)
-    apply(client, game, event_with(client, game, "dev_roll_bonus"))
+    game.trigger("technical_debt")
     dice.append(6)
     game.roll("development")
     assert game.spend(6, "development", 2, help=True).status_code == 200  # help to Analysis
@@ -72,18 +71,16 @@ def test_a_team_that_did_not_refactor_keeps_its_rolls(
     client: TestClient, game: Game, dice: list[int]
 ):
     go_to_day(game, 6)
-    apply(client, game, event_with(client, game, "dev_roll_bonus"))
+    game.trigger("technical_debt")
     game.next_day()
-    game.dismiss_events()
     dice.append(5)
 
     assert game.roll("development").json()["points"] == 5
     assert game.board()["refactoring_available"] is False  # the event belonged to day 6
 
 
-def test_refactoring_is_refused_when_the_event_was_dismissed(game: Game, dice: list[int]):
+def test_refactoring_is_refused_without_the_event(game: Game, dice: list[int]):
     go_to_day(game, 6)
-    game.dismiss_events()
     dice.append(4)
     game.roll("development")
 
@@ -95,12 +92,11 @@ def test_refactoring_is_refused_when_the_event_was_dismissed(game: Game, dice: l
 
 def refactor_on_day_six(client: TestClient, game: Game, dice: list[int]) -> None:
     go_to_day(game, 6)
-    apply(client, game, event_with(client, game, "dev_roll_bonus"))
+    game.trigger("technical_debt")
     dice.append(2)
     game.roll("development")
     assert refactor(game).status_code == 200
     game.next_day()  # day 7
-    game.dismiss_events()
 
 
 def test_a_six_counts_as_seven_and_seven_points_can_be_spent(
@@ -127,3 +123,19 @@ def test_the_session_can_cap_the_bonus_at_six(client: TestClient, db: Session, d
     assert (rolled.json()["value"], rolled.json()["points"]) == (6, 6)
     assert development_die(game)["points_left"] == 6
     assert game.spend(6, "development", 4, help=True).json()["points_left"] == 2
+
+
+def test_only_the_teams_the_event_hit_may_refactor(
+    client: TestClient, db: Session, dice: list[int]
+):
+    alpha, beta = two_teams(client, db)
+    assert alpha.trigger("technical_debt", team_ids=[beta.team_id]).status_code == 201
+    dice.extend([3, 3])
+    alpha.roll("development")
+    beta.roll("development")
+
+    refused = refactor(alpha)
+    allowed = refactor(beta)
+
+    assert (alpha.board()["refactoring_available"], refused.status_code) == (False, 422)
+    assert allowed.status_code == 200, allowed.text

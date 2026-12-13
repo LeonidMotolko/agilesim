@@ -13,7 +13,10 @@ game is not running" (WIP limits, correction), "Card not found in this team" (co
 unblock overspend, events.py "This is a LegoScrum session", scrum.py (participant of another
 session, backlog and capacity after the end, deleting a planned item, starting twice, planning an
 accepted item, unknown sprint items, reviewing an earlier sprint) and sessions.py (joining or
-assigning a team in a finished session).
+assigning a team in a finished session). The rows of the supervisor's feedback of 12 December
+(0017) cover the team's own day: closing it by someone who is not the captain, before its dice
+are rolled, twice, or after the team finished; the one-step-a-day rule; the captain vote; card
+editing outside the lobby or in a session that plays on a shared template version.
 """
 
 import uuid
@@ -35,7 +38,6 @@ pytestmark = pytest.mark.db
 Act = Callable[[], Response]
 Setup = Callable[[TestClient, Session, list[int]], Act]
 
-WAIT = "Wait for the facilitator to decide the event of the day"
 SCRUM_ITEMS = (3, 5)  # story points of the two backlog items of a LegoScrum session
 
 # What an illegal action must leave untouched: the logs (counted) and the state they drive.
@@ -47,7 +49,9 @@ COUNTS = sa.text(
     "(SELECT count(*) FROM backlog_items) AS backlog_items, "
     "(SELECT count(*) FROM sprint_items) AS sprint_items, "
     "(SELECT count(*) FROM participants) AS participants, "
-    "(SELECT count(*) FROM teams) AS teams"
+    "(SELECT count(*) FROM teams) AS teams, "
+    "(SELECT count(*) FROM scenario_cards) AS scenario_cards, "
+    "(SELECT count(*) FROM game_event_teams) AS game_event_teams"
 )
 SNAPSHOTS = (
     sa.text("SELECT id, stage_id, stage_state, is_blocked, unblock_points FROM cards ORDER BY id"),
@@ -56,8 +60,13 @@ SNAPSHOTS = (
         "SELECT id, status, current_day, wip_limits_enabled, paused_at, current_sprint, "
         "sprint_phase, state_version FROM game_sessions ORDER BY id"
     ),
-    sa.text("SELECT id, capacity, refactored_on_day, state_version FROM teams ORDER BY id"),
-    sa.text("SELECT id, team_id FROM participants ORDER BY id"),
+    sa.text(
+        "SELECT id, capacity, refactored_on_day, state_version, current_day, finished_at, "
+        "captain_id, captain_by_facilitator, wip_from_day FROM teams ORDER BY id"
+    ),
+    sa.text("SELECT id, team_id, captain_vote_id FROM participants ORDER BY id"),
+    sa.text("SELECT id, number, title, value FROM scenario_cards ORDER BY id"),
+    sa.text("SELECT squares FROM scenario_card_work ORDER BY scenario_card_id, stage_id"),
     sa.text("SELECT id, status FROM game_events ORDER BY id"),
     sa.text("SELECT id, story_points, priority FROM backlog_items ORDER BY id"),
     sa.text("SELECT id, status, sprint FROM sprint_items ORDER BY id"),
@@ -92,11 +101,22 @@ def finished(client: TestClient, db: Session) -> Game:
     return game
 
 
-def apply_today(game: Game, effect: str) -> None:
-    [event] = [e for e in game.events() if e["status"] == "proposed"]
-    assert event["effect"] == effect
-    url = f"/v1/sessions/{game.session_id}/events/{event['id']}/apply"
-    ok(game.client.post(url, headers=game.facilitator))
+def team_of_two(client: TestClient, db: Session) -> tuple[Game, Game]:
+    """Team Alpha, started: Anna (the captain, she joined first) and Bob."""
+    anna = new_game(client, db, start=False)
+    code = ok(client.get(f"/v1/sessions/{anna.session_id}", headers=anna.facilitator)).json()
+    bob = join(client, code["join_code"], "Bob", anna.team_id)
+    ok(client.post(f"/v1/sessions/{anna.session_id}/start", headers=anna.facilitator))
+    return anna, replace(anna, player=auth_header(bob["access_token"]))
+
+
+def card_id(game: Game, number: int) -> str:
+    url = f"/v1/sessions/{game.session_id}/cards"
+    cards = ok(game.client.get(url, headers=game.facilitator)).json()
+    return next(card["id"] for card in cards if card["number"] == number)
+
+
+CARD_BODY = {"title": "Changed", "value": 55, "work": {"analysis": 1}}
 
 
 def rolled(game: Game, dice: list[int], stage: str, face: int) -> None:
@@ -111,7 +131,7 @@ def blocked_card_six(client: TestClient, db: Session, dice: list[int]) -> Game:
     ok(game.spend(6, "analysis", 2))
     ok(game.move(6, "development"))
     to_day(game, 3)
-    apply_today(game, "block_top_card")
+    ok(game.trigger("integration_error"), 201)
     assert game.card(6)["is_blocked"] is True
     return game
 
@@ -280,14 +300,108 @@ def facilitator_rolls(client: TestClient, db: Session, dice: list[int]) -> Act:
 
 
 def player_closes_the_day(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    return lambda: replace(game, facilitator=game.player).next_day()
+    _, bob = team_of_two(client, db)
+    return lambda: bob.close_day(expected_day=1)  # Anna is the captain
 
 
 def another_facilitator_closes_the_day(client: TestClient, db: Session, dice: list[int]) -> Act:
     game = new_game(client, db)
     other = register_facilitator(client, "other@x.com")
-    return lambda: replace(game, facilitator=other).next_day()
+    return lambda: game.close_day(expected_day=1, force=True, headers=other)
+
+
+def close_the_day_before_it_is_played(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    rolled(game, dice, "analysis", 4)
+    return lambda: game.close_day(expected_day=1)  # two dice not rolled, no point spent
+
+
+def captain_forces_the_day(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    return lambda: game.close_day(expected_day=1, force=True)
+
+
+def close_a_closed_day(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    ok(game.close_day(expected_day=1, force=True, headers=game.facilitator))
+    return lambda: game.close_day(expected_day=1, force=True, headers=game.facilitator)
+
+
+def close_the_day_of_a_finished_team(client: TestClient, db: Session, dice: list[int]) -> Act:
+    alpha, _ = two_teams(client, db, settings={"total_days": 1})
+    ok(alpha.close_day(expected_day=1, force=True, headers=alpha.facilitator))
+    return lambda: alpha.close_day(expected_day=1, force=True, headers=alpha.facilitator)
+
+
+def session_wide_next_day(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    url = f"/v1/sessions/{game.session_id}/next-day"
+    return lambda: client.post(url, headers=game.facilitator)
+
+
+def spend_on_a_card_that_entered_today(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    ok(game.move(1, "analysis"))  # pulled today
+    rolled(game, dice, "analysis", 5)
+    return lambda: game.spend(1, "analysis", 1)
+
+
+def move_a_card_twice_a_day(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    rolled(game, dice, "analysis", 6)
+    ok(game.spend(6, "analysis", 2))
+    ok(game.move(6, "development"))
+    return lambda: game.move(6, "testing")
+
+
+def vote_for_another_team(client: TestClient, db: Session, dice: list[int]) -> Act:
+    alpha, _ = two_teams(client, db)
+    teams = ok(client.get(f"/v1/sessions/{alpha.session_id}/teams", headers=alpha.facilitator))
+    boris = next(t for t in teams.json() if t["name"] == "Beta")["votes"][0]["participant_id"]
+    url = f"/v1/teams/{alpha.team_id}/captain-vote"
+    return lambda: client.post(url, json={"participant_id": boris}, headers=alpha.player)
+
+
+def captain_from_another_team(client: TestClient, db: Session, dice: list[int]) -> Act:
+    alpha, _ = two_teams(client, db)
+    teams = ok(client.get(f"/v1/sessions/{alpha.session_id}/teams", headers=alpha.facilitator))
+    boris = next(t for t in teams.json() if t["name"] == "Beta")["votes"][0]["participant_id"]
+    url = f"/v1/sessions/{alpha.session_id}/teams/{alpha.team_id}/captain"
+    return lambda: client.put(url, json={"participant_id": boris}, headers=alpha.facilitator)
+
+
+def edit_a_card_while_running(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    url = f"/v1/sessions/{game.session_id}/cards/{card_id(game, 6)}"
+    return lambda: client.put(url, json=CARD_BODY, headers=game.facilitator)
+
+
+def remove_a_card_while_running(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db)
+    url = f"/v1/sessions/{game.session_id}/cards/{card_id(game, 6)}"
+    return lambda: client.delete(url, headers=game.facilitator)
+
+
+def edit_a_shared_template_card(client: TestClient, db: Session, dice: list[int]) -> Act:
+    """A session from before 0017 plays on the shared template version: its cards are the
+    template's, and they stay unchangeable."""
+    game = new_game(client, db, start=False)
+    db.execute(
+        sa.text(
+            "UPDATE game_sessions SET scenario_id = (SELECT id FROM scenarios "
+            "WHERE code = 'startup-flow' AND version = 1 AND owner_session_id IS NULL) "
+            "WHERE id = :id"
+        ),
+        {"id": uuid.UUID(game.session_id)},
+    )
+    url = f"/v1/sessions/{game.session_id}/cards/{card_id(game, 6)}"
+    return lambda: client.put(url, json=CARD_BODY, headers=game.facilitator)
+
+
+def critical_bug_twice(client: TestClient, db: Session, dice: list[int]) -> Act:
+    game = new_game(client, db, emergency=True)
+    ok(game.trigger("critical_bug"), 201)
+    return lambda: game.trigger("critical_bug")
 
 
 def act_while_paused(client: TestClient, db: Session, dice: list[int]) -> Act:
@@ -295,36 +409,6 @@ def act_while_paused(client: TestClient, db: Session, dice: list[int]) -> Act:
     url = f"/v1/sessions/{game.session_id}/pause"
     ok(client.post(url, json={"paused": True}, headers=game.facilitator))
     return lambda: game.roll("analysis")
-
-
-def roll_before_the_event(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    ok(game.next_day())  # day 2: Marketing push waits for the facilitator (Q19)
-    return lambda: game.roll("analysis")
-
-
-def move_before_the_event(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    ok(game.next_day())
-    return lambda: game.move(6, "development")
-
-
-def close_the_day_before_the_event(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    ok(game.next_day())
-    return lambda: game.next_day(skip_events=False)
-
-
-def limits_in_round_one(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    return lambda: game.wip_limits()
-
-
-def limits_off_in_round_two(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    to_day(game, 5)
-    ok(game.wip_limits())
-    return lambda: game.wip_limits(enabled=False)
 
 
 def limits_before_the_start(client: TestClient, db: Session, dice: list[int]) -> Act:
@@ -391,26 +475,24 @@ def refactor_without_the_event(client: TestClient, db: Session, dice: list[int])
 
 
 def points_past_the_emergency(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db, emergency=True)
+    game = new_game(client, db, emergency=True, settings={"total_days": 9})
     to_day(game, 7)
-    apply_today(game, "emergency_card")  # day 7: the critical bug enters Analysis (US-13)
+    ok(game.trigger("critical_bug"), 201)  # day 7: the critical bug enters Analysis (US-13)
+    ok(game.next_day())  # day 8: it moves on to Development
+    ok(game.move(99, "development"))
+    ok(game.next_day())  # day 9: it can take Development points, every die goes to it
     return lambda: game.spend(6, "analysis", 1)
 
 
 def roll_a_skipped_die(client: TestClient, db: Session, dice: list[int]) -> Act:
     game = new_game(client, db)
-    created = client.post(
-        f"/v1/sessions/{game.session_id}/events",
-        json={
-            "title": "Power cut",
-            "description": "The analysts are offline today.",
-            "effect": "skip_roll",
-            "stage": "analysis",
-        },
-        headers=game.facilitator,
+    created = game.trigger(
+        title="Power cut",
+        description="The analysts are offline today.",
+        effect="skip_roll",
+        stage="analysis",
     )
-    url = f"/v1/sessions/{game.session_id}/events/{ok(created, 201).json()['id']}/apply"
-    ok(client.post(url, headers=game.facilitator))
+    ok(created, 201)  # applied at once
     return lambda: game.roll("analysis")
 
 
@@ -498,7 +580,9 @@ def kanban_roll_in_legoscrum(client: TestClient, db: Session, dice: list[int]) -
 
 def kanban_next_day_in_legoscrum(client: TestClient, db: Session, dice: list[int]) -> Act:
     game = scrum(client)
-    return lambda: client.post(game.url("/next-day"), headers=game.facilitator)
+    url = f"/v1/teams/{game.team_id}/next-day"
+    body = {"expected_day": 0, "force": True}
+    return lambda: client.post(url, json=body, headers=game.facilitator)
 
 
 def kanban_limits_in_legoscrum(client: TestClient, db: Session, dice: list[int]) -> Act:
@@ -689,9 +773,9 @@ ILLEGAL_ACTIONS = [
         "refactor-without-the-event",
         refactor_without_the_event,
         422,
-        "Refactoring is possible on the day of the technical-debt event",
+        "Refactoring is possible on the day the technical-debt event hits your team",
     ),
-    # Startup Flow: who may act, and when (US-06, US-11, Q19)
+    # Startup Flow: who may act, and when (US-06, US-11; the team's own day, 0017)
     Illegal(
         "roll-on-another-teams-board",
         roll_on_another_teams_board,
@@ -711,7 +795,12 @@ ILLEGAL_ACTIONS = [
         "Card not found in this team",
     ),
     Illegal("facilitator-rolls", facilitator_rolls, 403, "Only a player can do this"),
-    Illegal("player-closes-the-day", player_closes_the_day, 403, "Only a facilitator can do this"),
+    Illegal(
+        "a-player-who-is-not-the-captain-closes-the-day",
+        player_closes_the_day,
+        403,
+        "Only the captain of the team closes its day",
+    ),
     Illegal(
         "another-facilitator-closes-the-day",
         another_facilitator_closes_the_day,
@@ -719,17 +808,73 @@ ILLEGAL_ACTIONS = [
         "This session belongs to another facilitator",
     ),
     Illegal("act-while-paused", act_while_paused, 409, "Game paused"),
-    Illegal("roll-before-the-event-is-decided", roll_before_the_event, 409, WAIT),
-    Illegal("move-before-the-event-is-decided", move_before_the_event, 409, WAIT),
     Illegal(
-        "close-the-day-before-the-event-is-decided",
-        close_the_day_before_the_event,
-        409,
-        'Apply or dismiss the event of the day before closing it: "Marketing push"',
+        "close-the-day-with-dice-not-rolled-and-no-point-spent",
+        close_the_day_before_it_is_played,
+        422,
+        "Day 1 cannot close yet. Roll the Development and Testing dice. Spend at least one point.",
     ),
-    Illegal("limits-in-round-one", limits_in_round_one, 422, "The WIP limits start with Round 2"),
     Illegal(
-        "limits-off-in-round-two", limits_off_in_round_two, 422, "The WIP limits stay on in Round 2"
+        "the-captain-forces-the-day",
+        captain_forces_the_day,
+        403,
+        "Only the facilitator can close a day past its conditions",
+    ),
+    Illegal("close-a-day-already-closed", close_a_closed_day, 409, "Alpha is on day 2, not day 1"),
+    Illegal(
+        "close-a-day-of-a-finished-team",
+        close_the_day_of_a_finished_team,
+        409,
+        "Alpha has finished the game",
+    ),
+    Illegal("the-session-wide-next-day", session_wide_next_day, 410, "Each team now closes"),
+    Illegal(
+        "spend-on-a-card-that-entered-today",
+        spend_on_a_card_that_entered_today,
+        422,
+        "ID-1 entered Analysis today: it can take Analysis points from day 2",
+    ),
+    Illegal(
+        "move-a-card-twice-a-day",
+        move_a_card_twice_a_day,
+        422,
+        "ID-6 entered Development today: it can move on from day 2",
+    ),
+    Illegal(
+        "vote-for-a-member-of-another-team",
+        vote_for_another_team,
+        422,
+        "Vote for a member of your own team",
+    ),
+    Illegal(
+        "set-a-captain-of-another-team",
+        captain_from_another_team,
+        422,
+        "The captain must be a member of the team",
+    ),
+    Illegal(
+        "edit-a-card-outside-the-lobby",
+        edit_a_card_while_running,
+        409,
+        "Cards can be changed or removed only in the lobby",
+    ),
+    Illegal(
+        "remove-a-card-outside-the-lobby",
+        remove_a_card_while_running,
+        409,
+        "Cards can be changed or removed only in the lobby",
+    ),
+    Illegal(
+        "edit-a-card-of-the-shared-template",
+        edit_a_shared_template_card,
+        409,
+        "This session was created before card editing",
+    ),
+    Illegal(
+        "critical-bug-twice-for-a-team",
+        critical_bug_twice,
+        422,
+        "Alpha already has the emergency card",
     ),
     Illegal("limits-before-the-start", limits_before_the_start, 409, "The game is not running"),
     Illegal("roll-after-the-end", roll_after_the_end, 409, "The game is not running"),

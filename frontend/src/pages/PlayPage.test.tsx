@@ -6,8 +6,18 @@ import { setAuth } from "../services/authStorage";
 import { ApiError } from "../services/http";
 import { AuthProvider } from "../state/AuthContext";
 import { scrumState } from "../testing/scrumFixtures";
-import type { Board, Card, GameEvent, GameSession, Participant, SpendResult } from "../types/api";
+import type {
+  Board,
+  Card,
+  GameEvent,
+  GameSession,
+  Participant,
+  SpendResult,
+  TeamState,
+} from "../types/api";
 import {
+  CaptainPanel,
+  DAY_INSTRUCTIONS,
   FeedbackCard,
   PlayPage,
   RefactoringOffer,
@@ -15,6 +25,7 @@ import {
   SurveyCard,
   describeRoll,
   describeSpend,
+  eventsOfTeamDay,
   lockReason,
   noRollReason,
 } from "./PlayPage";
@@ -23,6 +34,9 @@ vi.mock("../services/api", () => ({
   api: {
     me: vi.fn(),
     board: vi.fn(),
+    listTeams: vi.fn(),
+    captainVote: vi.fn(),
+    closeTeamDay: vi.fn(),
     teamVersion: vi.fn(),
     listEvents: vi.fn(),
     getSession: vi.fn(),
@@ -44,6 +58,7 @@ function card(overrides: Partial<Card> = {}): Card {
     state: "in_progress",
     is_blocked: false,
     squares_left: { analysis: 0, development: 2, testing: 3 },
+    entered_today: false,
     ...overrides,
   };
 }
@@ -93,6 +108,12 @@ function boardWith(overrides: Partial<Board> = {}): Board {
   return {
     team_id: "t1",
     day: 3,
+    total_days: 8,
+    finished: false,
+    captain_id: null,
+    captain_name: null,
+    is_captain: false,
+    close_day: { allowed: false, reasons: [] },
     wip_limits_enabled: false,
     cards: [card()],
     wip: [],
@@ -104,7 +125,6 @@ function boardWith(overrides: Partial<Board> = {}): Board {
     paused: false,
     refactoring_available: false,
     refactored_on_day: null,
-    event_waiting: false,
     emergency_open: false,
     rules_today: [],
     no_roll_stages: [],
@@ -157,20 +177,41 @@ describe("SpendPanel", () => {
     );
   });
 
-  it("waits while the game is paused or the event of the day is open", () => {
+  it("waits while the game is paused", () => {
     render(
       <SpendPanel
-        board={boardWith({ event_waiting: true })}
+        board={boardWith({ paused: true })}
         selectedId="c1"
         busy={false}
-        locked="Wait for the facilitator to decide the event of the day"
+        locked="Game paused"
+        onSpend={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Spend" })).toBeDisabled();
+    expect(screen.getByText("Game paused.")).toBeInTheDocument();
+  });
+
+  it("gives no points to a card that entered its stage today, and says from when", () => {
+    const entered = card({ stage: "testing", entered_today: true });
+    render(
+      <SpendPanel
+        board={boardWith({
+          day: 4,
+          cards: [entered],
+          dice: [{ stage: "testing", day: 4, value: 4, points: 4, points_left: 4 }],
+        })}
+        selectedId="c1"
+        busy={false}
         onSpend={vi.fn()}
       />,
     );
 
     expect(screen.getByRole("button", { name: "Spend" })).toBeDisabled();
     expect(
-      screen.getByText("Wait for the facilitator to decide the event of the day."),
+      screen.getByText(
+        "ID-104 entered Testing today: it can take Testing points and move from day 5.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -218,6 +259,8 @@ const SKIP_TESTING: GameEvent = {
   effect_points: null,
   effect_text: "The Testing die is not rolled today",
   applied_at: "2026-12-07T10:00:00Z",
+  team_ids: [],
+  team_days: {},
 };
 
 describe("today's rules (own events with an effect)", () => {
@@ -240,32 +283,43 @@ describe("today's rules (own events with an effect)", () => {
 });
 
 describe("lockReason", () => {
-  it("names the pause first, then the waiting event", () => {
+  it("locks the board only while the game is paused (no event lock any more)", () => {
     expect(lockReason(boardWith())).toBeNull();
-    expect(lockReason(boardWith({ event_waiting: true }))).toBe(
-      "Wait for the facilitator to decide the event of the day",
-    );
-    expect(lockReason(boardWith({ paused: true, event_waiting: true }))).toBe("Game paused");
+    expect(lockReason(boardWith({ paused: true }))).toBe("Game paused");
+  });
+});
+
+describe("eventsOfTeamDay", () => {
+  const rush: GameEvent = {
+    ...SKIP_TESTING,
+    id: "e1",
+    day: 5,
+    team_ids: ["t1", "t2"],
+    team_days: { t1: 3, t2: 5 },
+  };
+
+  it("takes the events that hit this team on its own current day", () => {
+    expect(eventsOfTeamDay([rush], "t1", 3).map((event) => event.id)).toEqual(["e1"]);
+    expect(eventsOfTeamDay([rush], "t1", 5)).toEqual([]);
+    expect(eventsOfTeamDay([rush], "t2", 5).map((event) => event.id)).toEqual(["e1"]);
+  });
+
+  it("leaves out events of other teams and events that are not applied", () => {
+    expect(eventsOfTeamDay([rush], "t3", 3)).toEqual([]);
+    expect(eventsOfTeamDay([{ ...rush, status: "proposed" }], "t1", 3)).toEqual([]);
+  });
+
+  it("counts an event without team days on its own day", () => {
+    expect(eventsOfTeamDay([SKIP_TESTING], "t9", 3)).toHaveLength(1);
   });
 });
 
 describe("SpendPanel after the game", () => {
-  const board: Board = {
-    team_id: "t1",
+  const board = boardWith({
     day: 8,
     wip_limits_enabled: true,
-    cards: [card()],
-    wip: [],
     dice: [{ stage: "development", day: 8, value: 5, points: 5, points_left: 3 }],
-    timer_seconds_left: null,
-    paused: false,
-    refactoring_available: false,
-    refactored_on_day: null,
-    event_waiting: false,
-    emergency_open: false,
-    rules_today: [],
-    no_roll_stages: [],
-  };
+  });
 
   it("explains why points can no longer be spent and disables the button", () => {
     render(<SpendPanel board={board} selectedId="c1" busy={false} finished onSpend={vi.fn()} />);
@@ -276,22 +330,13 @@ describe("SpendPanel after the game", () => {
 });
 
 describe("RefactoringOffer", () => {
-  const day6: Board = {
-    team_id: "t1",
+  const day6 = boardWith({
     day: 6,
     wip_limits_enabled: true,
     cards: [],
-    wip: [],
     dice: [],
-    timer_seconds_left: null,
-    paused: false,
     refactoring_available: true,
-    refactored_on_day: null,
-    event_waiting: false,
-    emergency_open: false,
-    rules_today: [],
-    no_roll_stages: [],
-  };
+  });
 
   it("asks to roll the Development die first", () => {
     render(<RefactoringOffer board={day6} busy={false} onRefactor={vi.fn()} />);
@@ -406,6 +451,7 @@ describe("PlayPage after a team change (M1)", () => {
     vi.mocked(api.teamVersion).mockReset().mockRejectedValue(forbidden);
     vi.mocked(api.board).mockReset().mockRejectedValue(forbidden);
     vi.mocked(api.listEvents).mockReset().mockResolvedValue([]);
+    vi.mocked(api.listTeams).mockReset().mockRejectedValue(forbidden);
     vi.mocked(api.getSession).mockReset().mockRejectedValue(forbidden);
     vi.mocked(api.teamFeedback).mockReset().mockRejectedValue(forbidden);
     vi.mocked(api.mySurvey).mockReset().mockResolvedValue({
@@ -464,6 +510,7 @@ describe("PlayPage with today's rules", () => {
         }),
       );
     vi.mocked(api.listEvents).mockReset().mockResolvedValue([SKIP_TESTING]);
+    vi.mocked(api.listTeams).mockReset().mockResolvedValue([]);
     vi.mocked(api.teamFeedback).mockReset().mockResolvedValue([]);
     vi.mocked(api.mySurvey).mockReset().mockResolvedValue({
       pre: null,
@@ -611,5 +658,257 @@ describe("PlayPage for a player without a team (V2-06)", () => {
     ).toBeInTheDocument();
     await waitFor(() => expect(api.getSession).toHaveBeenCalled());
     expect(screen.queryByRole("heading", { name: /How confident/ })).not.toBeInTheDocument();
+  });
+});
+
+function team(overrides: Partial<TeamState> = {}): TeamState {
+  return {
+    id: "t1",
+    session_id: "s1",
+    name: "Rockets",
+    current_day: 3,
+    finished: false,
+    captain_id: "p1",
+    captain_name: "Anna",
+    captain_by_facilitator: false,
+    votes: [
+      { participant_id: "p1", display_name: "Anna", votes: 2 },
+      { participant_id: "p2", display_name: "Ben", votes: 1 },
+    ],
+    ...overrides,
+  };
+}
+
+describe("CaptainPanel", () => {
+  const captain = { captain_id: "p1", captain_name: "Anna", is_captain: true };
+
+  it("shows everyone the instructions and what is still missing today", () => {
+    render(
+      <CaptainPanel
+        board={boardWith({
+          captain_id: "p1",
+          captain_name: "Anna",
+          close_day: { allowed: false, reasons: ["Roll the Testing die"] },
+        })}
+        team={team()}
+        participantId="p2"
+        busy={false}
+        finished={false}
+        locked={null}
+        onVote={vi.fn()}
+        onCloseDay={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(DAY_INSTRUCTIONS)).toBeVisible();
+    expect(screen.getByText("Your captain is Anna (chosen by vote).")).toBeVisible();
+    expect(screen.getByRole("list", { name: "Before the day can be closed:" })).toHaveTextContent(
+      "Roll the Testing die",
+    );
+    // Only the captain closes the day.
+    expect(screen.queryByRole("button", { name: /^Close day/ })).not.toBeInTheDocument();
+  });
+
+  it("lets the captain close the day only when it is allowed, then moves the focus", async () => {
+    const onCloseDay = vi.fn().mockResolvedValue(true);
+    const props = {
+      team: team(),
+      participantId: "p1",
+      busy: false,
+      finished: false,
+      locked: null,
+      onVote: vi.fn(),
+      onCloseDay,
+    };
+    const { rerender } = render(
+      <CaptainPanel
+        {...props}
+        board={boardWith({
+          ...captain,
+          close_day: { allowed: false, reasons: ["Spend at least one point today"] },
+        })}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Close day 3" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription("Before the day can be closed:");
+    expect(
+      screen.getByText("You are the captain (chosen by vote): you close the day."),
+    ).toBeVisible();
+
+    rerender(
+      <CaptainPanel
+        {...props}
+        board={boardWith({ ...captain, close_day: { allowed: true, reasons: [] } })}
+      />,
+    );
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+
+    await waitFor(() => expect(onCloseDay).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Your team's day" })).toHaveFocus(),
+    );
+  });
+
+  it("does not let the captain close the day while the game is paused", () => {
+    render(
+      <CaptainPanel
+        board={boardWith({ ...captain, paused: true, close_day: { allowed: true, reasons: [] } })}
+        team={team()}
+        participantId="p1"
+        busy={false}
+        finished={false}
+        locked="Game paused"
+        onVote={vi.fn()}
+        onCloseDay={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Close day 3" })).toBeDisabled();
+  });
+
+  it("lets a player vote for a member of her team, with the votes so far", async () => {
+    const onVote = vi.fn().mockResolvedValue(true);
+    render(
+      <CaptainPanel
+        board={boardWith()}
+        team={team({ captain_id: null, captain_name: null })}
+        participantId="p1"
+        busy={false}
+        finished={false}
+        locked={null}
+        onVote={onVote}
+        onCloseDay={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("No captain yet: vote for one of your team below.")).toBeVisible();
+    const vote = screen.getByRole("button", { name: "Vote" });
+    expect(vote).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Anna (you): 2 votes" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Ben: 1 vote" }));
+    fireEvent.click(vote);
+
+    await waitFor(() => expect(onVote).toHaveBeenCalledWith("p2", "Ben"));
+  });
+
+  it("says when the facilitator set the captain", () => {
+    render(
+      <CaptainPanel
+        board={boardWith({ captain_id: "p2", captain_name: "Ben" })}
+        team={team({ captain_id: "p2", captain_name: "Ben", captain_by_facilitator: true })}
+        participantId="p1"
+        busy={false}
+        finished={false}
+        locked={null}
+        onVote={vi.fn()}
+        onCloseDay={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Your captain is Ben (set by your facilitator).")).toBeVisible();
+    expect(screen.getByText(/the votes count again/)).toBeVisible();
+  });
+
+  it("shows no instructions, close button or vote once the team has finished", () => {
+    render(
+      <CaptainPanel
+        board={boardWith({
+          ...captain,
+          finished: true,
+          close_day: { allowed: false, reasons: [] },
+        })}
+        team={team()}
+        participantId="p1"
+        busy={false}
+        finished
+        locked={null}
+        onVote={vi.fn()}
+        onCloseDay={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(DAY_INSTRUCTIONS)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("PlayPage of the captain", () => {
+  const anna: Participant = {
+    id: "p1",
+    session_id: "s1",
+    team_id: "t1",
+    display_name: "Anna",
+    role: "player",
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.getSession)
+      .mockReset()
+      .mockResolvedValue({ id: "s1", kind: "kanban", status: "running" } as GameSession);
+    vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
+    vi.mocked(api.board)
+      .mockReset()
+      .mockResolvedValue(
+        boardWith({
+          captain_id: "p1",
+          captain_name: "Anna",
+          is_captain: true,
+          close_day: { allowed: true, reasons: [] },
+          cards: [card({ stage: "analysis", entered_today: true })],
+        }),
+      );
+    vi.mocked(api.listTeams).mockReset().mockResolvedValue([team()]);
+    vi.mocked(api.closeTeamDay)
+      .mockReset()
+      .mockResolvedValue(boardWith({ day: 4 }));
+    vi.mocked(api.captainVote).mockReset().mockResolvedValue(team());
+    vi.mocked(api.listEvents).mockReset().mockResolvedValue([]);
+    vi.mocked(api.teamFeedback).mockReset().mockResolvedValue([]);
+    vi.mocked(api.mySurvey).mockReset().mockResolvedValue({
+      pre: null,
+      post: null,
+      open_phase: null,
+    });
+    setAuth({ token: "t", role: "participant", participant: anna, rejoinToken: null });
+  });
+
+  afterEach(() => {
+    setAuth(null);
+  });
+
+  it("closes the team's day with the day the captain sees", async () => {
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    const close = await screen.findByRole("button", { name: "Close day 3" });
+    await waitFor(() => expect(close).toBeEnabled());
+    fireEvent.click(close);
+
+    await waitFor(() => expect(api.closeTeamDay).toHaveBeenCalledWith("t1", 3));
+  });
+
+  it("votes with the player's choice and marks a card that entered today", async () => {
+    render(
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Ben: 1 vote" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vote" }));
+    await waitFor(() => expect(api.captainVote).toHaveBeenCalledWith("t1", "p2"));
+
+    expect(screen.getByText("Entered today")).toBeVisible();
+    const work = screen.getByRole("button", { name: "Work on it" });
+    expect(work).toBeDisabled();
+    expect(work).toHaveAccessibleDescription(
+      "ID-104 entered Analysis today: it can take Analysis points and move from day 4",
+    );
+    expect(screen.getByRole("button", { name: "Move to Development" })).toBeDisabled();
   });
 });

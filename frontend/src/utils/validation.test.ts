@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { validateJoinCode, validateLogin, validateName, validateRegistration } from "./validation";
+import {
+  validateDays,
+  validateJoinCode,
+  validateLogin,
+  validateName,
+  validateRegistration,
+} from "./validation";
 
 describe("validateLogin", () => {
   it("asks for both fields", () => {
@@ -39,5 +45,15 @@ describe("validateName and validateJoinCode", () => {
     expect(validateName("Alpha", "team name")).toBeUndefined();
     expect(validateJoinCode("AB12")).toBeDefined();
     expect(validateJoinCode("ab12cd")).toBeUndefined();
+  });
+});
+
+describe("validateDays", () => {
+  it("accepts 1 to 30 whole days", () => {
+    expect(validateDays("1")).toBeUndefined();
+    expect(validateDays("30")).toBeUndefined();
+    for (const text of ["0", "31", "2.5", "", "abc"]) {
+      expect(validateDays(text)).toBe("Enter 1 to 30 days");
+    }
   });
 });

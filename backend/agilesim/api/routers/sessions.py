@@ -13,6 +13,7 @@ from agilesim.api.deps import (
 )
 from agilesim.core.constants import JOIN_CODE_LENGTH, ROLE_FACILITATOR
 from agilesim.core.errors import ForbiddenError
+from agilesim.schemas.game import CaptainRequest, CaptainVoteRequest
 from agilesim.schemas.sessions import (
     JoinRequest,
     JoinResponse,
@@ -43,6 +44,7 @@ def create_session(
         emergency_penalty=body.emergency_penalty,
         dev_bonus_capped=body.dev_bonus_capped,
         ai_free_text=body.ai_free_text,
+        total_days=body.total_days,
         **({"sprint_count": body.sprint_count} if body.template == "legoscrum" else {}),
     )
     return SessionOut.model_validate(game)
@@ -74,19 +76,45 @@ def create_team(
     service: SessionServiceDep,
 ) -> TeamOut:
     """Add a team to a session."""
-    return TeamOut.model_validate(service.add_team(session_id, facilitator.id, body.name))
+    return service.team_out(service.add_team(session_id, facilitator.id, body.name))
 
 
 @router.get("/sessions/{session_id}/teams")
 def list_teams(
     session_id: uuid.UUID, caller: CurrentPrincipal, service: SessionServiceDep
 ) -> list[TeamOut]:
-    """Teams of a session; visible to its facilitator and to its players."""
+    """Teams of a session with each team's day, captain and votes; visible to its facilitator
+    and to its players."""
     if caller.role == ROLE_FACILITATOR:
         service.owned(session_id, caller.id)
     elif service.participant_session_id(caller.id) != session_id:
         raise ForbiddenError("You are not a player of this session")
-    return [TeamOut.model_validate(t) for t in service.list_teams(session_id)]
+    return service.team_outs(session_id)
+
+
+@router.post("/teams/{team_id}/captain-vote")
+def vote_captain(
+    team_id: uuid.UUID,
+    body: CaptainVoteRequest,
+    player: CurrentParticipant,
+    service: SessionServiceDep,
+) -> TeamOut:
+    """Vote for a member of your team as captain; voting again changes your vote. The member
+    with the most votes is the captain (a tie: the member who joined first)."""
+    return service.vote_captain(team_id, player.id, body.participant_id)
+
+
+@router.put("/sessions/{session_id}/teams/{team_id}/captain")
+def set_captain(
+    session_id: uuid.UUID,
+    team_id: uuid.UUID,
+    body: CaptainRequest,
+    facilitator: CurrentFacilitator,
+    service: SessionServiceDep,
+) -> TeamOut:
+    """Set the team's captain (an override of the vote), or hand the choice back to the vote
+    with ``participant_id: null``."""
+    return service.set_captain(session_id, team_id, facilitator.id, body.participant_id)
 
 
 # Letters and digits only: anything else (a NUL byte made the lookup fail with a 500) is a 422.
@@ -97,8 +125,9 @@ JoinCodePath = Annotated[
 
 @router.get("/join/{join_code}/teams")
 def teams_by_join_code(join_code: JoinCodePath, service: SessionServiceDep) -> list[TeamOut]:
-    """Teams a player can choose from before joining (public, needs only the join code)."""
-    return [TeamOut.model_validate(t) for t in service.teams_by_join_code(join_code)]
+    """Teams a player can choose from before joining (public, needs only the join code; no
+    player names)."""
+    return service.teams_by_join_code(join_code)
 
 
 @router.post("/join", status_code=status.HTTP_201_CREATED)
@@ -142,8 +171,11 @@ def update_settings(
     facilitator: CurrentFacilitator,
     service: SessionServiceDep,
 ) -> SessionOut:
-    """Change a setting during the game: the AI opt-in for typed text (US-23)."""
-    game = service.update_settings(session_id, facilitator.id, ai_free_text=body.ai_free_text)
+    """Change a setting: the AI opt-in for typed text at any time (US-23), the number of days
+    in the lobby."""
+    game = service.update_settings(
+        session_id, facilitator.id, ai_free_text=body.ai_free_text, total_days=body.total_days
+    )
     return SessionOut.model_validate(game)
 
 

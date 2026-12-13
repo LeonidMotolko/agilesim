@@ -21,10 +21,14 @@ The tables fall into four blocks; the diagram shows each block in its own colour
   `db/demo/backlog.sql` (the DB role `app_admin`). The administration page (US-28) never changes a
   stored template: an edit of card titles, values or event texts is inserted as the next
   `version` (0016, INSERT only), new sessions take the latest version and existing sessions keep
-  theirs.
+  theirs. Since 0017 every new Startup Flow session gets a private copy of the latest version
+  (`scenarios.owner_session_id`): the facilitator edits that session's cards in the lobby and
+  adds cards during the game, and the shared versions stay unchangeable (trigger
+  `guard_card_list()`). Sessions created before 0017 keep the shared version, read only.
 * **Accounts and sessions** (green): `facilitators`, `game_sessions`, `session_stage_limits`, `teams`,
   `participants`.
-* **Game state** (yellow): `cards`, `card_work`, `game_events`, `survey_responses`, `ai_drafts`,
+* **Game state** (yellow): `cards`, `card_work`, `game_events`, `game_event_teams` (which team
+  an event hit and on which day of that team, 0017), `survey_responses`, `ai_drafts`,
   and for LegoScrum (0014) `backlog_items` (the product backlog of a session) and `sprint_items`
   (an item a team planned in a sprint, with the review result). A LegoScrum session is a
   `game_sessions` row with `sprint_count` set; it uses no cards, stages or events. The velocity
@@ -116,7 +120,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   LegoScrum since 0014) and, since 0016, a new version row for every template edit, so this check
   rests on the API alone.
 
-## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014 and 0015)
+## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015 and 0017)
 
 | Object | What it does |
 | --- | --- |
@@ -125,12 +129,15 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `set_updated_at()` + triggers `*_set_updated_at` | Maintains `updated_at` on `facilitators`, `game_sessions`, `cards`. |
 | sequence `state_version_seq` + triggers (0013) | Set `teams.state_version` when a card of the team is updated, a log row, die roll or point spend is inserted, or `refactored_on_day` changes (and `capacity` in 0014, `board_url` in 0015); set `game_sessions.state_version` on any update of the session, a new or changed event, a participant joining, changing or leaving, and a new team. `GET /sessions/{id}/version` and `GET /teams/{id}/version` read these numbers; the browser polls them every second and reloads only when they change. |
 | `bump_backlog_session_version()`, `bump_sprint_session_version()` + triggers `backlog_items_session_version`, `sprint_items_session_version` (0014) | Set `game_sessions.state_version` when a LegoScrum backlog item or a sprint item is inserted, changed or deleted (the sprint item finds its session through its team), so a page that polls the session's version sees the change. 0014 also adds `teams_capacity_version` and 0015 `teams_board_url_version`, both on `set_state_version()`. |
+| `guard_card_list()` + triggers `scenario_cards_guard`, `scenario_card_work_guard` (0017) | `app_write` may UPDATE and DELETE card list rows (0017 grant) only on the private copy of a session that is still in the lobby; anything else, a shared template version above all, is refused (`restrict_violation`). A row never moves to another scenario. The schema owner, `app_admin` (migrations, data repairs) and a cascade from a deleted card or session (a nested trigger) pass. INSERT stays as in 0016: a card the facilitator writes during the game is an INSERT into the private copy. |
+| `bump_card_list_version()` + triggers `scenario_cards_session_version`, `scenario_card_work_session_version` (0017) | A new, changed or deleted card or work row of a private copy gives the owning session a new `state_version`, so the facilitator's page reloads the card list. |
+| triggers `teams_play_version`, `cards_new_team_version`, `game_event_teams_team_version` (0017) | Give the team a new `state_version` when its day, finished state, captain or round start changes, when a card is added to its board (a card the facilitator writes during the game), and when an event hits it. A captain vote changes `participants`, which already gives the session a new version. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
 | view `participants_masked` | Participants without the join-token hash and with a masked name (`display_name_masked`) (0005). |
 | view `card_flow` | Per card: pull day, Done day, Lead Time under the session's counting convention (default `difference`: Done day minus pull day; `inclusive` adds 1) and Cycle Time (0007). Cycle Time under the default definition `active` leaves out the waiting days: days between the pull and Done on which the card did not move and stayed in a "ready" state since an earlier day (US-19: Analysis on day 1, ready on days 2 and 3, Development on day 4, Test on day 5, Done on day 6 gives Lead Time 5 and Cycle Time 3); under `elapsed` it equals Lead Time. Corrections are respected: the days are those of the latest pull (or direct entry) and the latest arrival in Done, and they count only while the card is out of the backlog or in Done, so a card moved back out of Done has no Done day and earns no money. |
-| view `card_daily_state` | One row per card and day from the pull to Done (or the current day), carrying the last logged position forward. This is the layout of the supervisor's logging table. |
+| view `card_daily_state` | One row per card and day from the pull to Done (or the current day of the card's team, since 0017), carrying the last logged position forward. This is the layout of the supervisor's logging table. All days in the logs are team days, so Lead Time and Cycle Time count the days of the card's own team. |
 | view `team_results` | Cards done, money earned (only cards in Done), average Lead Time, the rank of the team in its session (window function) and average Cycle Time (0007). |
 
 **Export of the log (US-18).** `GET /api/v1/sessions/{id}/export.xlsx` writes one sheet per
@@ -154,7 +161,7 @@ or running game, `pre`) and once after it (`post`) through `POST /participants/m
 | Role | Login | Rights |
 | --- | --- | --- |
 | `app_read` | no | SELECT on all tables and views, except the personal columns: `facilitators.email`, `facilitators.password_hash`, `facilitators.display_name`, `participants.display_name`, `participants.token_hash` (column-level grants). Sees names and e-mails only masked, through `facilitators_masked` and `participants_masked`. |
-| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`). |
+| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`), and UPDATE and DELETE on `scenario_cards` and `scenario_card_work`, limited by the trigger `guard_card_list()` to the private card list of a session in the lobby (0017); INSERT and UPDATE of `day` only on `game_event_teams` (0017). |
 | `app_admin` | no | All privileges on the schema's tables and views, plus CREATE in the schema: catalogue changes and maintenance. |
 | `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md#setting-it-up-once), step "Limited database role"), and until then the API uses the database owner. |
 | migration role (`POSTGRES_USER`) | yes | Runs the migrations only (`AGILESIM_MIGRATION_DATABASE_URL`) and owns the objects they create. In the Docker setup this is the bootstrap superuser of the official PostgreSQL image; the API never uses it. |
@@ -190,6 +197,8 @@ and for removing a participant:
 | `ix_point_spends_card_id`, `ix_point_spends_team_id_day` | Points spent on a card; points of a team per day |
 | `ix_game_sessions_facilitator_id` | "My sessions" list of a facilitator |
 | `ix_participants_team_id` | Members of a team |
+| `ix_teams_captain_id`, `ix_participants_captain_vote_id` | Removing a participant: the `SET NULL` of the captain and of the votes for them (0017) |
+| `ix_game_event_teams_team_id_day` | The events that hit a team on its day: dice rules, refactoring (0017) |
 | `ix_game_events_session_id_day` | The event of the current day |
 | `ix_scenario_events_scenario_id_day` | Event cards of a scenario by day |
 | `ix_ai_drafts_session_id_kind` | Pending drafts of a session |
@@ -222,6 +231,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0014` | LegoScrum, simplified phase 2: the `legoscrum` scenario; `game_sessions.sprint_count`, `current_sprint`, `sprint_phase`, `board_url`; `teams.capacity`; tables `backlog_items` and `sprint_items` with version triggers (US-26, US-29 to US-31) |
 | `0015` | Extension after the supervisor's feedback (not a BA story): enforceable effects of the facilitator's own events (`game_events.effect`, `effect_stage`, `effect_amount`, `effect_points` with their CHECK constraints), `cards.unblock_points` (points that remove a block), per-team whiteboard links (`teams.board_url` with the trigger `teams_board_url_version`) |
 | `0016` | Template management (US-28): `GRANT INSERT` on `scenarios`, `scenario_stages`, `scenario_cards`, `scenario_card_work` and `scenario_events` to `app_write`. An edit of card titles, values or event texts is copied into the next `version`; new sessions take the latest version, existing sessions keep theirs |
+| `0017` | Every team at its own pace (supervisor's feedback of 12 December): `game_sessions.total_days`; `teams.current_day`, `finished_at`, `captain_id`, `captain_by_facilitator`, `wip_from_day`; `participants.captain_vote_id`; session-owned card lists (`scenarios.owner_session_id`, partial unique key on code and version, `scenario_cards.added_during_game`, UPDATE/DELETE for `app_write` guarded by `guard_card_list()`); `game_event_teams` instead of the unique key on (session, scenario event); `card_daily_state` up to the team's day; version triggers. Running sessions get their day on every team and their events on every team (backfill) |
 
 ```bash
 cd backend
@@ -292,16 +302,17 @@ but those check the migrated database, not the models.
 `ck_<table>_<name>`, `uq_<table>_<name>`, `fk_<table>_<column>_<table>`, `ix_<table>_<columns>`.
 
 ### `scenarios`
-A playable scenario in one version.
+A playable scenario in one version, or the private card list of one Startup Flow session (0017).
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | uuid | PK, generated |
-| `code` | varchar(40) | NN, stable key such as `startup-flow`; UK with `version` |
-| `version` | smallint | NN, default 1, `>= 1`; a used version is never edited |
+| `code` | varchar(40) | NN, stable key such as `startup-flow`; unique with `version` among the shared template versions (partial unique index `uq_scenarios_code_version` WHERE `owner_session_id IS NULL`, 0017) |
+| `version` | smallint | NN, default 1, `>= 1`; a used version is never edited. A private copy keeps the code and version it was copied from |
 | `kind` | varchar(6) | NN, `kanban` or `scrum` |
 | `name` | varchar(120) | NN |
 | `created_at` | timestamptz | NN, default now |
+| `owner_session_id` | uuid | FK `game_sessions`, cascade (deleted with its session); unique (`uq_scenarios_owner_session_id`). Set on the private copy every new Startup Flow session gets of the latest template version: the facilitator edits its cards in the lobby without touching the template. NULL: a shared template version (0017) |
 
 ### `scenario_stages`
 A board column of a scenario.
@@ -329,6 +340,7 @@ A ticket of the scenario backlog.
 | `is_emergency` | boolean | NN, default false; the emergency card of day 7 (outside the WIP limits) |
 | `start_stage_code` | varchar(32) | The column the card starts the game in (Q20, the supervisor's start board: ID-101 `testing`, ID-102 `development`); NULL: the card waits in the backlog. Set together with `start_state` (0013) |
 | `start_state` | varchar(11) | `in_progress` or `ready`; NULL exactly when `start_stage_code` is NULL (0013) |
+| `added_during_game` | boolean | NN, default false: the facilitator wrote the card while the game ran; it is on the boards of the teams she chose only (0017) |
 
 ### `scenario_card_work`
 Work squares a scenario card needs on a stage.
@@ -341,14 +353,14 @@ Work squares a scenario card needs on a stage.
 | `squares` | smallint | NN, `>= 1` |
 
 ### `scenario_events`
-An event card of a scenario.
+An event card of a scenario: the library the facilitator triggers events from, on any day and for the teams she chooses (0017).
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `scenario_id` | uuid | FK `scenarios`, cascade; UK with `code` and with `id` |
 | `code` | varchar(40) | NN, for example `marketing_push` |
-| `day` | smallint | NN, `>= 1` |
+| `day` | smallint | NN, `>= 1`: the day the scenario suggests (shown in the template editor); since 0017 no event is scheduled by it |
 | `title` | varchar(120) | NN |
 | `description` | text | NN, text shown to the facilitator |
 | `effect` | varchar(14) | NN, `none`, `pull_cards`, `block_top_card`, `dev_roll_bonus`, `emergency_card` (`skip_roll` and `roll_modifier` exist only for the facilitator's own events, see `game_events.effect`) |
@@ -379,23 +391,24 @@ One game run by a facilitator for several teams.
 | `name` | varchar(120) | NN |
 | `join_code` | varchar(6) | NN, UK, `^[A-Z0-9]{6}$` |
 | `status` | varchar(8) | NN, default `lobby`; `lobby`, `running`, `paused`, `finished`. The value `paused` is allowed by the CHECK but never set: a pause is `paused_at`, and the status stays `running` |
-| `current_day` | smallint | NN, default 0, `>= 0` |
-| `wip_limits_enabled` | boolean | NN, default false; switched on after Retrospective 1 |
+| `current_day` | smallint | NN, default 0, `>= 0`: the highest day any team of the session has reached (every team has its own day since 0017, `teams.current_day`) |
+| `wip_limits_enabled` | boolean | NN, default false; the facilitator switches the limits on and off on any day (0017) |
 | `lead_time_convention` | varchar(10) | NN, default `difference` (Done day minus pull day, since 0007; before: `inclusive`); or `inclusive` (+1) |
 | `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
 | `help_opened` | integer | NN, default 0, CHECK `>= 0`: help openings of the step bar, a pilot measure (US-32, 0009) |
-| `timer_ends_at` | timestamptz | When the advisory day timer runs out (Q14); NULL: no timer. Closing the day stops it (0010) |
-| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls and spends are refused while it is set, and the day timer stands still (US-06, 0011) |
+| `timer_ends_at` | timestamptz | When the advisory day timer runs out (Q14); NULL: no timer. The end of the game stops it; a team's new day does not (0010, 0017) |
+| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls, spends and closing days are refused while it is set, and the day timer stands still (US-06, 0011) |
 | `emergency_penalty` | numeric(10,2) | NN, default 0, CHECK `>= 0`: money taken off a team whose emergency card is still open after the last day ("unresolved emergency", US-13, Q7; 0013) |
 | `dev_bonus_capped` | boolean | NN, default false: after refactoring a Development roll gives at most 6 (US-14 "a cap at 6 is a setting"; 0013) |
 | `ai_free_text` | boolean | NN, default false: the facilitator's own typed text (chat, event wish) is sent to the AI only when she switches this on (US-23; 0013) |
-| `wip_switched_on_day` | smallint | CHECK `>= 1`: the day the WIP limits were switched on (US-15); NULL while they are off (0013) |
+| `wip_switched_on_day` | smallint | CHECK `>= 1`: the session's day when the WIP limits were first switched on (US-15), for the record; NULL until then, and again after a change of mind on the same day. Round 2 of each team starts on `teams.wip_from_day` (0013, 0017) |
 | `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by a trigger on every update of the session and on new events and participants; clients poll it with the teams' versions and reload on change (0013) |
 | `sprint_count` | smallint | CHECK 1 to 5: number of sprints of a LegoScrum session (the scenario plays 2 or 3); NULL for Startup Flow, which is how the two kinds are told apart (0014) |
 | `current_sprint` | smallint | CHECK `>= 1`: the sprint being played (LegoScrum); NULL before the start and for Startup Flow (0014) |
 | `sprint_phase` | varchar(13) | `planning`, `sprinting`, `review` or `retrospective` (LegoScrum, US-31); NULL outside a sprint (0014) |
 | `board_url` | varchar(500) | Link to the team whiteboards where the LegoScrum teams build (Q9); optional (0014) |
-| `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at` |
+| `total_days` | smallint | NN, default 8, CHECK 1 to 30: the number of days of a Startup Flow game, chosen at creation and changeable in the lobby (0017) |
+| `started_at`, `finished_at` | timestamptz | `finished_at` needs `started_at`; the session finishes when every team has finished its last day, or when the facilitator finishes it |
 | `created_at`, `updated_at` | timestamptz | NN; `updated_at` set by trigger |
 
 ### `session_stage_limits`
@@ -418,6 +431,11 @@ WIP limit of one stage in one session (overrides the scenario default).
 | `state_version` | bigint | NN, default 0: a number from `state_version_seq`, set by triggers when a card of the team moves, a die is rolled, points are spent, a card is blocked or the team refactors (0013) |
 | `capacity` | smallint | CHECK `>= 1`: how many items a LegoScrum team commits to in a sprint (US-29); NULL for Startup Flow (0014) |
 | `board_url` | varchar(500) | The LegoScrum team's own whiteboard (`https://` only, checked by the API); NULL: the session's `board_url` is used. A change gives the team a new `state_version` (trigger `teams_board_url_version`; 0015) |
+| `current_day` | smallint | NN, default 0, CHECK `>= 0`: the team's own day (Startup Flow, 0017). Its rolls, spends and moves are logged on it; its captain (or the facilitator) closes it |
+| `finished_at` | timestamptz | When the team closed its last day (`total_days`) or the facilitator finished the game; NULL while the team plays (0017) |
+| `captain_id` | uuid | FK `participants`, set null; indexed: the team member who closes the team's day. Kept in step with the vote (most votes; a tie goes to the member who joined first) unless `captain_by_facilitator`; the API always works the captain out from the current members (0017) |
+| `captain_by_facilitator` | boolean | NN, default false: the facilitator set `captain_id` herself; false hands the choice back to the vote (0017) |
+| `wip_from_day` | smallint | CHECK `>= 1`: the team's day when the WIP limits were first switched on; Round 2 of the team starts there (US-22). NULL: one round (0017) |
 
 ### `backlog_items`
 An item of a LegoScrum product backlog, written by the facilitator as Product Owner (0014).
@@ -457,7 +475,8 @@ A player without an account.
 | `role` | varchar(12) | NN, default `player`; or `scrum_master` |
 | `token_hash` | varchar(64) | NN, UK, SHA-256 hex of the join token; hidden from `app_read` |
 | `consent_given_at` | timestamptz | NN, moment of consent to take part |
-| `joined_at` | timestamptz | NN, default now |
+| `joined_at` | timestamptz | NN, default now (the API stores the database clock at the insert, so the join order decides a tied captain vote) |
+| `captain_vote_id` | uuid | FK `participants`, set null; indexed: the member of the same team this player votes for as captain (changeable; dropped when the player changes teams) (0017) |
 
 ### `cards`
 A team's copy of a scenario card and its current position.
@@ -481,14 +500,14 @@ A team's copy of a scenario card and its current position.
 | `squares_left` | smallint | NN, `>= 0` |
 
 ### `game_events`
-An event in one session: from the scenario, drafted by the AI, or entered by hand.
+An event in one session: from the scenario's library, written by the facilitator (by hand or from an AI proposal). Since 0017 an event applies at once to the teams it hits, on each team's own day (`game_event_teams`).
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `session_id` | uuid | FK `game_sessions`, cascade |
-| `scenario_event_id` | uuid | FK `scenario_events`, restrict; required when `source = template`; UK with `session_id` (applied once) |
-| `day` | smallint | NN, `>= 1` |
+| `scenario_event_id` | uuid | FK `scenario_events`, restrict; required when `source = template`. A library event can be triggered more than once (the unique key with `session_id` went in 0017) |
+| `day` | smallint | NN, `>= 1`: the earliest day of the teams the event hit (the day of each team is in `game_event_teams`); UK `(id, session_id)` for that table's composite key |
 | `title` | varchar(120) | NN |
 | `description` | text | NN |
 | `source` | varchar(8) | NN, `template`, `ai`, `manual` |
@@ -500,6 +519,16 @@ An event in one session: from the scenario, drafted by the AI, or entered by han
 | `effect_stage` | varchar(32) | CHECK `analysis`, `development` or `testing`: the stage of a block, a skipped roll or a roll modifier; required for `skip_roll` and `roll_modifier` (CHECK) (0015) |
 | `effect_amount` | smallint | CHECK 1 to 5: number of cards to block (the API allows 1 to 3) or to pull (0015) |
 | `effect_points` | smallint | CHECK -6 to 6: points that unblock each blocked card (the API allows 1 to 6) or the change of every roll of the stage on the event's day (the API allows -3 to +3, not 0) (0015) |
+
+### `game_event_teams`
+A team an event hits, and the team's day when it hit (0017). Rows are only added; only `day` changes, once, when an event that waited is applied.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `event_id` | uuid | PK part; composite FK to `game_events (id, session_id)`, cascade |
+| `team_id` | uuid | PK part; composite FK to `teams (id, session_id)`, cascade |
+| `session_id` | uuid | NN, makes both composite keys check the same session |
+| `day` | smallint | CHECK `>= 1`: the team's day when the event hit it; the dice rules of an own event (`skip_roll`, `roll_modifier`) and the refactoring of the technical-debt event hold on that day of that team. NULL: the event still waits. Indexed with `team_id` |
 
 ### `survey_responses`
 The confidence survey before and after the game (US-25; written by `POST /participants/me/survey`).
