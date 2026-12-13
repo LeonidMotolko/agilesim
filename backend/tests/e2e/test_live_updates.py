@@ -18,7 +18,7 @@ from tests.e2e.conftest import (
 )
 
 # The accessible text of the status bar's mark while the page follows the live stream.
-LIVE = "Live: changes appear as they happen"
+LIVE = re.compile(r"^Live\s*: changes appear as they happen$")  # a hidden span may add a space
 
 
 def test_a_captain_vote_reaches_the_teammates_page_within_two_seconds(

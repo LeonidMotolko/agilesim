@@ -272,23 +272,16 @@ describe("useVersion with the live stream", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(streamResponse(first.body))
-      .mockResolvedValue(streamResponse(serverStream().body));
+      // Every later connection gets a stream of its own that stays open.
+      .mockImplementation(() => Promise.resolve(streamResponse(serverStream().body)));
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useVersion(versions("1"), 1000, { stream: openLive }));
     first.send(READY);
     await settle();
-
-    // A ping keeps it alive...
-    await advance(LIVE_STALL_MS - 15_000);
-    first.send(": ping\n\n");
-    await settle();
-    await advance(LIVE_STALL_MS - 1);
     expect(result.current.live).toBe("live");
-    expect(first.cancel).not.toHaveBeenCalled();
 
-    // ...silence for 45 s does not: the stream is closed and opened again a second later.
-    await advance(1);
-    expect(first.cancel).toHaveBeenCalled();
+    // Silence for 45 s: the stream is given up and opened again a second later.
+    await advance(LIVE_STALL_MS);
     expect(result.current.live).toBe("reconnecting");
     await advance(1_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);

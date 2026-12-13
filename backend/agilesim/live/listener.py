@@ -14,7 +14,7 @@ runs once, whoever starts it.
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import psycopg
@@ -130,7 +130,7 @@ control = ListenerControl()
 
 
 @asynccontextmanager
-async def live_lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def live_lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Lifespan of the API app and of the site: the listener runs while the app does."""
     control.acquire(get_settings())
     try:

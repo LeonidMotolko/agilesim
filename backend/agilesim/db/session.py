@@ -1,6 +1,6 @@
 """Engine and session helpers (SQLAlchemy 2.0, psycopg 3)."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
@@ -48,7 +48,7 @@ def get_session_factory() -> sessionmaker[Session]:
     return sessionmaker(bind=get_engine(), expire_on_commit=False)
 
 
-def get_session() -> Iterator[Session]:
+def get_session() -> Generator[Session]:
     """FastAPI dependency: one session per request, closed afterwards."""
     with get_session_factory()() as session:
         yield session

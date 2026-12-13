@@ -8,7 +8,7 @@ tests/db/test_live_notifications.py.
 
 import json
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 
@@ -206,7 +206,7 @@ def test_the_stream_holds_no_database_session_while_it_runs(live: Live, teams: t
     at_subscribe: list[int] = []
 
     @contextmanager
-    def tracked() -> Iterator[Session]:
+    def tracked() -> Generator[Session]:
         open_now[0] += 1
         opened.append(1)
         try:

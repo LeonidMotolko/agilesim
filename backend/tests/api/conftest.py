@@ -1,6 +1,6 @@
 """API tests run the real application against the rolled-back database session of the tests."""
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 
 import pytest
@@ -39,7 +39,7 @@ def client(db: Session, dice: list[int]) -> Iterator[TestClient]:
     owner's rights, so it can still seed the catalogue.
     """
 
-    def app_session() -> Iterator[Session]:
+    def app_session() -> Generator[Session]:
         db.flush()  # rows the test added are written as the owner, not as the application
         db.execute(sa.text("SET LOCAL ROLE app_write"))
         try:
