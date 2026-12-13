@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Board, Card } from "../types/api";
-import { BoardView, enteredTodayReason } from "./BoardView";
+import { BoardView, StageProgress, enteredTodayReason } from "./BoardView";
 
 function card(overrides: Partial<Card> = {}): Card {
   return {
@@ -15,6 +15,7 @@ function card(overrides: Partial<Card> = {}): Card {
     state: "in_progress",
     is_blocked: false,
     squares_left: { analysis: 1, development: 4, testing: 3 },
+    squares_total: { analysis: 3, development: 4, testing: 3 },
     entered_today: false,
     ...overrides,
   };
@@ -41,6 +42,7 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     emergency_open: false,
     rules_today: [],
     no_roll_stages: [],
+    my_vote_id: null,
     ...overrides,
   };
 }
@@ -193,6 +195,54 @@ describe("BoardView", () => {
     expect(rows[0]?.querySelector(".sq-more")).toHaveTextContent("+4");
     expect(rows[1]?.querySelectorAll("i")).toHaveLength(5);
     expect(rows[1]?.querySelector(".sq-more")).toBeNull();
+  });
+
+  it("shows the squares left in the card's stage as a number and a bar", () => {
+    const { container } = render(<BoardView board={boardOf([card()])} />);
+
+    // Analysis: 1 of 3 squares left, so two thirds of the bar are filled.
+    expect(screen.getByText("ID-101").closest("li")).toHaveTextContent("Analysis 1 left of 3");
+    expect(container.querySelector<HTMLElement>(".card-progress-bar i")?.style.width).toBe("67%");
+  });
+
+  it("says when the stage's work is done, when a card has none, and falls back without totals", () => {
+    const { rerender } = render(
+      <StageProgress card={card({ state: "ready", squares_left: { analysis: 0 } })} />,
+    );
+    expect(screen.getByText(/done$/)).toHaveTextContent("Analysis done");
+
+    rerender(
+      <StageProgress
+        card={card({
+          stage: "testing",
+          squares_left: { analysis: 0, development: 0, testing: 0 },
+          squares_total: { analysis: 2, development: 3, testing: 0 },
+        })}
+      />,
+    );
+    expect(screen.getByText("No Testing work")).toBeInTheDocument();
+
+    // An answer from before squares_total: the number alone, no bar.
+    const older = { ...card(), squares_total: undefined } as unknown as Card;
+    const { container } = render(<StageProgress card={older} />);
+    expect(container).toHaveTextContent("Analysis 1 left");
+    expect(container.querySelector(".card-progress-bar")).toBeNull();
+  });
+
+  it("marks the card chosen for spending clearly", () => {
+    render(
+      <BoardView
+        board={boardOf([card(), card({ id: "c2", number: 102 })])}
+        onMove={vi.fn()}
+        onSelect={vi.fn()}
+        selectedCardId="c2"
+      />,
+    );
+
+    const chosen = screen.getByText("ID-102").closest("li");
+    expect(chosen).toHaveClass("card-selected");
+    expect(within(chosen as HTMLElement).getByText("Selected")).toBeVisible();
+    expect(screen.getAllByText("Selected")).toHaveLength(1);
   });
 
   it("offers Work on it only for cards in a work stage", () => {

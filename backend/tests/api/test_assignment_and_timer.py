@@ -1,9 +1,12 @@
-"""The facilitator assigns participants to teams (US-03) and runs the day timer (Q14)."""
+"""The facilitator assigns participants to teams (US-03) and runs the game timer (Q14, 0018)."""
+
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from agilesim.db.models import GameSession
 from tests.api.conftest import (
     auth_header,
     create_session,
@@ -104,35 +107,88 @@ def test_while_the_game_runs_only_a_player_without_a_team_gets_one(client: TestC
     assert me["team_id"] == game.team_id
 
 
-def test_the_day_timer_counts_down_for_everybody_and_stops_with_the_game(game: Game):
+def set_timer(game: Game, minutes: int, headers: dict[str, str] | None = None):
     url = f"/v1/sessions/{game.session_id}/timer"
+    return game.client.post(url, json={"minutes": minutes}, headers=headers or game.facilitator)
 
-    started = game.client.post(url, json={"minutes": 5}, headers=game.facilitator)
+
+def test_the_game_timer_counts_down_for_everybody_and_stops_with_the_game(game: Game):
+    started = set_timer(game, 5)
     assert started.status_code == 200
     assert 295 <= started.json()["timer_seconds_left"] <= 300
+    assert started.json()["timer_minutes"] == 5
     assert 295 <= game.board()["timer_seconds_left"] <= 300  # the players see it too
 
-    stopped = game.client.post(url, json={"minutes": 0}, headers=game.facilitator)
-    assert stopped.json()["timer_seconds_left"] is None
-    game.client.post(url, json={"minutes": 10}, headers=game.facilitator)
-    # Every team has its own day (0017): a team's new day does not stop the session's timer.
+    stopped = set_timer(game, 0)
+    assert (stopped.json()["timer_seconds_left"], stopped.json()["timer_minutes"]) == (None, None)
+    set_timer(game, 10)
+    # Every team has its own day (0017): a team's new day does not stop the game timer.
     assert game.next_day().json()["timer_seconds_left"] > 0
     finish = f"/v1/sessions/{game.session_id}/finish"
     ended = game.client.post(finish, headers=game.facilitator)
     assert ended.json()["timer_seconds_left"] is None
-    too_long = game.client.post(url, json={"minutes": 61}, headers=game.facilitator)
+    assert ended.json()["timer_minutes"] == 10  # the length stays for the record
+    too_long = set_timer(game, 241)
     assert too_long.status_code == 422  # the schema refuses it before the game state
-    assert game.client.post(url, json={"minutes": 5}, headers=game.player).status_code == 403
+    assert set_timer(game, 5, headers=game.player).status_code == 403
 
 
-def test_the_timer_runs_only_in_a_running_game(client: TestClient, db: Session):
+def test_a_game_timer_set_in_the_lobby_starts_with_the_game(client: TestClient, db: Session):
     game = new_game(client, db, start=False)
 
-    response = client.post(
-        f"/v1/sessions/{game.session_id}/timer", json={"minutes": 5}, headers=game.facilitator
-    )
+    waiting = set_timer(game, 90)
 
-    assert response.status_code == 409
+    assert waiting.status_code == 200, waiting.text
+    # Only the length is kept in the lobby: nothing counts down before the start.
+    assert (waiting.json()["timer_seconds_left"], waiting.json()["timer_minutes"]) == (None, 90)
+    started = client.post(f"/v1/sessions/{game.session_id}/start", headers=game.facilitator)
+    assert started.status_code == 200, started.text
+    assert 90 * 60 - 5 <= started.json()["timer_seconds_left"] <= 90 * 60
+    assert started.json()["timer_minutes"] == 90
+    assert 90 * 60 - 5 <= game.board()["timer_seconds_left"] <= 90 * 60
+
+
+def test_a_game_timer_stopped_in_the_lobby_does_not_start(client: TestClient, db: Session):
+    game = new_game(client, db, start=False)
+    set_timer(game, 30)
+
+    stopped = set_timer(game, 0)
+    started = client.post(f"/v1/sessions/{game.session_id}/start", headers=game.facilitator)
+
+    assert stopped.json()["timer_minutes"] is None
+    assert started.json()["timer_seconds_left"] is None
+    assert game.board()["timer_seconds_left"] is None
+
+
+def test_a_game_timer_set_during_the_game_starts_now_and_may_last_four_hours(game: Game):
+    response = set_timer(game, 240)
+
+    assert response.status_code == 200, response.text
+    assert 240 * 60 - 5 <= response.json()["timer_seconds_left"] <= 240 * 60
+    assert response.json()["timer_minutes"] == 240
+
+
+def test_closing_a_team_day_never_touches_the_game_timer(db: Session, game: Game):
+    set_timer(game, 20)
+    session = db.get(GameSession, uuid.UUID(game.session_id))
+    assert session is not None
+    ends_at = session.timer_ends_at
+
+    assert game.close_day(force=True, headers=game.facilitator).status_code == 200
+    db.refresh(session)
+
+    assert ends_at is not None
+    assert session.timer_ends_at == ends_at
+    assert session.timer_minutes == 20
+
+
+def test_a_finished_game_takes_no_timer(game: Game):
+    game.client.post(f"/v1/sessions/{game.session_id}/finish", headers=game.facilitator)
+
+    refused = set_timer(game, 5)
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["message"] == "The game is over"
 
 
 @pytest.fixture

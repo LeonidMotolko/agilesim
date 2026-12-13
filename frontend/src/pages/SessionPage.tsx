@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
@@ -9,21 +9,35 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { EventsPanel } from "../components/EventsPanel";
 import { FormField } from "../components/FormField";
 import { LoadingState } from "../components/LoadingState";
-import { ResultsPanel } from "../components/ResultsPanel";
+import { FeedbackHistory } from "../components/FeedbackList";
+import { GameTimer } from "../components/GameTimer";
+import { LogExport, ResultsPanel } from "../components/ResultsPanel";
 import { RoundsPanel } from "../components/RoundsPanel";
-import { DayTimer } from "../components/DayTimer";
 import { ParticipantsPanel } from "../components/ParticipantsPanel";
+import {
+  SectionLayout,
+  SectionPlaceholder,
+  useSection,
+  type SectionBadge,
+  type SectionItem,
+} from "../components/SectionLayout";
 import { AddCardForm, CardsEditor } from "../components/SessionCards";
 import { StepBar } from "../components/StepBar";
 import { SurveyPanel } from "../components/SurveyPanel";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
-import { MAX_DAYS, MIN_DAYS, SAFETY_POLL_MS, VERSION_POLL_MS } from "../constants";
+import {
+  MAX_DAYS,
+  MAX_TIMER_MINUTES,
+  MIN_DAYS,
+  SAFETY_POLL_MS,
+  VERSION_POLL_MS,
+} from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { useVersion } from "../hooks/useVersion";
 import { api } from "../services/api";
-import type { GameSession } from "../types/api";
+import type { GameEvent, GameSession, Participant } from "../types/api";
 import { validateDays } from "../utils/validation";
 import { ScrumSessionView } from "./ScrumSessionView";
 
@@ -122,6 +136,141 @@ export function DaysSetting({
   );
 }
 
+/**
+ * The game timer of the whole game (feedback of 13 December, it replaced the day timer): the
+ * facilitator sets its length, 1 to 240 minutes, in the lobby (it then starts with the game) or
+ * during the game (it starts now); "Stop" ends it. It is advisory and never blocks a team.
+ */
+export function GameTimerControl({
+  game,
+  busy,
+  onSet,
+}: {
+  game: GameSession;
+  busy: boolean;
+  /** Sends the minutes (0 stops the timer). */
+  onSet: (minutes: number) => void;
+}) {
+  const [minutes, setMinutes] = useState(String(game.timer_minutes ?? 90));
+  const [problem, setProblem] = useState<string | undefined>();
+  const lobby = game.status === "lobby";
+  const running = game.timer_seconds_left !== null;
+  const set = game.timer_minutes !== null && game.timer_minutes > 0;
+  // "Stop game timer" disappears once the timer is off: the main button takes the focus.
+  const submitRef = useRef<HTMLButtonElement>(null);
+  const stopping = useRef(false);
+
+  useEffect(() => {
+    if (stopping.current && !running && !set) {
+      stopping.current = false;
+      submitRef.current?.focus();
+    }
+  }, [running, set]);
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const value = Number(minutes);
+    if (!Number.isInteger(value) || value < 1 || value > MAX_TIMER_MINUTES) {
+      setProblem(`Enter 1 to ${MAX_TIMER_MINUTES} minutes`);
+      return;
+    }
+    onSet(value);
+  };
+
+  let label = "Start game timer";
+  if (lobby) {
+    label = set ? "Change game timer" : "Set game timer";
+  } else if (running) {
+    label = "Restart game timer";
+  }
+  let note = "The timer counts down for the whole game; it never stops a team.";
+  if (lobby && set) {
+    note = `The timer starts with the game: ${game.timer_minutes} minutes.`;
+  } else if (running) {
+    note = "Restarting counts the full length again from now.";
+  }
+
+  return (
+    <form
+      className="timer-controls"
+      aria-labelledby="game-timer-title"
+      onSubmit={handleSubmit}
+      noValidate
+    >
+      <h3 id="game-timer-title">Game timer</h3>
+      <FormField
+        label="Length in minutes"
+        id="game-timer-minutes"
+        type="number"
+        min={1}
+        max={MAX_TIMER_MINUTES}
+        step={1}
+        value={minutes}
+        error={problem}
+        onChange={(event) => {
+          setMinutes(event.target.value);
+          setProblem(undefined);
+        }}
+      />
+      <button type="submit" ref={submitRef} className="secondary" disabled={busy}>
+        {label}
+      </button>
+      {running || set ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            stopping.current = true;
+            onSet(0);
+          }}
+        >
+          Stop game timer
+        </button>
+      ) : null}
+      <p className="hint">{note}</p>
+    </form>
+  );
+}
+
+/** The sections of the facilitator's page of a Startup Flow session (feedback of 13 December). */
+export const FACILITATOR_SECTIONS = [
+  "overview",
+  "teams",
+  "boards",
+  "dashboard",
+  "events",
+  "cards",
+  "assistant",
+  "results",
+  "participants",
+  "settings",
+] as const;
+export type FacilitatorSection = (typeof FACILITATOR_SECTIONS)[number];
+
+const SECTION_LABELS: Record<FacilitatorSection, string> = {
+  overview: "Overview",
+  teams: "Teams",
+  boards: "Boards",
+  dashboard: "Dashboard",
+  events: "Events",
+  cards: "Cards",
+  assistant: "Assistant",
+  results: "Results",
+  participants: "Participants",
+  settings: "Settings",
+};
+
+/** Events that wait for the facilitator's decision (an AI proposal not yet applied). */
+export function waitingEvents(events: GameEvent[]): number {
+  return events.filter((event) => event.status === "proposed" || event.status === "confirmed")
+    .length;
+}
+
+function countBadge(count: number, label: (count: number) => string): SectionBadge | null {
+  return count > 0 ? { text: String(count), label: label(count) } : null;
+}
+
 /** The facilitator's page of a Startup Flow (Kanban) session. */
 function KanbanSession({
   game,
@@ -138,15 +287,29 @@ function KanbanSession({
     [sessionId],
   );
   const loadStep = useCallback((signal: AbortSignal) => api.step(sessionId, signal), [sessionId]);
+  // For the badges of the sidebar; the panels load their own data.
+  const loadEvents = useCallback(
+    (signal: AbortSignal) => api.listEvents(sessionId, signal),
+    [sessionId],
+  );
+  const loadParticipants = useCallback(
+    (signal: AbortSignal) => api.listParticipants(sessionId, signal),
+    [sessionId],
+  );
   const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
   const teams = useAsync(loadTeams, refresh);
   const step = useAsync(loadStep, refresh);
+  const events = useAsync(loadEvents, refresh);
+  const participants = useAsync(loadParticipants, refresh);
   const action = useAction();
-  const [timerMinutes, setTimerMinutes] = useState(10);
+  const section = useSection(FACILITATOR_SECTIONS, "overview");
+  // Counts the approvals on this page, so the published history reloads at once.
+  const [published, setPublished] = useState(0);
 
   const teamList = teams.data ?? [];
   const lobby = game.status === "lobby";
   const running = game.status === "running";
+  const finished = game.status === "finished";
 
   const reloadAll = () => {
     reloadSession();
@@ -159,122 +322,123 @@ function KanbanSession({
     reloadAll();
   };
 
-  return (
-    <section>
-      <header className="session-head">
-        <div>
-          <h1>{game.name}</h1>
+  const withoutTeam = (participants.data ?? []).filter(
+    (participant: Participant) => participant.team_id === null,
+  ).length;
+  const badges: Partial<Record<FacilitatorSection, SectionBadge | null>> = {
+    events: countBadge(waitingEvents(events.data ?? []), (count) =>
+      count === 1 ? "1 event waits for you" : `${count} events wait for you`,
+    ),
+    participants: countBadge(withoutTeam, (count) =>
+      count === 1 ? "1 participant has no team" : `${count} participants have no team`,
+    ),
+  };
+  const items: SectionItem<FacilitatorSection>[] = FACILITATOR_SECTIONS.map((id) => ({
+    id,
+    label: SECTION_LABELS[id],
+    badge: badges[id] ?? null,
+  }));
+
+  const top = (
+    <header className="session-head status-bar">
+      <div className="status-bar-title">
+        <h1>{game.name}</h1>
+        {/* The game's status stays in view on every section and is read out when it changes. */}
+        <p className="session-chips" aria-live="polite">
           <span className={`status status-${game.status}`}>{game.status}</span>
           <span className="chip">{game.total_days} days</span>
           {game.wip_limits_enabled ? <span className="chip">WIP limits on</span> : null}
           {game.paused ? <span className="chip chip-paused">Paused</span> : null}
-        </div>
-        <div className="join-ticket">
-          <span>Join code</span>
-          <code className="join-code">{game.join_code}</code>
-        </div>
-      </header>
-
-      <div className="panel control-bar">
-        {/* Each team plays at its own pace: the strip shows the furthest team. */}
-        <DayStrip
-          day={lobby ? 0 : game.current_day}
-          total={game.total_days}
-          note={running ? "the furthest team; each team's day is under Teams" : undefined}
+        </p>
+      </div>
+      {finished ? null : (
+        <GameTimer
+          secondsLeft={game.timer_seconds_left}
+          paused={game.paused}
+          waitingMinutes={lobby ? game.timer_minutes : null}
         />
-        {lobby ? (
-          <button
-            type="button"
-            disabled={action.busy || teamList.length === 0}
-            onClick={() => void run(() => api.startGame(game.id))}
-          >
-            Start the game
-          </button>
-        ) : null}
-        {running ? (
-          <button
-            type="button"
-            className="secondary"
-            disabled={action.busy}
-            onClick={() => void run(() => api.pause(game.id, !game.paused))}
-          >
-            {game.paused ? "Resume the game" : "Pause the game"}
-          </button>
-        ) : null}
-        {running ? (
-          // The limits can be switched on and off on any day; a team's Round 2 starts at its
-          // day when they were first switched on.
-          <button
-            type="button"
-            className="secondary"
-            disabled={action.busy}
-            onClick={() => void run(() => api.setWipLimits(game.id, !game.wip_limits_enabled))}
-          >
-            {game.wip_limits_enabled ? "Switch off WIP limits" : "Switch on WIP limits"}
-          </button>
-        ) : null}
-        {running ? (
-          <ConfirmButton
-            label="Finish the game"
-            question="End the game for every team now?"
-            busy={action.busy}
-            onConfirm={() => void run(() => api.finishSession(game.id))}
-          />
-        ) : null}
-        {running ? (
-          <div className="timer-controls">
-            <DayTimer secondsLeft={game.timer_seconds_left} paused={game.paused} />
-            <label className="timer-minutes">
-              Minutes
-              <input
-                type="number"
-                min={1}
-                max={60}
-                value={timerMinutes}
-                onChange={(event) => setTimerMinutes(Number(event.target.value))}
-              />
-            </label>
-            <button
-              type="button"
-              className="secondary"
-              disabled={action.busy || timerMinutes < 1 || timerMinutes > 60}
-              onClick={() => void run(() => api.setTimer(game.id, timerMinutes))}
-            >
-              {game.timer_seconds_left === null ? "Start day timer" : "Restart day timer"}
-            </button>
-            {game.timer_seconds_left !== null ? (
+      )}
+      <div className="join-ticket">
+        <span>Join code</span>
+        <code className="join-code">{game.join_code}</code>
+      </div>
+    </header>
+  );
+
+  return (
+    <SectionLayout items={items} active={section} top={top}>
+      {section === "overview" ? (
+        <section className="panel overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">Overview</h2>
+          <div className="control-bar">
+            {/* Each team plays at its own pace: the strip shows the furthest team. */}
+            <DayStrip
+              day={lobby ? 0 : game.current_day}
+              total={game.total_days}
+              note={running ? "the furthest team; each team's day is under Teams" : undefined}
+            />
+            {lobby ? (
+              <button
+                type="button"
+                disabled={action.busy || teamList.length === 0}
+                onClick={() => void run(() => api.startGame(game.id))}
+              >
+                Start the game
+              </button>
+            ) : null}
+            {running ? (
               <button
                 type="button"
                 className="secondary"
                 disabled={action.busy}
-                onClick={() => void run(() => api.setTimer(game.id, 0))}
+                onClick={() => void run(() => api.pause(game.id, !game.paused))}
               >
-                Stop timer
+                {game.paused ? "Resume the game" : "Pause the game"}
               </button>
             ) : null}
+            {running ? (
+              // The limits can be switched on and off on any day; a team's Round 2 starts at
+              // its day when they were first switched on.
+              <button
+                type="button"
+                className="secondary"
+                disabled={action.busy}
+                onClick={() => void run(() => api.setWipLimits(game.id, !game.wip_limits_enabled))}
+              >
+                {game.wip_limits_enabled ? "Switch off WIP limits" : "Switch on WIP limits"}
+              </button>
+            ) : null}
+            {running ? (
+              <ConfirmButton
+                label="Finish the game"
+                question="End the game for every team now?"
+                busy={action.busy}
+                onConfirm={() => void run(() => api.finishSession(game.id))}
+              />
+            ) : null}
+            {step.data !== null ? (
+              <StepBar
+                step={step.data}
+                onHelpOpened={() => void api.openHelp(game.id).catch(() => undefined)}
+              />
+            ) : null}
           </div>
-        ) : null}
-        {step.data !== null ? (
-          <StepBar
-            step={step.data}
-            onHelpOpened={() => void api.openHelp(game.id).catch(() => undefined)}
-          />
-        ) : null}
-        <ErrorBanner error={action.error} />
-        {lobby ? (
-          <DaysSetting
-            key={game.total_days}
-            sessionId={game.id}
-            totalDays={game.total_days}
-            onSaved={reloadSession}
-          />
-        ) : null}
-        {lobby && teamList.length === 0 ? (
-          <p className="card-meta">Add at least one team to start.</p>
-        ) : null}
-      </div>
+          <ErrorBanner error={action.error} />
+          {lobby && teamList.length === 0 ? (
+            <p className="card-meta">Add at least one team to start.</p>
+          ) : null}
+          {finished ? null : (
+            // No key: setting the timer must not remount the form and drop the focus.
+            <GameTimerControl
+              game={game}
+              busy={action.busy}
+              onSet={(minutes) => void run(() => api.setTimer(game.id, minutes))}
+            />
+          )}
+        </section>
+      ) : null}
 
-      <div className="grid-two">
+      {section === "teams" ? (
         <TeamsPanel
           sessionId={game.id}
           teams={teamList}
@@ -283,6 +447,29 @@ function KanbanSession({
           paused={game.paused}
           onChanged={reloadAll}
         />
+      ) : null}
+
+      {section === "boards" ? (
+        lobby ? (
+          <SectionPlaceholder title="Team boards">
+            Every team&apos;s board appears here when the game starts.
+          </SectionPlaceholder>
+        ) : (
+          <TeamBoardViewer teams={teamList} canCorrect={running} version={version} />
+        )
+      ) : null}
+
+      {section === "dashboard" ? (
+        lobby ? (
+          <SectionPlaceholder title="Dashboard">
+            The dashboard compares the teams once the game has started.
+          </SectionPlaceholder>
+        ) : (
+          <DashboardPanel sessionId={game.id} version={version} />
+        )
+      ) : null}
+
+      {section === "events" ? (
         <EventsPanel
           sessionId={game.id}
           teams={teamList}
@@ -292,40 +479,95 @@ function KanbanSession({
           onChange={() => {
             step.reload();
             teams.reload();
+            void events.reload();
           }}
         />
-      </div>
+      ) : null}
 
-      {lobby ? <CardsEditor sessionId={game.id} version={version} /> : null}
-      {running ? <AddCardForm sessionId={game.id} teams={teamList} /> : null}
-
-      {!lobby ? <DashboardPanel sessionId={game.id} version={version} /> : null}
-
-      <ParticipantsPanel
-        sessionId={game.id}
-        teams={teamList}
-        canAssign={game.status !== "finished"}
-        lobby={lobby}
-        version={version}
-      />
-
-      <AssistantPanel
-        sessionId={game.id}
-        status={game.status}
-        teams={teamList}
-        aiFreeText={game.ai_free_text}
-        onSessionChanged={reloadSession}
-      />
-
-      {!lobby ? (
+      {section === "cards" ? (
         <>
-          <RoundsPanel sessionId={game.id} version={version} />
-          <ResultsPanel sessionId={game.id} version={version} />
-          <TeamBoardViewer teams={teamList} canCorrect={running} version={version} />
+          {lobby ? <CardsEditor sessionId={game.id} version={version} /> : null}
+          {running ? <AddCardForm sessionId={game.id} teams={teamList} /> : null}
+          {finished ? (
+            <SectionPlaceholder title="Cards">
+              The game is over, so no card can be added any more.
+            </SectionPlaceholder>
+          ) : null}
         </>
       ) : null}
 
-      <SurveyPanel sessionId={game.id} version={version} />
-    </section>
+      {section === "assistant" ? (
+        <div className="assistant-section">
+          <AssistantPanel
+            sessionId={game.id}
+            status={game.status}
+            teams={teamList}
+            aiFreeText={game.ai_free_text}
+            onSessionChanged={reloadSession}
+            onFeedbackPublished={() => setPublished((count) => count + 1)}
+          />
+          <FeedbackHistory sessionId={game.id} version={`${version ?? ""}:${published}`} />
+        </div>
+      ) : null}
+
+      {section === "results" ? (
+        lobby ? (
+          <SectionPlaceholder title="Results">
+            The rounds and the results fill in as the teams play.
+          </SectionPlaceholder>
+        ) : (
+          <>
+            <ResultsPanel sessionId={game.id} version={version} />
+            <RoundsPanel sessionId={game.id} version={version} />
+          </>
+        )
+      ) : null}
+
+      {section === "participants" ? (
+        <>
+          <ParticipantsPanel
+            sessionId={game.id}
+            teams={teamList}
+            canAssign={!finished}
+            lobby={lobby}
+            version={version}
+          />
+          <SurveyPanel sessionId={game.id} version={version} />
+        </>
+      ) : null}
+
+      {section === "settings" ? (
+        <section className="panel settings" aria-labelledby="settings-title">
+          <h2 id="settings-title">Settings</h2>
+          {lobby ? (
+            <DaysSetting
+              key={game.total_days}
+              sessionId={game.id}
+              totalDays={game.total_days}
+              onSaved={reloadSession}
+            />
+          ) : (
+            <p>The game has {game.total_days} days; the number can change only in the lobby.</p>
+          )}
+          <dl className="settings-list">
+            <dt>Lead Time</dt>
+            <dd>
+              {game.lead_time_convention === "inclusive"
+                ? "The pull day counts too"
+                : "Done day minus pull day"}
+            </dd>
+            <dt>Cycle Time</dt>
+            <dd>
+              {game.cycle_time_definition === "elapsed"
+                ? "Equal to the Lead Time"
+                : "Without the days a card waited"}
+            </dd>
+            <dt>Typed text to the AI</dt>
+            <dd>{game.ai_free_text ? "On" : "Off: only game data goes to the AI"}</dd>
+          </dl>
+          {lobby ? null : <LogExport sessionId={game.id} />}
+        </section>
+      ) : null}
+    </SectionLayout>
   );
 }

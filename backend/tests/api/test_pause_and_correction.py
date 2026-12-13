@@ -102,7 +102,7 @@ def test_a_correction_removes_a_block(db: Session, game: Game):
     assert game.card(6)["is_blocked"] is False
 
 
-def test_the_day_timer_stands_still_during_a_pause(db: Session, game: Game):
+def test_the_game_timer_stands_still_during_a_pause(db: Session, game: Game):
     game.client.post(
         f"/v1/sessions/{game.session_id}/timer", json={"minutes": 5}, headers=game.facilitator
     )

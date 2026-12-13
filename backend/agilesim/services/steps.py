@@ -34,7 +34,7 @@ HELP: dict[str, str] = {
     ),
     "paused": (
         "The game is paused: the teams can look at their boards, but they cannot roll, spend, "
-        "move or close a day, and the day timer stands still. Resume the game to go on."
+        "move or close a day, and the game timer stands still. Resume the game to go on."
     ),
     "play": (
         "Every team plays at its own pace. A team rolls each of its three dice once a day "

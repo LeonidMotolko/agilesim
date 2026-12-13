@@ -25,7 +25,13 @@ class CardOut(BaseModel):
     stage: str
     state: CardColumnState | None
     is_blocked: bool
-    squares_left: dict[str, int]
+    squares_left: dict[str, int] = Field(
+        description="Work squares still open per work stage of the card"
+    )
+    squares_total: dict[str, int] = Field(
+        description="Work squares the card needs per work stage (same keys as squares_left), "
+        "from the scenario card: the board shows 'Development 3 left of 5'",
+    )
     entered_today: bool = Field(
         default=False,
         description="The card entered its stage today (a move, a pull, an event or a card added "
@@ -65,12 +71,19 @@ class BoardOut(BaseModel):
     captain_id: uuid.UUID | None = None
     captain_name: str | None = None
     is_captain: bool = Field(default=False, description="The caller is the team's captain")
+    my_vote_id: uuid.UUID | None = Field(
+        default=None,
+        description="The member the calling player voted for as captain; null for the "
+        "facilitator and for a player who has not voted",
+    )
     close_day: CloseDayOut = Field(default_factory=lambda: CloseDayOut(allowed=False))
     wip_limits_enabled: bool
     cards: list[CardOut]
     wip: list[WipCounter]
     dice: list[DiceOut]
-    timer_seconds_left: int | None = None
+    timer_seconds_left: int | None = Field(
+        default=None, description="Advisory game timer: seconds left, 0 when up, null when off"
+    )
     paused: bool = False
     refactoring_available: bool = Field(
         default=False,

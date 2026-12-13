@@ -43,7 +43,8 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   once to each team's current day. Nothing waits for her. She switches the WIP limits on and off
   on any day; Round 2 of a team starts on its day when the limits were first switched on (one
   round if never).
-- **Facilitator controls.** Step bar, pause (it freezes the day timer), advisory day timer,
+- **Facilitator controls.** Step bar, pause (it freezes the game timer), advisory timer of the
+  whole game (0-240 minutes, set in the lobby or during the game),
   corrections with a comment (they also clear a block), Retrospective 1 rounds side by side,
   results with money per point, dashboard of all teams (US-21), XLSX and CSV export of the log
   (CSV: the facilitator's name on manual rows, times in UTC, formula cells escaped).

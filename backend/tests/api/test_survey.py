@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from tests.api.conftest import auth_header, join, register_facilitator
 from tests.api.test_game import Game, new_game
+from tests.api.test_live_updates import session_version, team_version
 
 pytestmark = pytest.mark.db
 
@@ -137,3 +138,16 @@ def test_the_results_belong_to_the_facilitator_of_the_session(client: TestClient
         url = f"/v1/sessions/{game.session_id}/{path}"
         assert client.get(url, headers=other).status_code == 403
         assert client.get(url, headers=game.player).status_code == 403
+
+
+def test_a_stored_answer_changes_the_versions_the_pages_poll(client: TestClient, game: Game):
+    waiting = join(client, game.session()["join_code"], "Boris")  # no team yet
+    team_before, session_before = team_version(game), session_version(game)
+
+    answer(game, "pre", 3)  # Anna of team Alpha
+    team_after, session_after = team_version(game), session_version(game)
+    answer(game, "pre", 4, headers=auth_header(waiting["access_token"]))
+
+    assert team_after != team_before  # Anna's page reloads
+    assert session_after != session_before  # and the facilitator's
+    assert session_version(game) != session_after  # a player without a team reaches it too

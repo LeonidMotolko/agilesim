@@ -94,7 +94,8 @@ For the facilitator:
    check is not complete (see [Safety](#safety-and-guardrails)), so read the draft before you use
    it. Edit it if needed, then press **Approve** or **Reject**. An edited text is checked again:
    a wrong number is refused (422). The players of the team see the approved feedback on their
-   page.
+   page within 1-2 s, each feedback as its own block ("Feedback 2 · day 8 · 14:32", newest
+   first); the Assistant section lists what was published to every team.
 7. Ask in any language; the answer comes in the language of your question.
 
 ![Chat and an event proposal on the live site (screenshot of the earlier "event of the day")](img/assistant-chat.jpg)
@@ -377,7 +378,7 @@ numbers a draft may cite.
 
 ## API
 
-All under `/api/v1`, bearer token of a facilitator (the feedback endpoint: a player of the team). Full schemas: `/api/docs` (OpenAPI).
+All under `/api/v1`, bearer token of a facilitator (the team feedback endpoint: a player of the team). Full schemas: `/api/docs` (OpenAPI).
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -389,7 +390,8 @@ All under `/api/v1`, bearer token of a facilitator (the feedback endpoint: a pla
 | `POST /sessions/{id}/assistant/retro` | `{team_id}` | 201 `{draft_id, team_id, team_name, content: {summary, went_well, to_improve, experiments}, verified, unverified_numbers, model, source: "ai" or "template", fallback_reason}` |
 | `GET /sessions/{id}/assistant/drafts` | – | drafts of the session, newest first |
 | `POST /sessions/{id}/assistant/drafts/{draft_id}/review` | `{approve, content?, title?, description?}` (`content`: the edited retrospective; `title`, `description`: the edited event) | the draft with status `approved` or `rejected`; an event draft keeps the edited wording and changes no board |
-| `GET /teams/{team_id}/feedback` (player of the team) | – | approved retrospective feedback of the team: `[{draft_id, content, approved_at}]` |
+| `GET /teams/{team_id}/feedback` (player of the team) | – | approved retrospective feedback of the team, newest first: `[{draft_id, number, team_day, created_at, content, approved_at}]` (`number`: 1 = the team's first approved feedback, by approval time; `team_day`: the team's day when the draft was made, null for drafts before 0018) |
+| `GET /sessions/{id}/feedback` | – | the published history: every team of the session in the order they were added, `[{team_id, team_name, items: [feedback as above]}]` |
 
 Errors use the common body `{"error": {"code", "message"}}`:
 

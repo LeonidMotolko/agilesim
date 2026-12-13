@@ -33,6 +33,7 @@ import type {
   ScrumState,
   SessionAdmin,
   SessionCard,
+  SessionFeedback,
   SessionSettings,
   SpendResult,
   StageCode,
@@ -106,7 +107,10 @@ export const api = {
     cardId: string,
     body: { to_stage: StageCode; to_state: "in_progress" | "ready" | null; comment: string },
   ) => post<Card>(`/teams/${teamId}/cards/${cardId}/correct`, body),
-  /** The advisory day timer (Q14); 0 minutes stops it. */
+  /**
+   * Startup Flow: the advisory game timer (Q14), 1 to 240 minutes for the whole game; 0 stops
+   * it. Set in the lobby it starts with the game. LegoScrum: restarts the phase timer.
+   */
   setTimer: (sessionId: string, minutes: number) =>
     post<GameSession>(`/sessions/${sessionId}/timer`, { minutes }),
   me: (signal?: AbortSignal) => get<Participant>("/participants/me", signal),
@@ -207,6 +211,9 @@ export const api = {
   /** US-23: the retrospective feedback the facilitator approved for the team. */
   teamFeedback: (teamId: string, signal?: AbortSignal) =>
     get<TeamFeedback[]>(`/teams/${teamId}/feedback`, signal),
+  /** The published feedback of every team, for the facilitator's history. */
+  sessionFeedback: (sessionId: string, signal?: AbortSignal) =>
+    get<SessionFeedback[]>(`/sessions/${sessionId}/feedback`, signal),
   flow: (teamId: string, signal?: AbortSignal) => get<CardFlow[]>(`/teams/${teamId}/flow`, signal),
   rollDie: (teamId: string, stage: WorkStage) => post<Dice>(`/teams/${teamId}/dice`, { stage }),
   /** US-14: the whole Development roll of today goes to refactoring; later rolls +1. */

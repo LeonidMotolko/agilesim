@@ -593,6 +593,9 @@ INVALID_STATEMENTS = [
     ("ck_teams_current_day_non_negative", "UPDATE teams SET current_day = -1"),
     ("ck_teams_wip_from_day_positive", "UPDATE teams SET wip_from_day = 0"),
     ("ck_game_event_teams_day_positive", "UPDATE game_event_teams SET day = 0"),
+    # Game timer and published feedback (0018)
+    ("ck_game_sessions_timer_minutes_range", "UPDATE game_sessions SET timer_minutes = 241"),
+    ("ck_ai_drafts_team_day_range", "UPDATE ai_drafts SET team_day = 31"),
 ]
 
 

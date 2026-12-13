@@ -18,6 +18,7 @@ function card(overrides: Partial<Card> = {}): Card {
     state: "in_progress",
     is_blocked: false,
     squares_left: { analysis: 0, development: 3, testing: 1 },
+    squares_total: { analysis: 2, development: 4, testing: 1 },
     entered_today: false,
     ...overrides,
   };

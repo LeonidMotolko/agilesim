@@ -87,9 +87,10 @@ def list_teams(
     and to its players."""
     if caller.role == ROLE_FACILITATOR:
         service.owned(session_id, caller.id)
-    elif service.participant_session_id(caller.id) != session_id:
+        return service.team_outs(session_id)
+    if service.participant_session_id(caller.id) != session_id:
         raise ForbiddenError("You are not a player of this session")
-    return service.team_outs(session_id)
+    return service.team_outs(session_id, viewer_id=caller.id)
 
 
 @router.post("/teams/{team_id}/captain-vote")
@@ -186,7 +187,8 @@ def set_timer(
     facilitator: CurrentFacilitator,
     service: SessionServiceDep,
 ) -> SessionOut:
-    """Start the advisory day timer for everybody, or stop it with 0 minutes (Q14)."""
+    """Set the advisory timer of the whole game for everybody (0 to 240 minutes; 0 stops it).
+    Set in the lobby it starts with the game; set while the game runs it starts now (Q14)."""
     return SessionOut.model_validate(service.set_timer(session_id, facilitator.id, body.minutes))
 
 

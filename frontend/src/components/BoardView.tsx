@@ -162,6 +162,45 @@ function WorkSquares({ card }: { card: Card }) {
 }
 
 /**
+ * How much work the card still has in its current stage, as a number and a bar (feedback of 13
+ * December: "Development 3 left of 5"). The bar fills with the crossed-out squares. The text
+ * alone carries the meaning; the bar is decoration for a quick look.
+ */
+export function StageProgress({ card }: { card: Card }) {
+  const stage = card.stage;
+  const label = stageLabel(stage);
+  const left = squaresOf(card, stage) ?? 0;
+  // squares_total came with migration 0018's API round; an older answer shows "3 left".
+  const total = card.squares_total?.[stage];
+  if (total === 0 && left === 0) {
+    return <p className="card-progress card-progress-none">No {label} work</p>;
+  }
+  const done =
+    total !== undefined && total > 0 ? Math.min(1, Math.max(0, (total - left) / total)) : 0;
+  return (
+    <div className={`card-progress${left === 0 ? " card-progress-finished" : ""}`}>
+      <p className="card-progress-text">
+        {left === 0 ? (
+          <>
+            <span>{label}</span> done
+          </>
+        ) : (
+          <>
+            <span>{label}</span> <strong>{left}</strong> left
+            {total !== undefined ? ` of ${total}` : ""}
+          </>
+        )}
+      </p>
+      {total !== undefined && total > 0 ? (
+        <span className="card-progress-bar" aria-hidden="true">
+          <i style={{ width: `${Math.round(done * 100)}%` }} />
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * Why a card that entered its column today cannot be worked on or moved (one step per day), in
  * the words of the server's refusal; null for any other card.
  */
@@ -230,11 +269,16 @@ function CardTile({
       onDragEnd={draggable ? onDragEnd : undefined}
       title={draggable && label !== null ? `Drag to ${label}, or use the button` : undefined}
     >
+      {selected ? (
+        // The card the spend panel works on (feedback of 13 December: make it unmistakable).
+        <span className="card-selected-tag">Selected</span>
+      ) : null}
       <div className="card-head">
         <strong>ID-{card.number}</strong>
         <span className="card-value">${card.value}</span>
       </div>
       <p className="card-title">{card.title}</p>
+      {isWorkStage(card.stage) ? <StageProgress card={card} /> : null}
       {isWorkStage(card.stage) ? <WorkSquares card={card} /> : null}
       <p className="card-badges">
         {card.is_blocked ? <span className="badge badge-danger">Blocked</span> : null}

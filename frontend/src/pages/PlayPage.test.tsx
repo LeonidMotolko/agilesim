@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
@@ -13,6 +14,7 @@ import type {
   GameSession,
   Participant,
   SpendResult,
+  TeamFeedback,
   TeamState,
 } from "../types/api";
 import {
@@ -28,6 +30,8 @@ import {
   eventsOfTeamDay,
   lockReason,
   noRollReason,
+  spendNeed,
+  teamBadge,
 } from "./PlayPage";
 
 vi.mock("../services/api", () => ({
@@ -47,6 +51,17 @@ vi.mock("../services/api", () => ({
   },
 }));
 
+/** The player's page needs a router: the open section is in the address (?view=). */
+function renderPlay(path = "/play"): ReturnType<typeof render> {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider>
+        <PlayPage />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
 function card(overrides: Partial<Card> = {}): Card {
   return {
     id: "c1",
@@ -58,6 +73,7 @@ function card(overrides: Partial<Card> = {}): Card {
     state: "in_progress",
     is_blocked: false,
     squares_left: { analysis: 0, development: 2, testing: 3 },
+    squares_total: { analysis: 3, development: 5, testing: 3 },
     entered_today: false,
     ...overrides,
   };
@@ -128,11 +144,18 @@ function boardWith(overrides: Partial<Board> = {}): Board {
     emergency_open: false,
     rules_today: [],
     no_roll_stages: [],
+    my_vote_id: null,
     ...overrides,
   };
 }
 
 describe("SpendPanel", () => {
+  it("names the chosen card and the points it still needs", () => {
+    render(<SpendPanel board={boardWith()} selectedId="c1" busy={false} onSpend={vi.fn()} />);
+
+    expect(screen.getByText("ID-104 needs 2 Development points; you have 7")).toBeVisible();
+  });
+
   it("spends the points of the card's own stage, up to 7 after refactoring", () => {
     const onSpend = vi.fn();
     render(<SpendPanel board={boardWith()} selectedId="c1" busy={false} onSpend={onSpend} />);
@@ -282,6 +305,24 @@ describe("today's rules (own events with an effect)", () => {
   });
 });
 
+describe("spendNeed", () => {
+  it("counts the squares of the card's stage against the points of that die", () => {
+    const board = boardWith();
+    expect(spendNeed(card({ squares_left: { development: 1 } }), board)).toBe(
+      "ID-104 needs 1 Development point; you have 7",
+    );
+    expect(spendNeed(card({ stage: "testing" }), board)).toBe(
+      "ID-104 needs 3 Testing points; you have 0",
+    );
+    expect(spendNeed(card({ squares_left: { development: 0 } }), board)).toBe(
+      "ID-104 needs no more Development points: move it on",
+    );
+    expect(spendNeed(card({ is_blocked: true }), board)).toBe(
+      "ID-104 is blocked: Development points unblock it; you have 7",
+    );
+  });
+});
+
 describe("lockReason", () => {
   it("locks the board only while the game is paused (no event lock any more)", () => {
     expect(lockReason(boardWith())).toBeNull();
@@ -405,24 +446,26 @@ describe("SurveyCard", () => {
   });
 });
 
+function feedbackItem(overrides: Partial<TeamFeedback> = {}): TeamFeedback {
+  return {
+    draft_id: "d1",
+    content: {
+      summary: "You finished 4 cards.",
+      went_well: ["ID-104 went through quickly."],
+      to_improve: [],
+      experiments: ["Keep Analysis at 2 cards."],
+    },
+    approved_at: "2026-12-05T10:00:00Z",
+    number: 1,
+    team_day: 4,
+    created_at: "2026-12-05T09:58:00Z",
+    ...overrides,
+  };
+}
+
 describe("FeedbackCard", () => {
   it("shows the approved feedback of the team (US-23)", () => {
-    render(
-      <FeedbackCard
-        feedback={[
-          {
-            draft_id: "d1",
-            content: {
-              summary: "You finished 4 cards.",
-              went_well: ["ID-104 went through quickly."],
-              to_improve: [],
-              experiments: ["Keep Analysis at 2 cards."],
-            },
-            approved_at: "2026-12-05T10:00:00Z",
-          },
-        ]}
-      />,
-    );
+    render(<FeedbackCard feedback={[feedbackItem()]} />);
 
     expect(screen.getByRole("heading", { name: "Feedback from your facilitator" })).toBeVisible();
     expect(screen.getByText("You finished 4 cards.")).toBeInTheDocument();
@@ -430,10 +473,31 @@ describe("FeedbackCard", () => {
     expect(screen.queryByRole("heading", { name: "What to improve" })).not.toBeInTheDocument();
   });
 
-  it("shows nothing before an approval", () => {
-    const { container } = render(<FeedbackCard feedback={[]} />);
+  it("shows each feedback as its own block, the newest open and older ones folded", () => {
+    const second = feedbackItem({
+      draft_id: "d2",
+      number: 2,
+      team_day: 8,
+      approved_at: "2026-12-05T14:32:00Z",
+      content: { summary: "The final round.", went_well: [], to_improve: [], experiments: [] },
+    });
+    // The server sends the newest first; the blocks keep that order whatever comes in.
+    const { container } = render(<FeedbackCard feedback={[feedbackItem(), second]} />);
 
-    expect(container).toBeEmptyDOMElement();
+    const blocks = container.querySelectorAll("details");
+    expect(blocks).toHaveLength(2);
+    const time = new Date("2026-12-05T14:32:00Z");
+    const clock = `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
+    expect(blocks[0]?.querySelector("summary")).toHaveTextContent(`Feedback 2 · day 8 · ${clock}`);
+    expect(blocks[0]).toHaveAttribute("open");
+    expect(blocks[1]?.querySelector("summary")).toHaveTextContent(/^Feedback 1 · day 4 · /);
+    expect(blocks[1]).not.toHaveAttribute("open");
+  });
+
+  it("says that no feedback has come yet", () => {
+    render(<FeedbackCard feedback={[]} />);
+
+    expect(screen.getByText(/No feedback yet/)).toBeInTheDocument();
   });
 });
 
@@ -470,11 +534,7 @@ describe("PlayPage after a team change (M1)", () => {
   });
 
   it("reads the player again and shows the waiting screen when she has no team", async () => {
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay();
 
     expect(
       await screen.findByText(/Your facilitator is putting the players into teams/),
@@ -525,11 +585,7 @@ describe("PlayPage with today's rules", () => {
   });
 
   it("lists the rules near the dice and locks the die of the skipped stage", async () => {
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay();
 
     const rules = await screen.findByRole("list", { name: "Rules of today" });
     expect(rules).toHaveTextContent("The Testing die is not rolled today");
@@ -574,11 +630,7 @@ describe("PlayPage in a LegoScrum session", () => {
   });
 
   it("shows the sprint page instead of the Kanban board, with the Scrum survey", async () => {
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay("/play?view=survey");
 
     expect(await screen.findByRole("heading", { name: "Your sprint" })).toBeInTheDocument();
     expect(
@@ -615,11 +667,7 @@ describe("PlayPage for a player without a team (V2-06)", () => {
     vi.mocked(api.getSession)
       .mockReset()
       .mockResolvedValue({ id: "s1", kind: "scrum", status: "lobby" } as GameSession);
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay();
 
     expect(
       await screen.findByRole("heading", { name: "How confident are you in Scrum?" }),
@@ -632,11 +680,7 @@ describe("PlayPage for a player without a team (V2-06)", () => {
     vi.mocked(api.getSession)
       .mockReset()
       .mockResolvedValue({ id: "s1", kind: "kanban", status: "lobby" } as GameSession);
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay();
 
     expect(
       await screen.findByRole("heading", { name: "How confident are you in Kanban?" }),
@@ -647,11 +691,7 @@ describe("PlayPage for a player without a team (V2-06)", () => {
     vi.mocked(api.getSession)
       .mockReset()
       .mockReturnValue(new Promise<GameSession>(() => undefined));
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay();
 
     expect(
       await screen.findByText(/Your facilitator is putting the players into teams/),
@@ -834,6 +874,63 @@ describe("CaptainPanel", () => {
   });
 });
 
+describe("CaptainPanel after the player has voted", () => {
+  const props = {
+    team: team(),
+    participantId: "p1",
+    busy: false,
+    finished: false,
+    locked: null,
+    onCloseDay: vi.fn(),
+  };
+
+  it("hides the vote form behind the player's vote and opens it again on request", async () => {
+    const onVote = vi.fn().mockResolvedValue(true);
+    render(<CaptainPanel {...props} board={boardWith({ my_vote_id: "p2" })} onVote={onVote} />);
+
+    expect(screen.queryByRole("group", { name: "Vote for your captain" })).not.toBeInTheDocument();
+    expect(screen.getByText("You voted for Ben.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Change vote" }));
+
+    // The form opens with the vote ticked, and the focus goes to it.
+    const ben = screen.getByRole("radio", { name: "Ben: 1 vote" });
+    expect(ben).toBeChecked();
+    await waitFor(() => expect(ben).toHaveFocus());
+    fireEvent.click(screen.getByRole("button", { name: "Keep my vote" }));
+
+    expect(screen.queryByRole("group", { name: "Vote for your captain" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change vote" })).toHaveFocus());
+    expect(onVote).not.toHaveBeenCalled();
+  });
+
+  it("closes the form again after a changed vote", async () => {
+    const onVote = vi.fn().mockResolvedValue(true);
+    const { rerender } = render(
+      <CaptainPanel {...props} board={boardWith({ my_vote_id: "p2" })} onVote={onVote} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change vote" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Anna (you): 2 votes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vote" }));
+    await waitFor(() => expect(onVote).toHaveBeenCalledWith("p1", "Anna"));
+
+    // The board reloads with the new vote.
+    rerender(<CaptainPanel {...props} board={boardWith({ my_vote_id: "p1" })} onVote={onVote} />);
+    expect(await screen.findByText("You voted for yourself.")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Vote for your captain" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change vote" })).toHaveFocus());
+  });
+});
+
+describe("teamBadge", () => {
+  it("asks the captain to close the day, else a player without a vote to vote", () => {
+    const ready = boardWith({ is_captain: true, close_day: { allowed: true, reasons: [] } });
+    expect(teamBadge(ready, false, null)?.text).toBe("Close");
+    expect(teamBadge(ready, false, "Game paused")?.text).toBe("Vote");
+    expect(teamBadge(boardWith({ my_vote_id: "p2" }), false, null)).toBeNull();
+    expect(teamBadge(ready, true, null)).toBeNull();
+  });
+});
+
 describe("PlayPage of the captain", () => {
   const anna: Participant = {
     id: "p1",
@@ -878,14 +975,28 @@ describe("PlayPage of the captain", () => {
     setAuth(null);
   });
 
-  it("closes the team's day with the day the captain sees", async () => {
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+  afterEach(() => {
+    window.localStorage.clear();
+  });
 
-    const close = await screen.findByRole("button", { name: "Close day 3" });
+  it("closes the team's day in the Team section, which the badge points to", async () => {
+    renderPlay();
+
+    const nav = await screen.findByRole("navigation", { name: "Session sections" });
+    expect(within(nav).getByRole("link", { name: "Board" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const teamLink = await within(nav).findByRole("link", {
+      name: "Team, your team's day can be closed",
+    });
+    fireEvent.click(teamLink);
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Your team's day" })).toHaveFocus(),
+    );
+    expect(teamLink).toHaveAttribute("aria-current", "page");
+    const close = screen.getByRole("button", { name: "Close day 3" });
     await waitFor(() => expect(close).toBeEnabled());
     fireEvent.click(close);
 
@@ -893,16 +1004,14 @@ describe("PlayPage of the captain", () => {
   });
 
   it("votes with the player's choice and marks a card that entered today", async () => {
-    render(
-      <AuthProvider>
-        <PlayPage />
-      </AuthProvider>,
-    );
+    renderPlay("/play?view=team");
 
     fireEvent.click(await screen.findByRole("radio", { name: "Ben: 1 vote" }));
     fireEvent.click(screen.getByRole("button", { name: "Vote" }));
     await waitFor(() => expect(api.captainVote).toHaveBeenCalledWith("t1", "p2"));
 
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Dice" })).toHaveFocus());
     expect(screen.getByText("Entered today")).toBeVisible();
     const work = screen.getByRole("button", { name: "Work on it" });
     expect(work).toBeDisabled();
@@ -910,5 +1019,31 @@ describe("PlayPage of the captain", () => {
       "ID-104 entered Analysis today: it can take Analysis points and move from day 4",
     );
     expect(screen.getByRole("button", { name: "Move to Development" })).toBeDisabled();
+  });
+
+  it("marks new feedback until the player opens the Feedback section", async () => {
+    vi.mocked(api.teamFeedback).mockResolvedValue([feedbackItem()]);
+    renderPlay();
+
+    const link = await screen.findByRole("link", { name: "Feedback, 1 new feedback" });
+    fireEvent.click(link);
+
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Feedback from your facilitator" })).toHaveFocus(),
+    );
+    await waitFor(() => expect(link).toHaveAccessibleName("Feedback"));
+    expect(window.localStorage.getItem("agilesim.feedbackSeen.t1")).toBe("1");
+  });
+
+  it("keeps the game timer and the day in the status bar of every section", async () => {
+    vi.mocked(api.board).mockResolvedValue(
+      boardWith({ timer_seconds_left: 3725, captain_id: "p1", captain_name: "Anna" }),
+    );
+    renderPlay("/play?view=help");
+
+    expect(await screen.findByRole("heading", { name: "How to play" })).toBeInTheDocument();
+    expect(screen.getByRole("timer")).toHaveTextContent(/^Game time 1:02:0[45]$/);
+    expect(screen.getByText("Day 3 of 8")).toBeInTheDocument();
+    expect(await screen.findByText("Playing as Anna in Rockets")).toBeInTheDocument();
   });
 });

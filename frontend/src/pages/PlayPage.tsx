@@ -2,10 +2,17 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
 import { BoardView, enteredTodayReason } from "../components/BoardView";
 import { DayStrip } from "../components/DayStrip";
-import { DayTimer } from "../components/DayTimer";
 import { DieTray } from "../components/Dice";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { FeedbackBlocks } from "../components/FeedbackList";
+import { GameTimer } from "../components/GameTimer";
 import { LoadingState } from "../components/LoadingState";
+import {
+  SectionLayout,
+  useSection,
+  type SectionBadge,
+  type SectionItem,
+} from "../components/SectionLayout";
 import { useToast } from "../components/Toasts";
 import {
   HELP_MIN_POINTS,
@@ -83,7 +90,7 @@ function GamePlay(props: TeamPlayProps) {
     return (
       <ScrumPlay
         {...props}
-        survey={(key) => <SurveyCard refreshKey={key} topic={surveyTopic("scrum")} />}
+        survey={(key) => <SurveyCard refreshKey={key} topic={surveyTopic("scrum")} empty />}
       />
     );
   }
@@ -144,10 +151,13 @@ const CONFIDENCE = [1, 2, 3, 4, 5];
 export function SurveyCard({
   refreshKey,
   topic = "Kanban",
+  empty = false,
 }: {
   refreshKey?: string | null;
   /** What the confidence question asks about: Kanban (Startup Flow) or Scrum (LegoScrum). */
   topic?: string;
+  /** Say so when no question is open (the Survey section), instead of showing nothing. */
+  empty?: boolean;
 }) {
   const load = useCallback((signal: AbortSignal) => api.mySurvey(signal), []);
   const survey = useAsync(load, { pollMs: SAFETY_POLL_MS, refreshKey });
@@ -167,10 +177,21 @@ export function SurveyCard({
   };
 
   if (phase === null) {
-    return answered !== null ? (
-      <p className="survey-thanks" role="status">
-        Thank you for your answer.
-      </p>
+    if (answered !== null) {
+      return (
+        <p className="survey-thanks" role="status">
+          Thank you for your answer.
+        </p>
+      );
+    }
+    return empty ? (
+      <section className="panel survey" aria-labelledby="survey-title">
+        <h2 id="survey-title">Confidence question</h2>
+        <p className="muted">
+          No question is open now. Your facilitator asks once before the end of the game and once
+          after it; the question then appears here.
+        </p>
+      </section>
     ) : null;
   }
   return (
@@ -199,38 +220,22 @@ export function SurveyCard({
   );
 }
 
-/** The retrospective feedback the facilitator approved for the team (US-23). */
+/**
+ * The retrospective feedback the facilitator approved for the team (US-23): each feedback is
+ * its own block, the newest open, older ones folded (feedback of 13 December).
+ */
 export function FeedbackCard({ feedback }: { feedback: TeamFeedback[] }) {
-  if (feedback.length === 0) {
-    return null;
-  }
   return (
     <section className="panel feedback" aria-labelledby="feedback-title">
       <h2 id="feedback-title">Feedback from your facilitator</h2>
-      {feedback.map((item) => {
-        const lists: [string, string[]][] = [
-          ["What went well", item.content.went_well],
-          ["What to improve", item.content.to_improve],
-          ["Experiments for next time", item.content.experiments],
-        ];
-        return (
-          <article key={item.draft_id} className="feedback-item">
-            <p>{item.content.summary}</p>
-            {lists.map(([title, entries]) =>
-              entries.length > 0 ? (
-                <div key={title}>
-                  <h3>{title}</h3>
-                  <ul>
-                    {entries.map((entry) => (
-                      <li key={entry}>{entry}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null,
-            )}
-          </article>
-        );
-      })}
+      {feedback.length === 0 ? (
+        <p className="muted">
+          No feedback yet. Your facilitator publishes it during the game and at the end; each one
+          appears here.
+        </p>
+      ) : (
+        <FeedbackBlocks items={feedback} level={3} />
+      )}
     </section>
   );
 }
@@ -300,19 +305,63 @@ export function CaptainPanel({
   onCloseDay: () => Promise<boolean>;
 }) {
   const [choice, setChoice] = useState<string | null>(null);
+  // The player reopened the vote form with "Change vote".
+  const [changing, setChanging] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  // Where the focus goes once the form has opened or closed (WCAG 2.4.3).
+  const focusNext = useRef<"form" | "change" | null>(null);
   const members = team?.votes ?? [];
-  // The player's own vote is not sent back by the server, so the choice starts empty.
-  const chosen = choice ?? "";
+  // The server sends the player's own vote (BoardOut.my_vote_id); an older answer has none.
+  const myVote = board.my_vote_id ?? null;
+  const chosen = choice ?? myVote ?? "";
   const started = board.day > 0;
   const canClose = started && !finished && locked === null && board.close_day.allowed;
+  // Feedback of 13 December: once the player has voted, the form gives way to her vote.
+  const showForm = !finished && members.length > 0 && (myVote === null || changing);
+  const showVote = !finished && myVote !== null && !changing;
+  let votedFor = "";
+  if (myVote === participantId) {
+    votedFor = "yourself";
+  } else if (myVote !== null) {
+    votedFor = members.find((item) => item.participant_id === myVote)?.display_name ?? "";
+  }
+
+  useEffect(() => {
+    const wanted = focusNext.current;
+    if (wanted === "form" && showForm) {
+      focusNext.current = null;
+      const form = formRef.current;
+      (
+        form?.querySelector<HTMLInputElement>("input[type=radio]:checked") ??
+        form?.querySelector<HTMLInputElement>("input[type=radio]")
+      )?.focus();
+    } else if (wanted === "change" && showVote) {
+      focusNext.current = null;
+      changeRef.current?.focus();
+    }
+  }, [showForm, showVote]);
 
   const vote = async (event: FormEvent) => {
     event.preventDefault();
     const member = members.find((item) => item.participant_id === chosen);
-    if (member !== undefined) {
-      await onVote(member.participant_id, member.display_name);
+    if (member !== undefined && (await onVote(member.participant_id, member.display_name))) {
+      focusNext.current = "change";
+      setChanging(false);
+      setChoice(null);
     }
+  };
+
+  const openForm = () => {
+    focusNext.current = "form";
+    setChanging(true);
+  };
+
+  const keepVote = () => {
+    focusNext.current = "change";
+    setChanging(false);
+    setChoice(null);
   };
 
   const closeDay = async () => {
@@ -355,8 +404,27 @@ export function CaptainPanel({
           Close day {board.day}
         </button>
       ) : null}
-      {!finished && members.length > 0 ? (
-        <form className="captain-vote" onSubmit={(event) => void vote(event)}>
+      {showVote ? (
+        <div className="my-vote">
+          <p>
+            {votedFor === "" ? "You have voted." : `You voted for ${votedFor}.`}
+            {team?.captain_by_facilitator === true
+              ? " Your facilitator set the captain for now."
+              : ""}
+          </p>
+          <button
+            type="button"
+            ref={changeRef}
+            className="secondary small"
+            disabled={busy || locked !== null}
+            onClick={openForm}
+          >
+            Change vote
+          </button>
+        </div>
+      ) : null}
+      {showForm ? (
+        <form className="captain-vote" ref={formRef} onSubmit={(event) => void vote(event)}>
           <fieldset>
             <legend>Vote for your captain</legend>
             {team?.captain_by_facilitator === true ? (
@@ -382,13 +450,20 @@ export function CaptainPanel({
               </label>
             ))}
           </fieldset>
-          <button
-            type="submit"
-            className="secondary"
-            disabled={busy || chosen === "" || locked !== null}
-          >
-            Vote
-          </button>
+          <div className="vote-actions">
+            <button
+              type="submit"
+              className="secondary"
+              disabled={busy || chosen === "" || locked !== null}
+            >
+              Vote
+            </button>
+            {changing && myVote !== null ? (
+              <button type="button" className="link-button" onClick={keepVote}>
+                Keep my vote
+              </button>
+            ) : null}
+          </div>
         </form>
       ) : null}
     </section>
@@ -471,6 +546,88 @@ interface TeamPlayProps {
   rejoinToken: string | null;
 }
 
+/** The sections of a player's page in a Startup Flow game (feedback of 13 December). */
+export const PLAYER_SECTIONS = ["board", "team", "feedback", "survey", "help"] as const;
+export type PlayerSection = (typeof PLAYER_SECTIONS)[number];
+
+const SECTION_LABELS: Record<PlayerSection, string> = {
+  board: "Board",
+  team: "Team",
+  feedback: "Feedback",
+  survey: "Survey",
+  help: "Help",
+};
+
+/** The newest feedback number the player has opened, kept per team across reloads. */
+function seenKey(teamId: string): string {
+  return `agilesim.feedbackSeen.${teamId}`;
+}
+
+function readSeen(teamId: string): number {
+  try {
+    return Number(window.localStorage.getItem(seenKey(teamId)) ?? "0") || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSeen(teamId: string, number: number): void {
+  try {
+    window.localStorage.setItem(seenKey(teamId), String(number));
+  } catch {
+    // Storage off (private mode): the badge then comes back after a reload, nothing worse.
+  }
+}
+
+/**
+ * The badge of the Team section: the captain can close the day, or the player has not voted.
+ * Null when nothing there needs her.
+ */
+export function teamBadge(
+  board: Board,
+  finished: boolean,
+  locked: string | null,
+): SectionBadge | null {
+  if (finished) {
+    return null;
+  }
+  if (board.day > 0 && board.is_captain && board.close_day.allowed && locked === null) {
+    return { text: "Close", label: "your team's day can be closed" };
+  }
+  return board.my_vote_id === null ? { text: "Vote", label: "vote for your captain" } : null;
+}
+
+/** The rules a player needs while playing, in short (the Help section). */
+export function RulesHelp({ rejoinToken }: { rejoinToken: string | null }) {
+  return (
+    <section className="panel rules-help" aria-labelledby="rules-help-title">
+      <h2 id="rules-help-title">How to play</h2>
+      <ul className="rules-list">
+        <li>{DAY_INSTRUCTIONS}</li>
+        <li>
+          A die gives points to cards of its own stage: one point crosses out one square. Points of
+          another stage are help: they count half, rounded down, and need at least 2 points.
+        </li>
+        <li>A card that entered a column today takes no points there and moves on tomorrow.</li>
+        <li>A blocked card needs points of its own stage to be unblocked.</li>
+        <li>While the emergency card is on the board, every die goes to it.</li>
+        <li>
+          From Round 2 the work in progress limits count: a column takes no more cards than its
+          limit.
+        </li>
+      </ul>
+      {rejoinToken !== null ? (
+        <details className="rejoin">
+          <summary>My rejoin code</summary>
+          <p>
+            Keep this code to return after closing the page: <code>{rejoinToken}</code>
+          </p>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
 function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }: TeamPlayProps) {
   const { updateParticipant } = useAuth();
   const loadVersion = useCallback(
@@ -495,6 +652,8 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
     (signal: AbortSignal) => api.listTeams(sessionId, signal),
     [sessionId],
   );
+  // Only for the badge of the Survey section; the question itself loads in SurveyCard.
+  const loadSurvey = useCallback((signal: AbortSignal) => api.mySurvey(signal), []);
   const { notify } = useToast();
   // Live updates (US-04): a small version is asked for every second, the data only on change.
   const live = useVersion(loadVersion, VERSION_POLL_MS);
@@ -504,8 +663,33 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   const session = useAsync(loadSession, refresh);
   const feedback = useAsync(loadFeedback, refresh);
   const teams = useAsync(loadTeams, refresh);
+  const survey = useAsync(loadSurvey, refresh);
   const action = useAction((caught) => notify(describeError(caught), "error"));
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const section = useSection(PLAYER_SECTIONS, "board");
+
+  // New feedback (feedback of 13 December): a badge on "Feedback" until the player opens it,
+  // and a toast when one arrives while the page is open.
+  const feedbackItems = feedback.data ?? [];
+  const newestFeedback = feedbackItems.reduce((most, item) => Math.max(most, item.number), 0);
+  const [seenFeedback, setSeenFeedback] = useState(() => readSeen(teamId));
+  const knownFeedback = useRef<number | null>(null);
+  useEffect(() => {
+    if (section === "feedback" && newestFeedback > seenFeedback) {
+      setSeenFeedback(newestFeedback);
+      writeSeen(teamId, newestFeedback);
+    }
+  }, [section, newestFeedback, seenFeedback, teamId]);
+  useEffect(() => {
+    if (feedback.data === null) {
+      return;
+    }
+    const known = knownFeedback.current;
+    knownFeedback.current = newestFeedback;
+    if (known !== null && newestFeedback > known && section !== "feedback") {
+      notify("New feedback from your facilitator: open Feedback to read it");
+    }
+  }, [feedback.data, newestFeedback, section, notify]);
 
   // M1: the facilitator may put the player into a team mid-game (or take her out in the lobby).
   // The board then answers 403; the player's own record says where she belongs now.
@@ -605,39 +789,137 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
       return describeRoll(roll);
     });
 
-  return (
-    <div className="play">
-      <aside className="desk" aria-label="Your desk">
-        <header>
-          <h1>Your board</h1>
-          <p className="muted">Playing as {playerName}</p>
-        </header>
-        <DayStrip
-          day={data.day}
-          total={data.total_days}
-          note={data.wip_limits_enabled ? "WIP limits on" : undefined}
-        />
-        {finished ? null : <DayTimer secondsLeft={data.timer_seconds_left} paused={data.paused} />}
-        <div aria-live="polite">
-          {data.paused && !finished ? (
-            <p className="banner banner-warning" role="status">
-              <strong>Game paused.</strong> Your facilitator stopped the game for a moment; you can
-              look at the board, and you can roll, spend and move again when the game resumes.
-            </p>
-          ) : null}
-          {data.emergency_open && !finished ? (
-            <p className="banner banner-error" role="status">
-              <strong>All dice go to the emergency card</strong> until it is in Done.
-            </p>
-          ) : null}
-        </div>
+  const unseen = feedbackItems.filter((item) => item.number > seenFeedback).length;
+  const badges: Record<PlayerSection, SectionBadge | null> = {
+    board: null,
+    team: teamBadge(data, finished, locked),
+    feedback:
+      unseen > 0
+        ? { text: String(unseen), label: `${unseen} new feedback${unseen === 1 ? "" : "s"}` }
+        : null,
+    survey:
+      survey.data !== null && survey.data.open_phase !== null
+        ? { text: "New", label: "a question is open" }
+        : null,
+    help: null,
+  };
+  const items: SectionItem<PlayerSection>[] = PLAYER_SECTIONS.map((id) => ({
+    id,
+    label: SECTION_LABELS[id],
+    badge: badges[id],
+  }));
 
+  const top = (
+    <header className="status-bar play-top">
+      <div className="status-bar-title">
+        <h1>Your board</h1>
+        <p className="muted">
+          Playing as {playerName}
+          {team !== null ? ` in ${team.name}` : ""}
+        </p>
+      </div>
+      <DayStrip
+        day={data.day}
+        total={data.total_days}
+        note={data.wip_limits_enabled ? "WIP limits on" : undefined}
+      />
+      {finished ? null : <GameTimer secondsLeft={data.timer_seconds_left} paused={data.paused} />}
+      {/* The global status stays in view on every section (and is read out when it changes). */}
+      <div className="status-bar-alerts" aria-live="polite">
+        {data.paused && !finished ? (
+          <p className="banner banner-warning" role="status">
+            <strong>Game paused.</strong> Your facilitator stopped the game for a moment; you can
+            look at the board, and you can roll, spend and move again when the game resumes.
+          </p>
+        ) : null}
+        {data.emergency_open && !finished ? (
+          <p className="banner banner-error" role="status">
+            <strong>All dice go to the emergency card</strong> until it is in Done.
+          </p>
+        ) : null}
         {finished ? (
           <p className="today-event" role="status">
             <strong>The game is over.</strong> Your facilitator will show the results.
           </p>
         ) : null}
+      </div>
+    </header>
+  );
 
+  return (
+    <SectionLayout items={items} active={section} top={top}>
+      {section === "board" ? (
+        <div className="play">
+          <aside className="desk" aria-label="Your desk">
+            {finished ? null : <p className="day-instructions">{DAY_INSTRUCTIONS}</p>}
+            {todaysEvents.map((event) => (
+              <p key={event.id} className="today-event" role="status">
+                <strong>{event.title}.</strong> {event.description}
+              </p>
+            ))}
+
+            <section className="panel" aria-labelledby="dice-title">
+              <h2 id="dice-title">Dice</h2>
+              {data.rules_today.length > 0 && !finished ? (
+                <ul className="day-rules" aria-label="Rules of today">
+                  {data.rules_today.map((rule, index) => (
+                    <li key={`${index}-${rule}`}>{rule}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <ul className="dice-row">
+                {WORK_STAGES.map((stage) => (
+                  <DieTray
+                    key={stage}
+                    stage={stage}
+                    die={data.dice.find((item) => item.stage === stage)}
+                    disabled={action.busy || data.day === 0 || finished || locked !== null}
+                    noRoll={finished ? undefined : noRollReason(data, todaysEvents, stage)}
+                    onRoll={handleRoll}
+                  />
+                ))}
+              </ul>
+              <RefactoringOffer
+                board={data}
+                busy={action.busy || locked !== null}
+                onRefactor={handleRefactor}
+              />
+            </section>
+
+            <SpendPanel
+              board={data}
+              selectedId={selectedId}
+              busy={action.busy}
+              finished={finished}
+              locked={locked}
+              onSpend={(card, source, points, help) =>
+                void act(async () => {
+                  const result = await api.spend(teamId, {
+                    card_id: card.id,
+                    source_stage: source,
+                    points,
+                    request_id: newRequestId(),
+                    help,
+                  });
+                  return describeSpend(card, result);
+                })
+              }
+            />
+          </aside>
+
+          <section className="board-area" aria-label="Team board">
+            <BoardView
+              board={data}
+              onMove={finished ? undefined : handleMove}
+              onSelect={finished ? undefined : (card) => setSelectedId(card.id)}
+              selectedCardId={selectedId}
+              busy={action.busy || locked !== null}
+            />
+          </section>
+        </div>
+      ) : null}
+
+      {section === "team" ? (
         <CaptainPanel
           board={data}
           team={team}
@@ -648,84 +930,16 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
           onVote={handleVote}
           onCloseDay={handleCloseDay}
         />
+      ) : null}
 
-        {todaysEvents.map((event) => (
-          <p key={event.id} className="today-event" role="status">
-            <strong>{event.title}.</strong> {event.description}
-          </p>
-        ))}
+      {section === "feedback" ? <FeedbackCard feedback={feedbackItems} /> : null}
 
-        <section className="panel" aria-label="Dice">
-          <h2>Dice</h2>
-          {data.rules_today.length > 0 && !finished ? (
-            <ul className="day-rules" aria-label="Rules of today">
-              {data.rules_today.map((rule, index) => (
-                <li key={`${index}-${rule}`}>{rule}</li>
-              ))}
-            </ul>
-          ) : null}
-          <ul className="dice-row">
-            {WORK_STAGES.map((stage) => (
-              <DieTray
-                key={stage}
-                stage={stage}
-                die={data.dice.find((item) => item.stage === stage)}
-                disabled={action.busy || data.day === 0 || finished || locked !== null}
-                noRoll={finished ? undefined : noRollReason(data, todaysEvents, stage)}
-                onRoll={handleRoll}
-              />
-            ))}
-          </ul>
-          <RefactoringOffer
-            board={data}
-            busy={action.busy || locked !== null}
-            onRefactor={handleRefactor}
-          />
-        </section>
+      {section === "survey" ? (
+        <SurveyCard refreshKey={live.version} topic={surveyTopic("kanban")} empty />
+      ) : null}
 
-        <SpendPanel
-          board={data}
-          selectedId={selectedId}
-          busy={action.busy}
-          finished={finished}
-          locked={locked}
-          onSpend={(card, source, points, help) =>
-            void act(async () => {
-              const result = await api.spend(teamId, {
-                card_id: card.id,
-                source_stage: source,
-                points,
-                request_id: newRequestId(),
-                help,
-              });
-              return describeSpend(card, result);
-            })
-          }
-        />
-
-        <SurveyCard refreshKey={live.version} topic={surveyTopic("kanban")} />
-        <FeedbackCard feedback={feedback.data ?? []} />
-
-        {rejoinToken !== null ? (
-          <details className="rejoin">
-            <summary>My rejoin code</summary>
-            <p>
-              Keep this code to return after closing the page: <code>{rejoinToken}</code>
-            </p>
-          </details>
-        ) : null}
-      </aside>
-
-      <section className="board-area" aria-label="Team board">
-        <BoardView
-          board={data}
-          onMove={finished ? undefined : handleMove}
-          onSelect={finished ? undefined : (card) => setSelectedId(card.id)}
-          selectedCardId={selectedId}
-          busy={action.busy || locked !== null}
-        />
-      </section>
-    </div>
+      {section === "help" ? <RulesHelp rejoinToken={rejoinToken} /> : null}
+    </SectionLayout>
   );
 }
 
@@ -751,6 +965,23 @@ export function describeSpend(card: Card, result: SpendResult): string {
     return `Crossed out ${pluralize(result.squares_crossed, "square")}${lost}; ${left}`;
   }
   return `Points used${lost}; ${left}`;
+}
+
+/**
+ * What the chosen card still needs from its own stage, and the points of that stage's die
+ * (feedback of 13 December): "ID-104 needs 3 Development points; you have 5".
+ */
+export function spendNeed(card: Card, board: Board): string {
+  const stage = stageLabel(card.stage);
+  const have = board.dice.find((die) => die.stage === card.stage)?.points_left ?? 0;
+  const left = card.squares_left[card.stage] ?? 0;
+  if (card.is_blocked) {
+    return `ID-${card.number} is blocked: ${stage} points unblock it; you have ${have}`;
+  }
+  if (left === 0) {
+    return `ID-${card.number} needs no more ${stage} points: move it on`;
+  }
+  return `ID-${card.number} needs ${pluralize(left, `${stage} point`)}; you have ${have}`;
 }
 
 function isWorkStage(code: string): code is WorkStage {
@@ -852,15 +1083,21 @@ export function SpendPanel({
   return (
     <section className="panel spend" aria-label="Spend points">
       <h2>Spend points</h2>
-      <p className="spend-target">
-        {card !== undefined ? (
-          <>
-            <strong>ID-{card.number}</strong> {card.title}
-          </>
-        ) : (
-          <span className="muted">No card chosen</span>
-        )}
-      </p>
+      <div className={`spend-target${card !== undefined ? ` stage-${card.stage}` : ""}`}>
+        <p className="spend-card">
+          {card !== undefined ? (
+            <>
+              <strong>ID-{card.number}</strong> {card.title}
+            </>
+          ) : (
+            <span className="muted">No card chosen</span>
+          )}
+        </p>
+        {/* Always in the page, so the change is read out when a card is chosen. */}
+        <p className="spend-need" aria-live="polite">
+          {card !== undefined && inWorkStage ? spendNeed(card, board) : ""}
+        </p>
+      </div>
       <form onSubmit={handleSubmit}>
         <div className="source-group" role="radiogroup" aria-label="Spend from die">
           {WORK_STAGES.map((stage) => {

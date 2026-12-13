@@ -120,7 +120,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   LegoScrum since 0014) and, since 0016, a new version row for every template edit, so this check
   rests on the API alone.
 
-## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015 and 0017)
+## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017 and 0018)
 
 | Object | What it does |
 | --- | --- |
@@ -132,6 +132,8 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `guard_card_list()` + triggers `scenario_cards_guard`, `scenario_card_work_guard` (0017) | `app_write` may UPDATE and DELETE card list rows (0017 grant) only on the private copy of a session that is still in the lobby; anything else, a shared template version above all, is refused (`restrict_violation`). A row never moves to another scenario. The schema owner, `app_admin` (migrations, data repairs) and a cascade from a deleted card or session (a nested trigger) pass. INSERT stays as in 0016: a card the facilitator writes during the game is an INSERT into the private copy. |
 | `bump_card_list_version()` + triggers `scenario_cards_session_version`, `scenario_card_work_session_version` (0017) | A new, changed or deleted card or work row of a private copy gives the owning session a new `state_version`, so the facilitator's page reloads the card list. |
 | triggers `teams_play_version`, `cards_new_team_version`, `game_event_teams_team_version` (0017) | Give the team a new `state_version` when its day, finished state, captain or round start changes, when a card is added to its board (a card the facilitator writes during the game), and when an event hits it. A captain vote changes `participants`, which already gives the session a new version. |
+| trigger `ai_drafts_feedback_team_version` (0018) | Gives the team a new `state_version` (`bump_team_version()`) when a retrospective feedback of the team is approved, edited or not: on INSERT or on UPDATE OF `status`, `content`, only WHEN `kind = 'retro_feedback'`, `status = 'approved'` and `team_id` is set. The players' page polls the team's version and shows the published feedback within 1-2 s; a new draft, a rejection or an event proposal changes nothing they see. |
+| `bump_survey_version()` + trigger `survey_responses_version` (0018) | A stored survey answer (INSERT or UPDATE) gives the player's team a new `state_version`, or the session's own number when the player has no team yet, so the player's page and the facilitator's survey results reload. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
@@ -154,7 +156,8 @@ export; the XLSX file is written with the standard library (`core/xlsx.py`).
 **Survey (US-25).** A player answers the confidence question (1 to 5) once before the game (lobby
 or running game, `pre`) and once after it (`post`) through `POST /participants/me/survey`.
 `GET /sessions/{id}/survey` gives the facilitator the answers, the number of pairs and the means;
-`…/survey.csv` exports them (display name, pre, post).
+`…/survey.csv` exports them (display name, pre, post). A stored answer gives the player's team
+(or, without a team, the session) a new `state_version` (0018), so the pages reload.
 
 ## Roles and access (migration 0003)
 
@@ -224,7 +227,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0007` | Lead Time default `difference`; `cycle_time_definition`; Cycle Time in `card_flow` and `team_results` (US-19) |
 | `0008` | `scenario_events.effect_card_numbers`: Marketing push pulls ID-107, ID-108 and ID-106 if still in the backlog (US-11) |
 | `0009` | `game_sessions.help_opened`: counter of help openings (US-32) |
-| `0010` | `game_sessions.timer_ends_at`: advisory day timer (Q14) |
+| `0010` | `game_sessions.timer_ends_at`: advisory day timer (Q14; a timer of the whole game since 0018) |
 | `0011` | `game_sessions.paused_at`: pause of a running game (US-06) |
 | `0012` | `teams.refactored_on_day`: the technical-debt refactoring (US-14) |
 | `0013` | Start board (`scenario_cards.start_stage_code`, `start_state`; Q20); session settings `emergency_penalty` (US-13), `dev_bonus_capped` (US-14), `ai_free_text` (US-23), `wip_switched_on_day` (US-15); `state_version` on `game_sessions` and `teams` with the sequence `state_version_seq` and its triggers (live updates within 2 s, US-04/US-21); known card values of the logging table; demo sessions removed from databases that got them with the old catalogue loader |
@@ -232,6 +235,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0015` | Extension after the supervisor's feedback (not a BA story): enforceable effects of the facilitator's own events (`game_events.effect`, `effect_stage`, `effect_amount`, `effect_points` with their CHECK constraints), `cards.unblock_points` (points that remove a block), per-team whiteboard links (`teams.board_url` with the trigger `teams_board_url_version`) |
 | `0016` | Template management (US-28): `GRANT INSERT` on `scenarios`, `scenario_stages`, `scenario_cards`, `scenario_card_work` and `scenario_events` to `app_write`. An edit of card titles, values or event texts is copied into the next `version`; new sessions take the latest version, existing sessions keep theirs |
 | `0017` | Every team at its own pace (supervisor's feedback of 12 December): `game_sessions.total_days`; `teams.current_day`, `finished_at`, `captain_id`, `captain_by_facilitator`, `wip_from_day`; `participants.captain_vote_id`; session-owned card lists (`scenarios.owner_session_id`, partial unique key on code and version, `scenario_cards.added_during_game`, UPDATE/DELETE for `app_write` guarded by `guard_card_list()`); `game_event_teams` instead of the unique key on (session, scenario event); `card_daily_state` up to the team's day; version triggers. Running sessions get their day on every team and their events on every team (backfill) |
+| `0018` | Game timer and published feedback (UI round of 13 December): `game_sessions.timer_minutes` (the length of the timer of the whole game, CHECK 1 to 240; set in the lobby it starts with the game); `ai_drafts.team_day` (the team's day when a draft was made, CHECK 0 to 30; earlier drafts keep NULL); version triggers `ai_drafts_feedback_team_version` (an approved team feedback) and `survey_responses_version` with `bump_survey_version()` (a stored survey answer) |
 
 ```bash
 cd backend
@@ -396,8 +400,9 @@ One game run by a facilitator for several teams.
 | `lead_time_convention` | varchar(10) | NN, default `difference` (Done day minus pull day, since 0007; before: `inclusive`); or `inclusive` (+1) |
 | `cycle_time_definition` | varchar(7) | NN, default `active` (without waiting days in "ready"); or `elapsed` (equal to Lead Time) (0007) |
 | `help_opened` | integer | NN, default 0, CHECK `>= 0`: help openings of the step bar, a pilot measure (US-32, 0009) |
-| `timer_ends_at` | timestamptz | When the advisory day timer runs out (Q14); NULL: no timer. The end of the game stops it; a team's new day does not (0010, 0017) |
-| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls, spends and closing days are refused while it is set, and the day timer stands still (US-06, 0011) |
+| `timer_ends_at` | timestamptz | When the advisory game timer runs out (Q14); NULL: no timer runs, also in the lobby (a timer set there gets its end when the game starts, from `timer_minutes`). The end of the game stops it; a team's new day never touches it; a resumed pause moves it on by the pause length (0010, 0017, 0018). A LegoScrum session keeps its phase timer here |
+| `timer_minutes` | smallint | CHECK 1 to 240: the length of the game timer the facilitator set, in the lobby or during the game (Startup Flow); NULL: none set, or stopped with 0 minutes. Kept after the end of the game for the record (0018) |
+| `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls, spends and closing days are refused while it is set, and the game timer stands still (US-06, 0011) |
 | `emergency_penalty` | numeric(10,2) | NN, default 0, CHECK `>= 0`: money taken off a team whose emergency card is still open after the last day ("unresolved emergency", US-13, Q7; 0013) |
 | `dev_bonus_capped` | boolean | NN, default false: after refactoring a Development roll gives at most 6 (US-14 "a cap at 6 is a setting"; 0013) |
 | `ai_free_text` | boolean | NN, default false: the facilitator's own typed text (chat, event wish) is sent to the AI only when she switches this on (US-23; 0013) |
@@ -555,8 +560,9 @@ Text drafted by the AI assistant; shown to players only after approval.
 | `model` | varchar(64) | NN, model identifier |
 | `status` | varchar(8) | NN, default `draft`; `approved`, `rejected` need `reviewed_by` and `reviewed_at` |
 | `reviewed_by` | uuid | FK `facilitators`, set null |
-| `reviewed_at` | timestamptz | See `status` |
+| `reviewed_at` | timestamptz | See `status`; the approval time numbers a team's published feedback (1 = the first approved) |
 | `created_at` | timestamptz | NN, default now |
+| `team_day` | smallint | CHECK 0 to 30: the team's day when the retrospective draft was made, shown on the published feedback ("Feedback 2 · day 8"); NULL for drafts without a team (event proposals) and drafts made before 0018 |
 
 ### `card_movements` (append-only)
 | Column | Type | Notes |

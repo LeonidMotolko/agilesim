@@ -7,6 +7,13 @@ import { LoadingState } from "../components/LoadingState";
 import { ParticipantsPanel } from "../components/ParticipantsPanel";
 import { ScrumPhaseBar } from "../components/ScrumPhaseBar";
 import { ScrumTeamsPanel } from "../components/ScrumTeamsPanel";
+import {
+  SectionLayout,
+  SectionPlaceholder,
+  useSection,
+  type SectionBadge,
+  type SectionItem,
+} from "../components/SectionLayout";
 import { SprintPlanningPanel } from "../components/SprintPlanningPanel";
 import { SprintReviewPanel } from "../components/SprintReviewPanel";
 import { SurveyPanel } from "../components/SurveyPanel";
@@ -33,6 +40,18 @@ export function startProblems(state: ScrumState): string[] {
   return problems;
 }
 
+/** The sections of the facilitator's LegoScrum page (the sidebar of 13 December). */
+export const SCRUM_SECTIONS = ["overview", "teams", "sprint", "backlog", "participants"] as const;
+export type ScrumSection = (typeof SCRUM_SECTIONS)[number];
+
+const SECTION_LABELS: Record<ScrumSection, string> = {
+  overview: "Overview",
+  teams: "Teams",
+  sprint: "Sprint",
+  backlog: "Backlog",
+  participants: "Participants",
+};
+
 /**
  * The facilitator's page of a LegoScrum session (US-26, US-29-31, UC-03). She is the Product
  * Owner: she writes the product backlog, sets the team capacities, plans each sprint, runs the
@@ -54,6 +73,7 @@ export function ScrumSessionView({
   );
   const scrum = useAsync(loadScrum, { pollMs: SAFETY_POLL_MS, refreshKey: version });
   const action = useAction();
+  const section = useSection(SCRUM_SECTIONS, "overview");
   const state = scrum.data;
 
   if (state === null) {
@@ -83,128 +103,175 @@ export function ScrumSessionView({
     session_id: game.id,
     name: team.team_name,
   }));
+  const planning = running && (state.phase === "planning" || state.phase === "sprinting");
+  const reviewing = running && (state.phase === "review" || state.phase === "retrospective");
 
-  return (
-    <section>
-      <header className="session-head">
-        <div>
-          <h1>{game.name}</h1>
+  const noCapacity = finished ? 0 : state.teams.filter((team) => team.capacity === null).length;
+  const badges: Partial<Record<ScrumSection, SectionBadge | null>> = {
+    teams:
+      noCapacity > 0
+        ? {
+            text: String(noCapacity),
+            label:
+              noCapacity === 1 ? "1 team needs a capacity" : `${noCapacity} teams need a capacity`,
+          }
+        : null,
+    backlog:
+      lobby && state.backlog.length === 0
+        ? { text: "Empty", label: "the product backlog is empty" }
+        : null,
+  };
+  const items: SectionItem<ScrumSection>[] = SCRUM_SECTIONS.map((id) => ({
+    id,
+    label: SECTION_LABELS[id],
+    badge: badges[id] ?? null,
+  }));
+
+  const top = (
+    <header className="session-head status-bar">
+      <div className="status-bar-title">
+        <h1>{game.name}</h1>
+        <p className="session-chips" aria-live="polite">
           <span className={`status status-${state.status}`}>{state.status}</span>
           <span className="chip">LegoScrum</span>
           {state.paused ? <span className="chip chip-paused">Paused</span> : null}
-        </div>
-        <div className="join-ticket">
-          <span>Join code</span>
-          <code className="join-code">{game.join_code}</code>
-        </div>
-      </header>
-
-      <div className="panel control-bar">
-        <ScrumPhaseBar state={state} />
-        {lobby ? (
-          <button
-            type="button"
-            disabled={action.busy || problems.length > 0}
-            onClick={() => void run(() => api.startScrum(game.id))}
-          >
-            Start sprint 1
-          </button>
-        ) : null}
-        {running ? (
-          <button
-            type="button"
-            disabled={action.busy}
-            onClick={() => void run(() => api.nextPhase(game.id))}
-          >
-            {nextStepLabel(state)}
-          </button>
-        ) : null}
-        {running ? (
-          <button
-            type="button"
-            className="secondary"
-            disabled={action.busy}
-            onClick={() => void run(() => api.pause(game.id, !state.paused))}
-          >
-            {state.paused ? "Resume the game" : "Pause the game"}
-          </button>
-        ) : null}
-        {running && state.phase_minutes !== null ? (
-          <button
-            type="button"
-            className="secondary"
-            disabled={action.busy}
-            onClick={() => void run(() => api.setTimer(game.id, state.phase_minutes ?? 1))}
-          >
-            Restart the phase timer
-          </button>
-        ) : null}
-        <ErrorBanner error={action.error} />
-        {problems.length > 0 ? (
-          <ul className="start-checklist" aria-label="Before the start">
-            {problems.map((problem) => (
-              <li key={problem}>{problem}</li>
-            ))}
-          </ul>
-        ) : null}
-        {finished ? (
-          <p className="card-meta">
-            The game is over. Compare the velocities of the sprints with the teams.
-          </p>
-        ) : null}
+        </p>
       </div>
+      <ScrumPhaseBar state={state} />
+      <div className="join-ticket">
+        <span>Join code</span>
+        <code className="join-code">{game.join_code}</code>
+      </div>
+    </header>
+  );
 
-      <div className="grid-two">
-        <ScrumTeamsPanel
+  return (
+    <SectionLayout items={items} active={section} top={top}>
+      {section === "overview" ? (
+        <section className="panel overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">Overview</h2>
+          <div className="control-bar">
+            {lobby ? (
+              <button
+                type="button"
+                disabled={action.busy || problems.length > 0}
+                onClick={() => void run(() => api.startScrum(game.id))}
+              >
+                Start sprint 1
+              </button>
+            ) : null}
+            {running ? (
+              <button
+                type="button"
+                disabled={action.busy}
+                onClick={() => void run(() => api.nextPhase(game.id))}
+              >
+                {nextStepLabel(state)}
+              </button>
+            ) : null}
+            {running ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={action.busy}
+                onClick={() => void run(() => api.pause(game.id, !state.paused))}
+              >
+                {state.paused ? "Resume the game" : "Pause the game"}
+              </button>
+            ) : null}
+            {running && state.phase_minutes !== null ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={action.busy}
+                onClick={() => void run(() => api.setTimer(game.id, state.phase_minutes ?? 1))}
+              >
+                Restart the phase timer
+              </button>
+            ) : null}
+          </div>
+          <ErrorBanner error={action.error} />
+          {problems.length > 0 ? (
+            <ul className="start-checklist" aria-label="Before the start">
+              {problems.map((problem) => (
+                <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+          ) : null}
+          {finished ? (
+            <p className="card-meta">
+              The game is over. Compare the velocities of the sprints with the teams.
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
+      {section === "teams" ? (
+        <div className="grid-two">
+          <ScrumTeamsPanel
+            sessionId={game.id}
+            teams={state.teams}
+            canAdd={lobby}
+            canEdit={!finished}
+            onChanged={reload}
+          />
+          <BoardLinkPanel sessionId={game.id} boardUrl={state.board_url} onChanged={reload} />
+        </div>
+      ) : null}
+
+      {section === "sprint" ? (
+        <>
+          {planning ? (
+            <SprintPlanningPanel
+              sprint={sprint}
+              backlog={state.backlog}
+              teams={state.teams}
+              editable={state.phase === "planning"}
+              onChanged={reload}
+            />
+          ) : null}
+          {reviewing ? (
+            <SprintReviewPanel
+              sessionId={game.id}
+              sprint={sprint}
+              teams={state.teams}
+              boardUrl={state.board_url}
+              editable={state.phase === "review"}
+              onChanged={reload}
+            />
+          ) : null}
+          {lobby ? (
+            <SectionPlaceholder title="Sprint">
+              Sprint 1 starts with its planning once the teams and the backlog are ready.
+            </SectionPlaceholder>
+          ) : (
+            <VelocityPanel state={state} />
+          )}
+        </>
+      ) : null}
+
+      {section === "backlog" ? (
+        <BacklogEditor
           sessionId={game.id}
-          teams={state.teams}
-          canAdd={lobby}
-          canEdit={!finished}
-          onChanged={reload}
-        />
-        <BoardLinkPanel sessionId={game.id} boardUrl={state.board_url} onChanged={reload} />
-      </div>
-
-      <ParticipantsPanel
-        sessionId={game.id}
-        teams={teams}
-        canAssign={!finished}
-        lobby={lobby}
-        version={version}
-      />
-
-      {running && (state.phase === "planning" || state.phase === "sprinting") ? (
-        <SprintPlanningPanel
-          sprint={sprint}
           backlog={state.backlog}
           teams={state.teams}
-          editable={state.phase === "planning"}
+          editable={lobby || (running && state.phase === "planning")}
           onChanged={reload}
         />
       ) : null}
 
-      {running && (state.phase === "review" || state.phase === "retrospective") ? (
-        <SprintReviewPanel
-          sessionId={game.id}
-          sprint={sprint}
-          teams={state.teams}
-          boardUrl={state.board_url}
-          editable={state.phase === "review"}
-          onChanged={reload}
-        />
+      {section === "participants" ? (
+        <>
+          <ParticipantsPanel
+            sessionId={game.id}
+            teams={teams}
+            canAssign={!finished}
+            lobby={lobby}
+            version={version}
+          />
+          <SurveyPanel sessionId={game.id} version={version} topic="Scrum" />
+        </>
       ) : null}
-
-      {!lobby ? <VelocityPanel state={state} /> : null}
-
-      <BacklogEditor
-        sessionId={game.id}
-        backlog={state.backlog}
-        teams={state.teams}
-        editable={lobby || (running && state.phase === "planning")}
-        onChanged={reload}
-      />
-
-      <SurveyPanel sessionId={game.id} version={version} topic="Scrum" />
-    </section>
+    </SectionLayout>
   );
 }

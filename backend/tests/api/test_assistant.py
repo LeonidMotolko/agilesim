@@ -31,6 +31,7 @@ from tests.api.conftest import (
 )
 from tests.api.test_events import name_marketing_cards
 from tests.api.test_game import EMERGENCY_NUMBER, Game, new_game, two_teams
+from tests.api.test_live_updates import team_version
 
 pytestmark = pytest.mark.db
 
@@ -1439,7 +1440,77 @@ def test_the_team_reads_only_the_approved_feedback(client: TestClient, game):
     assert feedback["draft_id"] == approved_id
     assert feedback["content"]["summary"] == "Alpha finished 0 cards."
     assert feedback["approved_at"] is not None
+    assert (feedback["number"], feedback["team_day"]) == (1, 1)
+    assert feedback["created_at"] is not None
     session = client.get(f"/v1/sessions/{game.session_id}", headers=game.facilitator).json()
     waiting = join(client, session["join_code"], "Boris")  # not a player of Alpha
     assert client.get(url, headers=auth_header(waiting["access_token"])).status_code == 403
     assert client.get(url, headers=game.facilitator).status_code == 403
+
+
+def test_feedback_is_numbered_by_approval_and_carries_the_team_day(client: TestClient, game):
+    first_draft = retro(game).json()["draft_id"]  # day 1
+    game.next_day()
+    second_draft = retro(game).json()["draft_id"]  # day 2
+    assert review(game, second_draft, approve=True).status_code == 200  # approved first
+    assert review(game, first_draft, approve=True).status_code == 200
+
+    response = client.get(f"/v1/teams/{game.team_id}/feedback", headers=game.player)
+
+    assert response.status_code == 200, response.text
+    # Newest first; the number follows the approval, the day follows the draft.
+    assert [(f["draft_id"], f["number"], f["team_day"]) for f in response.json()] == [
+        (first_draft, 2, 1),
+        (second_draft, 1, 2),
+    ]
+    assert {d["id"]: d["team_day"] for d in drafts(game)} == {first_draft: 1, second_draft: 2}
+
+
+def test_the_facilitator_reads_the_feedback_published_to_every_team(
+    client: TestClient, db: Session
+):
+    alpha, beta = two_teams(client, db, settings={"ai_free_text": True})
+    published = retro(alpha).json()["draft_id"]
+    review(alpha, published, approve=True)
+    retro(beta)  # waits for review: not published
+    url = f"/v1/sessions/{alpha.session_id}/feedback"
+
+    response = client.get(url, headers=alpha.facilitator)
+
+    assert response.status_code == 200, response.text
+    history = response.json()
+    assert [(team["team_id"], team["team_name"]) for team in history] == [
+        (alpha.team_id, "Alpha"),
+        (beta.team_id, "Beta"),
+    ]
+    [item] = history[0]["items"]
+    assert (item["draft_id"], item["number"], item["team_day"]) == (published, 1, 1)
+    assert (
+        history[0]["items"]
+        == client.get(f"/v1/teams/{alpha.team_id}/feedback", headers=alpha.player).json()
+    )  # the same blocks the players read
+    assert history[1]["items"] == []
+
+
+def test_only_the_facilitator_of_the_session_reads_its_feedback_history(client: TestClient, game):
+    url = f"/v1/sessions/{game.session_id}/feedback"
+    other = register_facilitator(client, "history@x.com")
+
+    assert client.get(url, headers=other).status_code == 403
+    assert client.get(url, headers=game.player).status_code == 403
+    assert client.get(url).status_code == 401
+    unknown = client.get(f"/v1/sessions/{uuid.uuid4()}/feedback", headers=game.facilitator)
+    assert unknown.status_code == 404
+
+
+def test_approved_feedback_gives_the_team_a_new_version(game):
+    before = team_version(game)
+    rejected = retro(game).json()["draft_id"]
+    review(game, rejected, approve=False)
+    approved = retro(game).json()["draft_id"]
+    unchanged = team_version(game)  # drafts and a rejection show the players nothing new
+
+    review(game, approved, approve=True, content=edited("Alpha finished 0 cards."))
+
+    assert unchanged == before
+    assert team_version(game) != before  # the players' page reloads within 1-2 s

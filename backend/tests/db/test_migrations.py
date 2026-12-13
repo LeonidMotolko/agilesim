@@ -138,3 +138,24 @@ def test_revision_0017_can_be_undone(engine: Engine, database_url: str) -> None:
 
     assert {"current_day", "captain_id", "wip_from_day"} <= columns(engine, "teams")
     assert "game_event_teams" in sa.inspect(engine).get_table_names()
+
+
+def test_revision_0018_can_be_undone(engine: Engine, database_url: str) -> None:
+    migrate.downgrade("0017", url=database_url)
+
+    assert "timer_minutes" not in columns(engine, "game_sessions")
+    assert "team_day" not in columns(engine, "ai_drafts")
+    with engine.connect() as connection:
+        leftovers = connection.scalars(
+            sa.text(
+                "SELECT tgname FROM pg_trigger WHERE tgname IN "
+                "('ai_drafts_feedback_team_version', 'survey_responses_version') "
+                "UNION ALL SELECT proname FROM pg_proc WHERE proname = 'bump_survey_version'"
+            )
+        ).all()
+    assert leftovers == []
+
+    migrate.upgrade("head", url=database_url)
+
+    assert "timer_minutes" in columns(engine, "game_sessions")
+    assert "team_day" in columns(engine, "ai_drafts")

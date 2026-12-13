@@ -212,9 +212,9 @@ first.
 ## Facilitator controls: pause, timer and correction
 
 The facilitator can pause the game. While it is paused the players see their boards but cannot
-roll, spend, move, refactor or close a day, and the day timer stands still; it goes on when she
-resumes. The
-day timer is advisory: it shows the time left and does not end the day by itself. A correction
+roll, spend, move, refactor or close a day, and the game timer stands still; it goes on when she
+resumes. The game timer runs for the whole game (set in the lobby, it starts with the game) and is
+advisory: it shows the time left and ends neither a day nor the game by itself. A correction
 puts a card into another column when something went wrong at the table. It needs a comment, is
 written to the log as a manual row with the facilitator's name, and removes a block from the
 card. Teams can be changed only in the lobby; after the start only a player without a team can

@@ -906,35 +906,61 @@ tbody tr:hover {
   margin-bottom: 0;
 }
 
-/* the advisory day timer (Q14) and its controls */
+/* the advisory game timer (Q14, a timer for the whole game since 13 December) and its form */
 .timer-controls {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px dashed var(--line);
 }
 
-.timer-minutes {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
+.timer-controls h3 {
+  flex-basis: 100%;
+  margin: 0;
 }
 
-.timer-minutes input {
-  width: 4.5rem;
+.timer-controls .field {
+  margin-bottom: 0;
 }
 
-.day-timer {
+.timer-controls input {
+  width: 7rem;
+}
+
+.timer-controls .hint {
+  flex-basis: 100%;
+  min-height: 0;
+  margin: 0;
+}
+
+.game-timer-wrap {
+  display: inline-flex;
+}
+
+/* the PhaseTimer of LegoScrum shares this look */
+.game-timer {
   font-family: var(--font-display);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  padding: 0.3rem 0.7rem;
+  white-space: nowrap;
+  padding: 0.3rem 0.85rem;
+  border: 1.5px solid var(--line);
   border-radius: 999px;
   background: var(--surface-2);
 }
 
-.day-timer-up {
+.game-timer-waiting {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.game-timer-up {
   color: var(--danger);
   background: var(--danger-bg);
+  border-color: var(--danger);
 }
 
 .participant {
@@ -1245,13 +1271,26 @@ tbody tr:hover {
   min-height: 0;
 }
 
+/* the chosen card and what it still needs; the edge takes the card's stage colour */
 .spend-target {
-  min-height: 3rem;
+  min-height: 4.6rem;
   margin-bottom: 0.6rem;
+  padding: 0.2rem 0 0.2rem 0.7rem;
+  border-left: 5px solid var(--stage, var(--line));
+}
+
+.spend-card {
+  margin: 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.spend-need {
+  margin: 0.2rem 0 0;
+  font-size: 0.92rem;
+  font-weight: 700;
 }
 
 .source-group {
@@ -1486,6 +1525,7 @@ tbody tr:hover {
 /* ticket */
 
 .card {
+  position: relative;
   flex: none;
   padding: 0.65rem 0.6rem 0.7rem 0.7rem;
   background: var(--surface);
@@ -1666,9 +1706,77 @@ tbody tr:hover {
   color: var(--muted-strong);
 }
 
-.card-selected {
-  box-shadow: 4px 4px 0 var(--stage);
-  transform: translate(-1px, -1px);
+/*
+ * The card the spend panel works on (feedback of 13 December: it was too easy to miss): a ring
+ * and a cap in its stage colour, lifted higher than any other ticket on the wall.
+ */
+.card-selected,
+.card-selected:hover {
+  outline: 3px solid var(--stage);
+  outline-offset: 2px;
+  box-shadow: 7px 7px 0 var(--hard-shadow);
+  transform: translate(-3px, -3px);
+}
+
+.card-selected-tag {
+  display: block;
+  margin: -0.65rem -0.6rem 0.5rem -0.7rem;
+  padding: 0.12rem 0.7rem;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #fff;
+  background: var(--stage);
+  border-radius: 0 10px 0 0;
+}
+
+.stage-testing .card-selected-tag {
+  color: #1c1200;
+}
+
+/* how much work the card still has in its stage: "Development 3 left of 5" and a bar */
+.card-progress {
+  margin: 0 0 0.45rem;
+}
+
+.card-progress-text {
+  display: flex;
+  align-items: baseline;
+  gap: 0.3rem;
+  margin: 0 0 0.25rem;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.card-progress-text strong {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.card-progress-finished .card-progress-text {
+  color: var(--ok);
+  font-weight: 700;
+}
+
+.card-progress-none {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.card-progress-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--line);
+}
+
+.card-progress-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--stage);
 }
 
 .card-urgent {
@@ -1739,9 +1847,11 @@ tbody tr:hover {
   }
 }
 
-/* dark surfaces: the light stage colours need dark text on the move buttons */
+/* dark surfaces: the light stage colours need dark text on the move buttons and the cap */
 @media (prefers-color-scheme: dark) {
-  .card-actions .move {
+  .card-actions .move,
+  .card-selected-tag,
+  .stage-testing .card-selected-tag {
     color: #0e1124;
   }
 }
@@ -1943,21 +2053,67 @@ tbody tr:hover {
   font-size: 0.9rem;
 }
 
-/* approved retrospective feedback of the team (US-23) */
-.feedback-item + .feedback-item {
-  margin-top: 0.8rem;
-  padding-top: 0.8rem;
-  border-top: 1px solid var(--line);
+/*
+ * Approved retrospective feedback (US-23): one block per feedback, newest first and open, the
+ * older ones folded (13 December). Not a stage, so no stage colour: the open block has an ink
+ * edge, a folded one a quiet line.
+ */
+.feedback-blocks {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.feedback h3 {
+.feedback-block {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: var(--radius-m);
+}
+
+.feedback-block[open] {
+  border-left-color: var(--ink);
+}
+
+.feedback-block summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.feedback-newest {
+  padding: 0 0.55rem;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  border: 1.5px solid var(--outline);
+  border-radius: 999px;
+}
+
+.feedback-body {
+  padding: 0 0.9rem 0.8rem;
+}
+
+.feedback-body h3,
+.feedback-body h4 {
   margin: 0.6rem 0 0.2rem;
-  font-size: 1rem;
+  font-size: 0.98rem;
 }
 
-.feedback ul {
+.feedback-body ul {
   margin: 0;
   padding-left: 1.1rem;
+}
+
+.feedback-team + .feedback-team {
+  margin-top: 1.1rem;
 }
 
 /* the AI opt-in and the event wording in the assistant panel */
@@ -2548,4 +2704,267 @@ button.danger {
 .days-setting .hint,
 section[aria-labelledby="add-card-title"] > .hint {
   min-height: 0;
+}
+
+/* ------------------------------------------------------------------ session sections (13 December)
+ * A session page in sections: the status bar on top (status, day, game timer, live messages),
+ * a quiet sidebar of sections on the left, one section in the main area. The sidebar is flat
+ * like the main navigation; the open section takes the same ink pill. A badge is the one
+ * chunky thing in it: something there waits for you.
+ */
+
+.page:has(.sections) {
+  max-width: 1680px;
+}
+
+.sections {
+  display: grid;
+  gap: 1rem;
+}
+
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  padding: 0.9rem 1.1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+}
+
+.session-head.status-bar {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.status-bar-title {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.status-bar-title h1 {
+  margin-bottom: 0.3rem;
+  font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+}
+
+.status-bar-title p {
+  margin: 0;
+}
+
+.status-bar .day-strip {
+  flex: 1 1 260px;
+  max-width: 440px;
+}
+
+.status-bar .scrum-phase-bar {
+  flex: 1 1 360px;
+}
+
+.status-bar-alerts {
+  flex-basis: 100%;
+}
+
+.status-bar-alerts:empty {
+  display: none;
+}
+
+.status-bar-alerts .banner,
+.status-bar-alerts .today-event {
+  margin: 0;
+}
+
+.session-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.session-chips .chip {
+  margin-left: 0;
+}
+
+.sections-body {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.sections-nav {
+  position: sticky;
+  top: 4.75rem;
+}
+
+.sections-toggle {
+  display: none;
+}
+
+.sections-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0.4rem;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+}
+
+.sections-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-m);
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background-color 0.15s;
+}
+
+.sections-link:hover {
+  background: var(--surface-2);
+}
+
+.sections-link[aria-current="page"] {
+  color: var(--on-ink);
+  background: var(--ink);
+}
+
+.nav-badge {
+  flex: none;
+  min-width: 1.7rem;
+  padding: 0 0.45rem;
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--ink);
+  background: var(--surface);
+  border: 2px solid var(--outline);
+  border-radius: 999px;
+  box-shadow: 2px 2px 0 var(--hard-shadow);
+}
+
+.sections-main {
+  min-width: 0;
+}
+
+.sections-main > .panel:last-child {
+  margin-bottom: 0;
+}
+
+/* the sidebar folds into a "Sections" menu on narrow screens */
+@media (max-width: 900px) {
+  .sections-body {
+    grid-template-columns: 1fr;
+  }
+
+  .sections-nav {
+    position: static;
+  }
+
+  .sections-toggle {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    color: var(--ink);
+    background: var(--surface);
+    border-color: var(--outline);
+    border-radius: var(--radius-m);
+  }
+
+  .sections-toggle::after {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-left: 0.6rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 0.15s;
+  }
+
+  .sections-toggle[aria-expanded="true"]::after {
+    transform: translateY(2px) rotate(-135deg);
+  }
+
+  .sections-nav[data-open="false"] .sections-list {
+    display: none;
+  }
+
+  .sections-list {
+    margin-top: 0.4rem;
+  }
+}
+
+/* inside the sections */
+.overview .control-bar {
+  margin-bottom: 0.4rem;
+}
+
+.section-placeholder p {
+  margin: 0;
+}
+
+.settings-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0.4rem 0 1rem;
+}
+
+.settings-list dt {
+  font-weight: 650;
+}
+
+.settings-list dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+.rules-list {
+  margin: 0 0 0.9rem;
+  padding-left: 1.2rem;
+  max-width: 70ch;
+}
+
+.rules-list li + li {
+  margin-top: 0.35rem;
+}
+
+.desk .day-instructions {
+  margin: 0;
+}
+
+/* the player's vote once it is cast (13 December): the form folds away behind it */
+.my-vote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  margin: 0 0 0.6rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+}
+
+.my-vote p {
+  margin: 0;
+}
+
+button.small {
+  padding: 0.3rem 0.75rem;
+  font-size: 0.85rem;
+}
+
+.vote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem;
 }

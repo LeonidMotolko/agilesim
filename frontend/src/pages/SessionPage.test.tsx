@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
-import type { Board, GameSession, TeamState } from "../types/api";
-import { DaysSetting, SessionPage } from "./SessionPage";
+import type { Board, GameEvent, GameSession, TeamState } from "../types/api";
+import { DaysSetting, GameTimerControl, SessionPage, waitingEvents } from "./SessionPage";
 
 vi.mock("../services/api", () => ({
   api: {
@@ -29,6 +29,7 @@ vi.mock("../services/api", () => ({
     startGame: vi.fn(),
     pause: vi.fn(),
     setTimer: vi.fn(),
+    sessionFeedback: vi.fn(),
   },
 }));
 
@@ -46,6 +47,7 @@ function game(overrides: Partial<GameSession> = {}): GameSession {
     started_at: "2026-12-12T09:00:00Z",
     finished_at: null,
     timer_seconds_left: null,
+    timer_minutes: null,
     paused: false,
     emergency_penalty: 0,
     dev_bonus_capped: false,
@@ -91,11 +93,12 @@ const BOARD: Board = {
   emergency_open: false,
   rules_today: [],
   no_roll_stages: [],
+  my_vote_id: null,
 };
 
-function renderPage() {
+function renderPage(path = "/sessions/s1") {
   return render(
-    <MemoryRouter initialEntries={["/sessions/s1"]}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/sessions/:sessionId" element={<SessionPage />} />
       </Routes>
@@ -144,21 +147,47 @@ describe("SessionPage of a Startup Flow session", () => {
     vi.mocked(api.updateSettings)
       .mockReset()
       .mockResolvedValue(game({ status: "lobby" }));
+    vi.mocked(api.setTimer).mockReset().mockResolvedValue(game());
+    vi.mocked(api.sessionFeedback).mockReset().mockResolvedValue([]);
+  });
+
+  it("opens on the overview and shows one section at a time, named in the address", async () => {
+    renderPage();
+
+    const nav = await screen.findByRole("navigation", { name: "Session sections" });
+    const overview = within(nav).getByRole("link", { name: "Overview" });
+    expect(overview).toHaveAttribute("aria-current", "page");
+    expect(overview).toHaveAttribute("href", "/sessions/s1?view=overview");
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Teams" })).not.toBeInTheDocument();
+    // The status bar stays above every section.
+    expect(screen.getByText("8 days")).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole("link", { name: "Teams" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Teams" })).toHaveFocus());
+    expect(screen.queryByRole("heading", { name: "Overview" })).not.toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Teams" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByText("8 days")).toBeInTheDocument();
   });
 
   it("closes days per team only, with the WIP switch on any day", async () => {
-    renderPage();
+    renderPage("/sessions/s1?view=teams");
 
     expect(await screen.findByRole("button", { name: "Close day 2 for Rockets" })).toBeVisible();
     // No session-wide "Close day" any more: every close button names its team.
     for (const button of screen.getAllByRole("button", { name: /^Close day/ })) {
       expect(button).toHaveAccessibleName(/ for /);
     }
-    expect(screen.getByText("8 days")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Add a card" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Cards" }));
+    expect(await screen.findByRole("heading", { name: "Add a card" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Cards" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Switch on WIP limits" }));
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Switch on WIP limits" }));
     await waitFor(() => expect(api.setWipLimits).toHaveBeenCalledWith("s1", true));
   });
 
@@ -172,15 +201,131 @@ describe("SessionPage of a Startup Flow session", () => {
     await waitFor(() => expect(api.finishSession).toHaveBeenCalledWith("s1"));
   });
 
-  it("shows the card list and the number of days in the lobby", async () => {
+  it("shows the card list under Cards and the number of days under Settings in the lobby", async () => {
     vi.mocked(api.getSession).mockResolvedValue(game({ status: "lobby", current_day: 0 }));
     vi.mocked(api.listTeams).mockResolvedValue([{ ...ROCKETS, current_day: 0 }]);
-    renderPage();
+    renderPage("/sessions/s1?view=cards");
 
     expect(await screen.findByRole("heading", { name: "Cards" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Days of the game")).toHaveValue(8);
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByLabelText("Days of the game")).toHaveValue(8);
     expect(screen.queryByRole("button", { name: /^Close day/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Overview" }));
+    const start = await screen.findByRole("button", { name: "Start the game" });
+    await waitFor(() => expect(start).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Switch on WIP limits" })).not.toBeInTheDocument();
+  });
+
+  it("sets the game timer in the lobby and shows it waiting in the status bar", async () => {
+    vi.mocked(api.getSession).mockResolvedValue(
+      game({ status: "lobby", current_day: 0, timer_minutes: 90 }),
+    );
+    renderPage();
+
+    expect(await screen.findByRole("timer")).toHaveTextContent(
+      "Game time 1:30:00 (starts with the game)",
+    );
+    expect(screen.getByText("The timer starts with the game: 90 minutes.")).toBeInTheDocument();
+    const minutes = screen.getByLabelText("Length in minutes");
+    expect(minutes).toHaveValue(90);
+    fireEvent.change(minutes, { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change game timer" }));
+    await waitFor(() => expect(api.setTimer).toHaveBeenCalledWith("s1", 120));
+
+    const stop = screen.getByRole("button", { name: "Stop game timer" });
+    await waitFor(() => expect(stop).toBeEnabled());
+    fireEvent.click(stop);
+    await waitFor(() => expect(api.setTimer).toHaveBeenCalledWith("s1", 0));
+  });
+
+  it("counts the game time down in the status bar while the game runs", async () => {
+    vi.mocked(api.getSession).mockResolvedValue(
+      game({ timer_seconds_left: 5400, timer_minutes: 90 }),
+    );
+    renderPage();
+
+    expect(await screen.findByRole("timer")).toHaveTextContent(/^Game time 1:(30:00|29:59)$/);
+    expect(screen.getByRole("button", { name: "Restart game timer" })).toBeEnabled();
+  });
+
+  it("marks the events that wait for a decision and the players without a team", async () => {
+    vi.mocked(api.listEvents).mockResolvedValue([
+      { id: "e1", status: "proposed" } as GameEvent,
+      { id: "e2", status: "applied" } as GameEvent,
+    ]);
+    vi.mocked(api.listParticipants).mockResolvedValue([
+      { id: "p9", session_id: "s1", team_id: null, display_name: "Ben", role: "player" },
+    ]);
+    renderPage();
+
+    expect(
+      await screen.findByRole("link", { name: "Events, 1 event waits for you" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "Participants, 1 participant has no team" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the published feedback of every team next to the draft tool", async () => {
+    vi.mocked(api.sessionFeedback).mockResolvedValue([
+      {
+        team_id: "t1",
+        team_name: "Rockets",
+        items: [
+          {
+            draft_id: "d1",
+            number: 1,
+            team_day: 4,
+            created_at: "2026-12-12T10:00:00Z",
+            approved_at: "2026-12-12T10:05:00Z",
+            content: {
+              summary: "A calm first round.",
+              went_well: [],
+              to_improve: [],
+              experiments: [],
+            },
+          },
+        ],
+      },
+      { team_id: "t2", team_name: "Comets", items: [] },
+    ]);
+    renderPage("/sessions/s1?view=assistant");
+
+    expect(await screen.findByRole("heading", { name: "AI assistant" })).toBeInTheDocument();
+    const history = screen.getByRole("region", { name: "Published feedback" });
+    expect(await within(history).findByRole("heading", { name: "Rockets" })).toBeInTheDocument();
+    expect(within(history).getByText("A calm first round.")).toBeInTheDocument();
+    expect(within(history).queryByRole("heading", { name: "Comets" })).not.toBeInTheDocument();
+  });
+});
+
+describe("GameTimerControl", () => {
+  it("refuses a length outside 1 to 240 minutes before sending it", () => {
+    const onSet = vi.fn();
+    render(<GameTimerControl game={game({ timer_minutes: null })} busy={false} onSet={onSet} />);
+
+    const minutes = screen.getByLabelText("Length in minutes");
+    fireEvent.change(minutes, { target: { value: "300" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start game timer" }));
+    expect(screen.getByText("Enter 1 to 240 minutes")).toBeVisible();
+    expect(onSet).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Stop game timer" })).not.toBeInTheDocument();
+
+    fireEvent.change(minutes, { target: { value: "45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start game timer" }));
+    expect(onSet).toHaveBeenCalledWith(45);
+  });
+
+  it("counts only the events that wait for the facilitator", () => {
+    expect(
+      waitingEvents([
+        { status: "proposed" },
+        { status: "confirmed" },
+        { status: "applied" },
+        { status: "dismissed" },
+      ] as GameEvent[]),
+    ).toBe(2);
   });
 });
 

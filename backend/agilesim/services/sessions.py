@@ -126,12 +126,13 @@ class SessionService:
     def list_teams(self, session_id: uuid.UUID) -> list[Team]:
         return self._teams.list_for_session(self.get(session_id).id)
 
-    def team_outs(self, session_id: uuid.UUID) -> list[TeamOut]:
-        """The teams of a session with their day, captain and votes."""
-        return [self.team_out(team) for team in self.list_teams(session_id)]
+    def team_outs(self, session_id: uuid.UUID, viewer_id: uuid.UUID | None = None) -> list[TeamOut]:
+        """The teams of a session with their day, captain and votes (and the calling player's
+        own vote on the player's team)."""
+        return [self.team_out(team, viewer_id) for team in self.list_teams(session_id)]
 
-    def team_out(self, team: Team) -> TeamOut:
-        return team_out(team, self._participants.members(team.id))
+    def team_out(self, team: Team, viewer_id: uuid.UUID | None = None) -> TeamOut:
+        return team_out(team, self._participants.members(team.id), viewer_id=viewer_id)
 
     def list_participants(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID
@@ -226,7 +227,7 @@ class SessionService:
         members = self._participants.members(team.id)
         refresh_captain(team, members)
         self._session.commit()
-        return team_out(team, members)
+        return team_out(team, members, viewer_id=voter.id)
 
     def set_captain(
         self,
@@ -265,13 +266,25 @@ class SessionService:
     def set_timer(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, minutes: int
     ) -> GameSession:
-        """Start the advisory day timer (Q14), or stop it with 0 minutes."""
+        """Set the advisory timer of the whole game (Q14, 0018), or stop it with 0 minutes.
+
+        In the lobby only the length is stored: the countdown starts with the game. While the
+        game runs it starts now. A team's new day never touches it, a pause holds it, and the
+        end of the game stops it. A LegoScrum session has a timer per phase instead: there the
+        facilitator only restarts the running phase's timer."""
         game = self.owned(session_id, facilitator_id)
-        if game.status is not SessionStatus.RUNNING:
-            raise ConflictError("The game is not running")
-        # During a pause the countdown stands still, so it starts from the moment of the pause.
-        start = game.paused_at or datetime.now(UTC)
-        game.timer_ends_at = start + timedelta(minutes=minutes) if minutes else None
+        if game.status is SessionStatus.FINISHED:
+            raise ConflictError("The game is over")
+        if game.kind == "scrum":
+            if game.status is not SessionStatus.RUNNING:
+                raise ConflictError("The phase timer starts with each phase of the game")
+        else:
+            game.timer_minutes = minutes or None
+        if game.status is SessionStatus.RUNNING:
+            # During a pause the countdown stands still, so it starts from the moment of the
+            # pause.
+            start = game.paused_at or datetime.now(UTC)
+            game.timer_ends_at = start + timedelta(minutes=minutes) if minutes else None
         self._session.commit()
         return game
 

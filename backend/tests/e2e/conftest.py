@@ -73,7 +73,21 @@ def create_session(page: Page, name: str, days: int | None = None) -> None:
     expect(page.get_by_role("heading", name=name)).to_be_visible()
 
 
+def open_section(page: Page, name: str) -> None:
+    """Open a section of a session page from its sidebar (feedback of 13 December).
+
+    The link's name may carry a badge after a comma ("Team, your team's day can be closed"),
+    so it is matched up to that comma; the open section is marked with aria-current.
+    """
+    nav = page.get_by_role("navigation", name="Session sections")
+    link = nav.get_by_role("link", name=re.compile(rf"^{re.escape(name)}(,|$)"))
+    link.click()
+    expect(link).to_have_attribute("aria-current", "page")
+
+
 def add_team(page: Page, name: str) -> None:
+    """Add a team in the facilitator's Teams section (Startup Flow and LegoScrum)."""
+    open_section(page, "Teams")
     page.get_by_label("Team name").fill(name)
     page.get_by_role("button", name="Add team").click()
     expect(page.get_by_role("listitem").filter(has_text=name)).to_be_visible()
@@ -98,14 +112,21 @@ def join_game(page: Page, code: str, team: str, player: str) -> None:
 
 
 def vote_captain(player: Page, member: str) -> None:
-    """The player votes for a member of her team as captain ("Ann (you): 0 votes" for herself)."""
+    """The player votes for a member of her team as captain ("Ann (you): 0 votes" for herself).
+
+    The vote is in the player's Team section; once it is saved the form gives way to "You
+    voted for ...".
+    """
+    open_section(player, "Team")
     votes = player.get_by_role("group", name="Vote for your captain")
     votes.get_by_role("radio", name=re.compile(rf"^{re.escape(member)}( \(you\))?: ")).check()
     player.get_by_role("button", name="Vote", exact=True).click()
+    expect(player.get_by_role("button", name="Change vote")).to_be_visible(timeout=SLOW)
 
 
 def roll_all_dice(player: Page) -> int:
-    """Roll the three dice of the day; returns the face of the Analysis die."""
+    """Roll the three dice of the day (Board section); returns the face of the Analysis die."""
+    open_section(player, "Board")
     rolled = 0
     for stage in ("Analysis", "Development", "Testing"):
         player.get_by_role("button", name=f"Roll the {stage} die").click()
@@ -117,7 +138,8 @@ def roll_all_dice(player: Page) -> int:
 
 
 def spend_an_analysis_point(player: Page, rolled: int) -> None:
-    """Spend one Analysis point on the first card in Analysis."""
+    """Spend one Analysis point on the first card in Analysis (Board section)."""
+    open_section(player, "Board")
     analysis = player.locator('section[aria-label="Analysis"]')
     analysis.locator("li.card").first.get_by_role("button", name="Work on it").click()
     player.get_by_role("radio", name=f"Analysis, {rolled} points left").click()
@@ -126,7 +148,11 @@ def spend_an_analysis_point(player: Page, rolled: int) -> None:
 
 
 def force_close_day(page: Page, team: str, day: int) -> None:
-    """The facilitator closes a team's day although nobody rolled or spent (she is asked first)."""
+    """The facilitator closes a team's day although nobody rolled or spent (she is asked first).
+
+    It happens in the Teams section, which stays open afterwards.
+    """
+    open_section(page, "Teams")
     page.get_by_role("button", name=f"Close day {day} for {team}").click()
     check = page.get_by_role("region", name=f"Before closing day {day} of {team}")
     expect(check).to_be_focused()

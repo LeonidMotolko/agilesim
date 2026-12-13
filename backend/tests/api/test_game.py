@@ -411,6 +411,26 @@ def test_points_in_the_own_stage_cross_one_square_each(game: Game, dice: list[in
     assert body["card"]["state"] == "in_progress"
 
 
+def test_a_card_reports_the_squares_it_needs_next_to_the_squares_left(game: Game, dice: list[int]):
+    """The board shows "Analysis 1 left of 2": the scenario card's work beside what is open."""
+    dice.append(4)
+    game.roll("analysis")
+
+    spent = game.spend(6, "analysis", 1).json()["card"]
+    on_board = game.card(6)
+    in_backlog = game.card(1)
+
+    for card in (spent, on_board):
+        assert card["squares_total"] == SQUARES
+        assert card["squares_left"] == {**SQUARES, "analysis": 1}
+    assert in_backlog["squares_total"] == SQUARES == in_backlog["squares_left"]
+    for card in game.board()["cards"]:
+        assert set(card["squares_total"]) == set(card["squares_left"])
+        assert all(
+            card["squares_left"][stage] <= total for stage, total in card["squares_total"].items()
+        )
+
+
 def test_finishing_the_work_marks_the_card_ready(game: Game, dice: list[int]):
     dice.append(4)
     game.roll("analysis")

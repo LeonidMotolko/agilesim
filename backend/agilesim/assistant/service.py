@@ -76,6 +76,7 @@ from agilesim.schemas.assistant import (
     ProposedCardWork,
     RetroContent,
     RetroDraftOut,
+    TeamFeedbackOut,
     ToolUse,
 )
 from agilesim.services.events import EventService
@@ -849,6 +850,9 @@ class AssistantService:
             prompt=prompt,
             content=content.model_dump_json(),
             model=model,
+            # The day the players will see on the feedback block (0018), read after the AI
+            # answered: the team may have closed a day while the facilitator waited.
+            team_day=team.current_day,
         )
         self._session.add(draft)
         self._session.flush()
@@ -927,27 +931,55 @@ class AssistantService:
         return _draft_out(draft)
 
     def team_feedback(self, team_id: uuid.UUID, participant_id: uuid.UUID) -> list[FeedbackOut]:
-        """The approved retrospective feedback of the player's own team (US-23)."""
+        """The approved retrospective feedback of the player's own team (US-23), newest first."""
         participant = self._session.get(Participant, participant_id)
         if participant is None or participant.team_id != team_id:
             raise ForbiddenError("You are not a player of this team")
+        return self._published([team_id]).get(team_id, [])
+
+    def session_feedback(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID
+    ) -> list[TeamFeedbackOut]:
+        """The feedback published to every team of the session, for the facilitator's history:
+        each team (in the order they were added) with its approved feedback, newest first."""
+        game = self._owned(session_id, facilitator_id)
+        teams = self._teams.list_for_session(game.id)
+        published = self._published([team.id for team in teams])
+        return [
+            TeamFeedbackOut(team_id=team.id, team_name=team.name, items=published.get(team.id, []))
+            for team in teams
+        ]
+
+    def _published(self, team_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[FeedbackOut]]:
+        """The approved retrospectives of the teams, newest first, numbered per team in the
+        order they were approved (1 = the team's first; a tie goes to the earlier draft)."""
+        if not team_ids:
+            return {}
         drafts = self._session.scalars(
             sa.select(AiDraft)
             .where(
-                AiDraft.team_id == team_id,
+                AiDraft.team_id.in_(team_ids),
                 AiDraft.kind == AiDraftKind.RETRO_FEEDBACK,
                 AiDraft.status == AiDraftStatus.APPROVED,
             )
-            .order_by(AiDraft.reviewed_at.desc())
+            .order_by(AiDraft.reviewed_at, AiDraft.created_at, AiDraft.id)
         )
-        return [
-            FeedbackOut(
-                draft_id=d.id,
-                content=RetroContent.model_validate_json(d.content),
-                approved_at=d.reviewed_at,
+        published: dict[uuid.UUID, list[FeedbackOut]] = {}
+        for draft in drafts:
+            if draft.team_id is None:  # cannot happen: filtered on the team above
+                continue
+            items = published.setdefault(draft.team_id, [])
+            items.append(
+                FeedbackOut(
+                    draft_id=draft.id,
+                    number=len(items) + 1,
+                    team_day=draft.team_day,
+                    created_at=draft.created_at,
+                    content=RetroContent.model_validate_json(draft.content),
+                    approved_at=draft.reviewed_at,
+                )
             )
-            for d in drafts
-        ]
+        return {team_id: items[::-1] for team_id, items in published.items()}
 
     # ------------------------------------------------------------------ helpers
 
@@ -1116,4 +1148,5 @@ def _draft_out(draft: AiDraft) -> DraftOut:
         status=draft.status,
         created_at=draft.created_at,
         reviewed_at=draft.reviewed_at,
+        team_day=draft.team_day,
     )
