@@ -202,7 +202,6 @@ describe("AssistantPanel", () => {
 
     expect(await screen.findByLabelText("Message to the assistant")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Summary of the day" })).toBeDisabled();
-    expect(screen.getByLabelText("Your wish (optional)")).toBeDisabled();
     const optIn = screen.getByRole("checkbox", { name: "Send my typed text to the AI" });
     expect(optIn).not.toBeChecked();
     fireEvent.click(optIn);

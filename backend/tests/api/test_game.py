@@ -281,7 +281,19 @@ def test_start_needs_a_lobby_session_with_a_team_and_enough_cards(client: TestCl
     assert no_cards.status_code == 422
     assert "backlog cards" in no_cards.json()["error"]["message"]
 
-    seed_cards(db)
+    # The session plays on its private copy of the template, made when it was created: its
+    # backlog is filled through the session's card list, not by seeding the shared template.
+    for number in range(1, 6):
+        added = client.post(
+            f"/v1/sessions/{session['id']}/cards",
+            json={
+                "title": f"Card {number}",
+                "value": 10 * number,
+                "work": {"analysis": 1, "development": 1, "testing": 1},
+            },
+            headers=facilitator,
+        )
+        assert added.status_code == 201, added.text
     assert client.post(url, headers=facilitator).status_code == 200
     again = client.post(url, headers=facilitator)
     assert again.status_code == 409

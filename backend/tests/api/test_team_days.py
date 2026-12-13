@@ -14,6 +14,12 @@ from tests.api.test_game import Game, new_game, roll_all, two_teams
 pytestmark = pytest.mark.db
 
 
+@pytest.fixture
+def game(client: TestClient, db: Session) -> Game:
+    """A started game with one team and one player (the same as in test_game.py)."""
+    return new_game(client, db)
+
+
 def team_of_two(client: TestClient, db: Session, **options) -> tuple[Game, Game]:
     """Team Alpha with Anna (who joined first) and Bob, started."""
     anna = new_game(client, db, start=False, **options)

@@ -2513,6 +2513,12 @@ button.danger {
   margin-top: 0;
 }
 
+/* Accept/Drop flip between outline and filled at once: a fading background would pass through
+   colours where the text has too little contrast (axe caught it mid-transition in dark mode). */
+.proposal button {
+  transition: none;
+}
+
 .proposal button[aria-pressed="true"] {
   color: var(--on-ink);
   background: var(--ink);

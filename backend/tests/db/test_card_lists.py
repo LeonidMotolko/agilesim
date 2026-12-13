@@ -16,6 +16,7 @@ from agilesim.db.models import (
     GameSession,
     Scenario,
     ScenarioCard,
+    ScenarioCardWork,
     Team,
 )
 from agilesim.services.templates import copy_scenario
@@ -30,7 +31,16 @@ GUARD = "allowed only on the card list of a session in the lobby"
 def session_with_copy(db: Session) -> tuple[GameSession, Scenario]:
     """A session in the lobby with its private copy of the template and one card in it."""
     template = f.startup_flow(db)
-    db.add(ScenarioCard(scenario_id=template.id, number=104, title="Pitch", value=Decimal(100)))
+    card = ScenarioCard(scenario_id=template.id, number=104, title="Pitch", value=Decimal(100))
+    db.add(card)
+    db.flush()
+    # A work row too, so that the guard on scenario_card_work has a row to refuse.
+    analysis = f.stages(db, template)["analysis"]
+    db.add(
+        ScenarioCardWork(
+            scenario_id=template.id, scenario_card_id=card.id, stage_id=analysis.id, squares=2
+        )
+    )
     db.flush()
     game = f.make_session(db)
     own = copy_scenario(db, template, owner_session_id=game.id)
