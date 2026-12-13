@@ -106,16 +106,21 @@ export function SectionLayout<T extends string>({
                   to={{ search: `?${VIEW_PARAM}=${item.id}` }}
                   className="sections-link"
                   aria-current={item.id === active ? "page" : undefined}
+                  // The name carries the badge as words ("Team, your team's day can be closed");
+                  // an aria-label keeps it the same in every browser, where nested spans may add
+                  // a space before the comma.
+                  aria-label={
+                    item.badge !== undefined && item.badge !== null
+                      ? `${item.label}, ${item.badge.label}`
+                      : undefined
+                  }
                   onClick={() => setOpen(false)}
                 >
                   <span className="sections-label">{item.label}</span>
                   {item.badge !== undefined && item.badge !== null ? (
-                    <>
-                      <span className="nav-badge" aria-hidden="true">
-                        {item.badge.text}
-                      </span>
-                      <span className="visually-hidden">, {item.badge.label}</span>
-                    </>
+                    <span className="nav-badge" aria-hidden="true">
+                      {item.badge.text}
+                    </span>
                   ) : null}
                 </Link>
               </li>
