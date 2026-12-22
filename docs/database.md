@@ -28,7 +28,7 @@ The tables fall into four blocks; the diagram shows each block in its own colour
 * **Accounts and sessions** (green): `facilitators`, `game_sessions`, `session_stage_limits`, `teams`,
   `participants`.
 * **Game state** (yellow): `cards`, `card_work`, `game_events`, `game_event_teams` (which team
-  an event hit and on which day of that team, 0017), `team_retrospectives` (0020), `survey_responses`, `ai_drafts`,
+  an event hit and on which day of that team, 0017), `team_retrospectives` (0020), `refused_actions` (0021), `survey_responses`, `ai_drafts`,
   and for LegoScrum (0014) `backlog_items` (the product backlog of a session) and `sprint_items`
   (an item a team planned in a sprint, with the review result). A LegoScrum session is a
   `game_sessions` row with `sprint_count` set; it uses no cards, stages or events. The velocity
@@ -120,7 +120,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   LegoScrum since 0014) and, since 0016, a new version row for every template edit, so this check
   rests on the API alone.
 
-## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017, 0018, 0019 and 0020)
+## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017, 0018, 0019, 0020 and 0021)
 
 | Object | What it does |
 | --- | --- |
@@ -131,10 +131,11 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | `bump_backlog_session_version()`, `bump_sprint_session_version()` + triggers `backlog_items_session_version`, `sprint_items_session_version` (0014) | Set `game_sessions.state_version` when a LegoScrum backlog item or a sprint item is inserted, changed or deleted (the sprint item finds its session through its team), so a page that polls the session's version sees the change. 0014 also adds `teams_capacity_version` and 0015 `teams_board_url_version`, both on `set_state_version()`. |
 | `guard_card_list()` + triggers `scenario_cards_guard`, `scenario_card_work_guard` (0017) | `app_write` may UPDATE and DELETE card list rows (0017 grant) only on the private copy of a session that is still in the lobby; anything else, a shared template version above all, is refused (`restrict_violation`). A row never moves to another scenario. The schema owner, `app_admin` (migrations, data repairs) and a cascade from a deleted card or session (a nested trigger) pass. INSERT stays as in 0016: a card the facilitator writes during the game is an INSERT into the private copy. |
 | `bump_card_list_version()` + triggers `scenario_cards_session_version`, `scenario_card_work_session_version` (0017) | A new, changed or deleted card or work row of a private copy gives the owning session a new `state_version`, so the facilitator's page reloads the card list. |
-| triggers `teams_play_version`, `cards_new_team_version`, `game_event_teams_team_version` (0017) | Give the team a new `state_version` when its day, finished state, captain or round start changes, when a card is added to its board (a card the facilitator writes during the game), and when an event hits it. A captain vote changes `participants`, which already gives the session a new version. |
+| triggers `teams_play_version`, `cards_new_team_version`, `game_event_teams_team_version` (0017) | Give the team a new `state_version` when its day, finished state, captain or round start changes, when a card is added to its board (a card the facilitator writes during the game), and when an event hits it. A captain vote gives the team a new version (`participants_vote_team_version`, 0021; before, it gave the session one, and every player of every team reloaded). |
 | trigger `ai_drafts_feedback_team_version` (0018) | Gives the team a new `state_version` (`bump_team_version()`) when a retrospective feedback of the team is approved, edited or not: on INSERT or on UPDATE OF `status`, `content`, only WHEN `kind = 'retro_feedback'`, `status = 'approved'` and `team_id` is set. The players' page polls the team's version and shows the published feedback within 1-2 s; a new draft, a rejection or an event proposal changes nothing they see. |
 | `bump_survey_version()` + trigger `survey_responses_version` (0018) | A stored survey answer (INSERT or UPDATE) gives the player's team a new `state_version`, or the session's own number when the player has no team yet, so the player's page and the facilitator's survey results reload. |
 | `notify_live_change()` + triggers `teams_live_notify`, `game_sessions_live_notify` (0019) | AFTER UPDATE FOR EACH ROW, WHEN `OLD.state_version IS DISTINCT FROM NEW.state_version`: `pg_notify('agilesim_live', …)` with `{"scope": "team", "id": <team>, "session_id": <session>}` or `{"scope": "session", "id": <session>, "session_id": <session>}`. PostgreSQL delivers a notification only at commit (nothing for a rolled-back change) and once per transaction for identical payloads, so a request that moves several cards sends one. A plain AFTER UPDATE, not `UPDATE OF state_version`: a column list sees only the SET list of the statement, and most numbers are set by the BEFORE triggers on `set_state_version()` (a new day, a captain, a pause, any session update). Every bump is an UPDATE of `teams` or `game_sessions` (a new team or participant bumps its session), so no INSERT trigger is needed. One `LISTEN agilesim_live` connection per API process (`backend/agilesim/live/`) passes the change to the open event streams `GET /sessions/{id}/live` (Server-Sent Events); the browser then checks its version as before. |
+| `notify_live_change()` as DEFERRED constraint triggers (0021) | The notification also carries `version`, the `state_version` at the commit, so a page knows what changed without asking for the version. Deferred to the commit, a request that bumps a team several times sends one notification. |
 | trigger `team_retrospectives_team_version` (0020) | Gives the team a new `state_version` (`bump_team_version()`) when its retrospective starts or ends, so the team's boards lock or open and the facilitator is told at once. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
@@ -166,7 +167,7 @@ or running game, `pre`) and once after it (`post`) through `POST /participants/m
 | Role | Login | Rights |
 | --- | --- | --- |
 | `app_read` | no | SELECT on all tables and views, except the personal columns: `facilitators.email`, `facilitators.password_hash`, `facilitators.display_name`, `participants.display_name`, `participants.token_hash` (column-level grants). Sees names and e-mails only masked, through `facilitators_masked` and `participants_masked`. |
-| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`), and UPDATE and DELETE on `scenario_cards` and `scenario_card_work`, limited by the trigger `guard_card_list()` to the private card list of a session in the lobby (0017); INSERT and UPDATE of `day` only on `game_event_teams` (0017); INSERT and UPDATE of `ended_at` only on `team_retrospectives` (0020). |
+| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`), and UPDATE and DELETE on `scenario_cards` and `scenario_card_work`, limited by the trigger `guard_card_list()` to the private card list of a session in the lobby (0017); INSERT and UPDATE of `day` only on `game_event_teams` (0017); INSERT and UPDATE of `ended_at` only on `team_retrospectives` (0020); INSERT only on `refused_actions` (0021). |
 | `app_admin` | no | All privileges on the schema's tables and views, plus CREATE in the schema: catalogue changes and maintenance. |
 | `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md#setting-it-up-once), step "Limited database role"), and until then the API uses the database owner. |
 | migration role (`POSTGRES_USER`) | yes | Runs the migrations only (`AGILESIM_MIGRATION_DATABASE_URL`) and owns the objects they create. In the Docker setup this is the bootstrap superuser of the official PostgreSQL image; the API never uses it. |
@@ -205,6 +206,8 @@ and for removing a participant:
 | `ix_teams_captain_id`, `ix_participants_captain_vote_id` | Removing a participant: the `SET NULL` of the captain and of the votes for them (0017) |
 | `ix_game_event_teams_team_id_day` | The events that hit a team on its day: dice rules, refactoring (0017) |
 | `uq_team_retrospectives_open` (partial, `ended_at IS NULL`) | One open retrospective per team, and the check "is the team in one now" on every roll, spend and move (0020) |
+| `ix_refused_actions_team_id` | The refused actions of a session's teams, CSV export (0021) |
+| `ix_refused_actions_participant_id`, `ix_refused_actions_card_id` | Removing a participant (`SET NULL`) or a card (cascade) (0021) |
 | `ix_game_events_session_id_day` | The event of the current day |
 | `ix_scenario_events_scenario_id_day` | Event cards of a scenario by day |
 | `ix_ai_drafts_session_id_kind` | Pending drafts of a session |
@@ -241,6 +244,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0018` | Game timer and published feedback (UI round of 13 December): `game_sessions.timer_minutes` (the length of the timer of the whole game, CHECK 1 to 240; set in the lobby it starts with the game); `ai_drafts.team_day` (the team's day when a draft was made, CHECK 0 to 30; earlier drafts keep NULL); version triggers `ai_drafts_feedback_team_version` (an approved team feedback) and `survey_responses_version` with `bump_survey_version()` (a stored survey answer) |
 | `0019` | Live notifications (live stress test of 13 December: polling reached team mates after 6.8 s p50): `notify_live_change()` and the triggers `teams_live_notify`, `game_sessions_live_notify`, which announce every committed `state_version` change on the channel `agilesim_live` for the event streams of the API |
 | `0020` | Team retrospectives (supervisor's feedback of 22 December, US-22, UC-01 step 8a): `team_retrospectives` with a partial unique index (one open per team), `game_sessions.retro_after_day` and `retro_minutes`, trigger `team_retrospectives_team_version`. Existing sessions keep `retro_after_day` NULL, so a running game does not stop unexpectedly |
+| `0021` | Refused actions (UC-02 step 4a, K4): `refused_actions`, INSERT and SELECT only. Live notifications carry the new version and are sent once per commit; a captain vote bumps the team instead of the session, so it no longer reloads every page of the class |
 
 ```bash
 cd backend
@@ -556,6 +560,22 @@ A team an event hits, and the team's day when it hit (0017). Rows are only added
 | `team_id` | uuid | PK part; composite FK to `teams (id, session_id)`, cascade |
 | `session_id` | uuid | NN, makes both composite keys check the same session |
 | `day` | smallint | CHECK `>= 1`: the team's day when the event hit it; the dice rules of an own event (`skip_roll`, `roll_modifier`) and the refactoring of the technical-debt event hold on that day of that team. NULL: the event still waits. Indexed with `team_id` |
+
+### `refused_actions`
+One row for every roll, spend, move, refactoring or closed day of a player that the rules refused (UC-02 step 4a, 0021), for the debrief ("which rule stopped us most?") and as evidence for K4. Nothing else changes when an action is refused, and `card_movements` stays a log of real moves. The application may only INSERT and SELECT. Export: `GET /sessions/{id}/refused.csv`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | bigint | PK, identity |
+| `team_id` | uuid | NN, FK `teams`, cascade; indexed |
+| `participant_id` | uuid | FK `participants`, set null; indexed. NULL after the player was deleted. Refusals of the facilitator are not logged |
+| `card_id` | uuid | FK `cards`, cascade; indexed. NULL for a roll and for closing a day |
+| `day` | smallint | NN, `>= 0`; the team's day |
+| `action` | varchar(9) | NN, CHECK `roll`, `spend`, `move`, `refactor`, `close_day` |
+| `target` | varchar(32) | What the action aimed at, e.g. the stage of the die or the column of the move |
+| `code` | varchar(32) | NN, the error code of the API (`rule_violation`, `conflict`) |
+| `reason` | varchar(500) | NN, the message the player read |
+| `occurred_at` | timestamptz | NN, default now |
 
 ### `survey_responses`
 The confidence survey before and after the game (US-25; written by `POST /participants/me/survey`).

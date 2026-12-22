@@ -6,7 +6,7 @@ import { api } from "../services/api";
 import { ApiError } from "../services/http";
 import { backlogItem, scrumState, scrumTeam } from "../testing/scrumFixtures";
 import type { GameSession } from "../types/api";
-import { ScrumSessionView, startProblems } from "./ScrumSessionView";
+import { ScrumSessionView, startProblems, teamSizeHints } from "./ScrumSessionView";
 
 vi.mock("../services/api", () => ({
   api: {
@@ -47,6 +47,23 @@ function renderView(onSessionChanged = vi.fn(), path = "/sessions/s1") {
   );
   return onSessionChanged;
 }
+
+describe("teamSizeHints", () => {
+  it("names the teams outside the 4 to 6 players of the scenario (US-26)", () => {
+    const state = scrumState({
+      teams: [
+        scrumTeam({ team_name: "Builders", members: 5 }),
+        scrumTeam({ team_name: "Solo", members: 1 }),
+        scrumTeam({ team_name: "Crowd", members: 7 }),
+      ],
+    });
+
+    expect(teamSizeHints(state)).toEqual([
+      "Solo has 1 player; the scenario asks for 4 to 6.",
+      "Crowd has 7 players; the scenario asks for 4 to 6.",
+    ]);
+  });
+});
 
 describe("ScrumSessionView", () => {
   beforeEach(() => {

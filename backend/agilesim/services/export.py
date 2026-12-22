@@ -53,6 +53,17 @@ CSV_HEADER = (
     "manual",
     "comment",
 )
+REFUSED_HEADER = (
+    "team",
+    "day",
+    "time_utc",
+    "by",
+    "action",
+    "card",
+    "target",
+    "code",
+    "reason",
+)
 FACILITATOR = "facilitator"
 SYSTEM = "system"
 
@@ -167,6 +178,28 @@ def movements_csv(movements: list[dict[str, Any]]) -> str:
     return buffer.getvalue()
 
 
+def refusals_csv(refusals: list[dict[str, Any]]) -> str:
+    """The refused actions (UC-02 4a): what the rules stopped, and why."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(REFUSED_HEADER)
+    for refusal in refusals:
+        number = refusal["card_number"]
+        row = [
+            refusal["team_name"],
+            refusal["day"],
+            refusal["occurred_at"].astimezone(UTC).isoformat(timespec="seconds"),
+            refusal["participant_name"] or "",
+            refusal["action"].value,
+            card_label(number) if number is not None else "",
+            refusal["target"] or "",
+            refusal["code"],
+            refusal["reason"],
+        ]
+        writer.writerow([csv_safe(cell) for cell in row])
+    return buffer.getvalue()
+
+
 class ExportService:
     def __init__(self, session: Session) -> None:
         self._games = SessionRepository(session)
@@ -196,6 +229,11 @@ class ExportService:
     def csv(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> tuple[str, str]:
         game = self._owned_game(session_id, facilitator_id)
         return f"{file_stem(game)}.csv", movements_csv(self._repo.movements_for_session(game.id))
+
+    def refusals(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> tuple[str, str]:
+        game = self._owned_game(session_id, facilitator_id)
+        rows = self._repo.refusals_for_session(game.id)
+        return f"{file_stem(game, 'refused')}.csv", refusals_csv(rows)
 
 
 def file_stem(game: GameSession, suffix: str = "log") -> str:

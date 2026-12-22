@@ -193,6 +193,19 @@ def export_csv(
     return _download("\ufeff" + content, "text/csv; charset=utf-8", filename)
 
 
+@router.get(
+    "/sessions/{session_id}/refused.csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}}},
+)
+def export_refusals(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: ExportServiceDep
+) -> Response:
+    """One row per action of a player that the rules refused, with the reason (UC-02 4a, K4)."""
+    filename, content = service.refusals(session_id, facilitator.id)
+    return _download("\ufeff" + content, "text/csv; charset=utf-8", filename)
+
+
 @router.get("/teams/{team_id}/flow")
 def get_flow(
     team_id: uuid.UUID, caller: CurrentPrincipal, service: GameServiceDep

@@ -8,6 +8,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from agilesim.config import get_settings
 
+# At most this many requests use the database at the same time; the others wait for a slot
+# (agilesim.api.deps.database_slot) before they take a worker thread or a connection.
+REQUEST_SLOTS = 10
+# Connections beyond the request slots: the event streams look their player up outside a request
+# slot, and the readiness check needs one too.
+SPARE_CONNECTIONS = 5
+
 
 def normalize_url(url: str) -> str:
     """Accept ``postgresql://`` and ``postgres://`` URLs and select the psycopg 3 driver."""
@@ -30,7 +37,12 @@ def libpq_url(url: str) -> str:
 
 
 def make_engine(url: str) -> Engine:
-    return create_engine(normalize_url(url), pool_pre_ping=True)
+    return create_engine(
+        normalize_url(url),
+        pool_pre_ping=True,
+        pool_size=REQUEST_SLOTS,
+        max_overflow=SPARE_CONNECTIONS,
+    )
 
 
 @lru_cache

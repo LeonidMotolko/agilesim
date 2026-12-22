@@ -18,6 +18,7 @@ import { TeamRetro } from "../components/TeamRetro";
 import { useToast } from "../components/Toasts";
 import {
   HELP_MIN_POINTS,
+  LIVE_DATA_POLL_MS,
   POLL_MS,
   SAFETY_POLL_MS,
   SPEND_MAX,
@@ -44,6 +45,7 @@ import type {
   WorkStage,
 } from "../types/api";
 import { describeError, newRequestId } from "../utils/errors";
+import { hasTeamPart, sessionPart, teamPart, versionAfterChange } from "../utils/versions";
 import { ScrumPlay } from "./ScrumPlay";
 
 export function PlayPage() {
@@ -248,6 +250,15 @@ export function lockReason(board: Board): string | null {
     return "Game paused";
   }
   return inRetro(board) ? "Your team is in its retrospective" : null;
+}
+
+/** The settings of the session that a board shows: a change of one loads the board again. */
+function boardSettings(
+  source: Pick<GameSession, "paused" | "wip_limits_enabled" | "total_days"> | null,
+): string {
+  return source === null
+    ? ""
+    : `${source.paused}|${source.wip_limits_enabled}|${source.total_days}`;
 }
 
 function inRetro(board: Board): boolean {
@@ -736,17 +747,46 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   // Live updates (US-04): the server pushes the changes of the team and the session over one
   // stream and the team's small version is checked at once (every second while the stream is
   // down); the data is fetched again only when the version changed.
-  const live = useVersion(loadVersion, VERSION_POLL_MS, { stream: openLive });
-  const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: live.version };
-  const board = useAsync(loadBoard, refresh);
-  const events = useAsync(loadEvents, refresh);
-  const session = useAsync(loadSession, refresh);
-  const feedback = useAsync(loadFeedback, refresh);
-  const teams = useAsync(loadTeams, refresh);
-  const survey = useAsync(loadSurvey, refresh);
+  const live = useVersion(loadVersion, VERSION_POLL_MS, {
+    stream: openLive,
+    afterChange: versionAfterChange,
+  });
+  const section = useSection(PLAYER_SECTIONS, "board");
+  // Each part of the page follows only what it depends on (22 December): a move of the team loads
+  // the board alone, and a change of the session (an event for another team, the WIP limits)
+  // loads the session and the events, not the boards of every player.
+  const pollMs = live.live === "live" ? LIVE_DATA_POLL_MS : SAFETY_POLL_MS;
+  const ofSession = sessionPart(live.version);
+  const ofTeam = teamPart(live.version);
+  const session = useAsync(loadSession, { pollMs, refreshKey: ofSession });
+  const events = useAsync(loadEvents, { pollMs, refreshKey: ofSession });
+  const settings = session.data;
+  const board = useAsync(loadBoard, {
+    pollMs,
+    refreshKey: `${ofTeam ?? ""}|${boardSettings(settings)}`,
+    isCurrent: (loaded) =>
+      hasTeamPart(loaded.version, ofTeam) &&
+      (settings === null || boardSettings(settings) === boardSettings(loaded)),
+  });
+  const feedback = useAsync(loadFeedback, {
+    pollMs,
+    refreshKey: String(board.data?.feedback_count ?? live.version),
+  });
+  // Every vote shows in the Team section; elsewhere only a new captain matters.
+  const teams = useAsync(loadTeams, {
+    pollMs,
+    refreshKey:
+      section === "team"
+        ? `team|${live.version ?? ""}`
+        : `${ofSession ?? ""}|${board.data?.captain_id ?? ""}`,
+  });
+  // The open question changes with the game, and with the player's own answer in Survey.
+  const survey = useAsync(loadSurvey, {
+    pollMs,
+    refreshKey: section === "survey" ? `survey|${live.version ?? ""}` : ofSession,
+  });
   const action = useAction((caught) => notify(describeError(caught), "error"));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const section = useSection(PLAYER_SECTIONS, "board");
 
   // New feedback (feedback of 13 December): a badge on "Feedback" until the player opens it,
   // and a toast when one arrives while the page is open.
@@ -907,7 +947,15 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
         total={data.total_days}
         note={data.wip_limits_enabled ? "WIP limits on" : undefined}
       />
-      {finished ? null : <GameTimer secondsLeft={data.timer_seconds_left} paused={data.paused} />}
+      {finished ? null : (
+        // The timer belongs to the session, which is loaded again when it is set.
+        <GameTimer
+          secondsLeft={
+            session.data === null ? data.timer_seconds_left : session.data.timer_seconds_left
+          }
+          paused={data.paused}
+        />
+      )}
       {/* The global status stays in view on every section (and is read out when it changes). */}
       <div className="status-bar-alerts" aria-live="polite">
         {data.paused && !finished ? (

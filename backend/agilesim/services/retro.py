@@ -98,6 +98,9 @@ class RetroService:
         retro = self._retros.open_for_team(team.id)
         return self.out(retro, team.name) if retro is not None else None
 
+    def running_teams(self, session_id: uuid.UUID) -> set[uuid.UUID]:
+        return self._retros.open_teams(session_id)
+
     def running(self, team_id: uuid.UUID) -> bool:
         return self._retros.open_for_team(team_id) is not None
 

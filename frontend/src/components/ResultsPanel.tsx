@@ -96,6 +96,16 @@ export function LogExport({ sessionId }: { sessionId: string }) {
         >
           CSV (every move)
         </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={exporting.busy}
+          onClick={() =>
+            void exporting.run(async () => saveFile(await api.exportRefused(sessionId)))
+          }
+        >
+          CSV (refused actions)
+        </button>
       </div>
       <ErrorBanner error={exporting.error} />
     </>

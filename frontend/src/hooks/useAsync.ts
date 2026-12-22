@@ -12,7 +12,7 @@ export interface AsyncState<T> {
   reload: () => Promise<void>;
 }
 
-interface Options {
+interface Options<T> {
   /** Reload quietly (no loading state) every this many milliseconds. */
   pollMs?: number;
   /**
@@ -20,6 +20,11 @@ interface Options {
    * US-04, US-21). A change while a request is running reloads once that request is done.
    */
   refreshKey?: string | null;
+  /**
+   * Whether the loaded data already show the current `refreshKey`: the reload is then skipped
+   * (several changes in a row need one load, and the answer may be newer than the event).
+   */
+  isCurrent?: (data: T) => boolean;
 }
 
 /**
@@ -32,7 +37,7 @@ interface Options {
  */
 export function useAsync<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  options: Options = {},
+  options: Options<T> = {},
 ): AsyncState<T> {
   const { pollMs, refreshKey } = options;
   const [data, setData] = useState<T | null>(null);
@@ -42,6 +47,9 @@ export function useAsync<T>(
   const silent = useRef(false);
   const inFlight = useRef(false);
   const pending = useRef(false);
+  const latest = useRef<T | null>(null);
+  const isCurrent = useRef(options.isCurrent);
+  isCurrent.current = options.isCurrent;
   const waiters = useRef<(() => void)[]>([]);
 
   const settle = useCallback(() => {
@@ -70,7 +78,10 @@ export function useAsync<T>(
       inFlight.current = false;
       setLoading(false);
       settle();
-      if (pending.current) {
+      const upToDate = latest.current !== null && isCurrent.current?.(latest.current) === true;
+      if (pending.current && upToDate) {
+        pending.current = false;
+      } else if (pending.current) {
         pending.current = false;
         silent.current = true;
         setTick((value) => value + 1);
@@ -79,6 +90,7 @@ export function useAsync<T>(
     load(controller.signal)
       .then((result) => {
         if (!controller.signal.aborted) {
+          latest.current = result;
           setData(result);
           setError(null);
           finish();
@@ -119,6 +131,13 @@ export function useAsync<T>(
       return;
     }
     lastKey.current = refreshKey;
+    if (
+      !inFlight.current &&
+      latest.current !== null &&
+      isCurrent.current?.(latest.current) === true
+    ) {
+      return;
+    }
     refresh();
   }, [refreshKey, refresh]);
 

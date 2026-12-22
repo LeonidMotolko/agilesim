@@ -32,6 +32,7 @@ class LiveChange:
     scope: str
     id: uuid.UUID
     session_id: uuid.UUID
+    version: int | None = None  # the new state_version (0021)
 
     @classmethod
     def from_payload(cls, payload: str) -> Self | None:
@@ -41,7 +42,13 @@ class LiveChange:
             scope = data["scope"]
             if scope not in SCOPES:
                 return None
-            return cls(scope, uuid.UUID(str(data["id"])), uuid.UUID(str(data["session_id"])))
+            version = data.get("version")
+            return cls(
+                scope,
+                uuid.UUID(str(data["id"])),
+                uuid.UUID(str(data["session_id"])),
+                int(version) if version is not None else None,
+            )
         except (ValueError, KeyError, TypeError):
             return None
 

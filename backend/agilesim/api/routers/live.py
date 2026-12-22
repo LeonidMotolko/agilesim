@@ -1,7 +1,7 @@
 """Live updates: one event stream per page instead of a version poll every second.
 
-The stream only says *that* something changed (a team or the session); the page then checks its
-version (``/sessions/{id}/version`` or ``/teams/{id}/version``) and reloads as before. See
+The stream only says *that* something changed (a team or the session) and its new version; the
+page then reloads what depends on it. See
 ``agilesim.live`` for the way from the database to the stream.
 """
 

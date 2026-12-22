@@ -42,6 +42,19 @@ export function startProblems(state: ScrumState): string[] {
   return problems;
 }
 
+/**
+ * Teams outside the 4 to 6 players of the scenario (US-26). A hint, not a stop: a class does not
+ * always divide well, and the facilitator decides.
+ */
+export function teamSizeHints(state: ScrumState): string[] {
+  return state.teams
+    .filter((team) => team.members !== undefined && (team.members < 4 || team.members > 6))
+    .map((team) => {
+      const count = team.members === 1 ? "1 player" : `${team.members} players`;
+      return `${team.team_name} has ${count}; the scenario asks for 4 to 6.`;
+    });
+}
+
 /** The sections of the facilitator's LegoScrum page (the sidebar of 13 December). */
 export const SCRUM_SECTIONS = ["overview", "teams", "sprint", "backlog", "participants"] as const;
 export type ScrumSection = (typeof SCRUM_SECTIONS)[number];
@@ -104,6 +117,7 @@ export function ScrumSessionView({
   const finished = state.status === "finished";
   const sprint = state.current_sprint ?? 1;
   const problems = lobby ? startProblems(state) : [];
+  const sizeHints = teamSizeHints(state);
   const teams: Team[] = state.teams.map((team) => ({
     id: team.team_id,
     session_id: game.id,
@@ -204,6 +218,16 @@ export function ScrumSessionView({
                 <li key={problem}>{problem}</li>
               ))}
             </ul>
+          ) : null}
+          {lobby && sizeHints.length > 0 ? (
+            <div className="banner banner-warning">
+              <p>Check the size of the teams before you start:</p>
+              <ul>
+                {sizeHints.map((hint) => (
+                  <li key={hint}>{hint}</li>
+                ))}
+              </ul>
+            </div>
           ) : null}
           {finished ? (
             <p className="card-meta">

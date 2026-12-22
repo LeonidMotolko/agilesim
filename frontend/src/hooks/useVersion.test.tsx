@@ -5,6 +5,7 @@ import { LIVE_STALL_MS } from "../constants";
 import { setAuth } from "../services/authStorage";
 import { ApiError, openStream } from "../services/http";
 import type { Version } from "../types/api";
+import { versionAfterChange } from "../utils/versions";
 import { useVersion } from "./useVersion";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -119,6 +120,32 @@ describe("useVersion with the live stream", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     setAuth(null);
+  });
+
+  it("takes the version from the event itself, without asking the server", async () => {
+    const server = serverStream();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamResponse(server.body)));
+    const load = vi
+      .fn<(signal: AbortSignal) => Promise<Version>>()
+      .mockResolvedValue({ version: "3.7" });
+    const { result } = renderHook(() =>
+      useVersion(load, 1000, { stream: openLive, afterChange: versionAfterChange }),
+    );
+    await settle();
+    server.send(READY);
+    await settle();
+    const asked = load.mock.calls.length;
+
+    server.send('event: change\ndata: {"scope": "team", "id": "t1", "version": 9}\n\n');
+    await settle();
+
+    expect(result.current.version).toBe("3.9");
+    expect(load).toHaveBeenCalledTimes(asked);
+    // An older answer never takes the page back.
+    server.send(CHANGE);
+    await settle();
+    expect(load).toHaveBeenCalledTimes(asked + 1);
+    expect(result.current.version).toBe("3.9");
   });
 
   it("checks at once when the stream is ready, then only every 15 s while it is connected", async () => {

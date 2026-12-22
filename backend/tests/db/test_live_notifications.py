@@ -62,7 +62,13 @@ def committed_team(engine: Engine) -> Iterator[tuple[uuid.UUID, uuid.UUID]]:
             )
 
 
-def announced(database_url: str, action: Callable[[], None]) -> list[dict[str, str]]:
+def version_of(engine: Engine, table: str, row_id: uuid.UUID) -> int:
+    with engine.connect() as connection:
+        query = sa.text(f"SELECT state_version FROM {table} WHERE id = :id")  # noqa: S608
+        return int(connection.scalar(query, {"id": row_id}))
+
+
+def announced(database_url: str, action: Callable[[], None]) -> list[dict[str, object]]:
     """The notifications on ``agilesim_live`` while ``action`` runs (collected for 1 s)."""
     with psycopg.connect(libpq_url(database_url), autocommit=True) as listener:
         listener.execute("LISTEN agilesim_live")
@@ -81,12 +87,25 @@ def run(engine: Engine, *statements: str, **params: object) -> Callable[[], None
     return action
 
 
-def team_note(session_id: uuid.UUID, team_id: uuid.UUID) -> dict[str, str]:
-    return {"scope": "team", "id": str(team_id), "session_id": str(session_id)}
+def team_note(engine: Engine, session_id: uuid.UUID, team_id: uuid.UUID) -> dict[str, object]:
+    """The note says the version the row has after the commit (0021)."""
+    version = version_of(engine, "teams", team_id)
+    return {
+        "scope": "team",
+        "id": str(team_id),
+        "session_id": str(session_id),
+        "version": version,
+    }
 
 
-def session_note(session_id: uuid.UUID) -> dict[str, str]:
-    return {"scope": "session", "id": str(session_id), "session_id": str(session_id)}
+def session_note(engine: Engine, session_id: uuid.UUID) -> dict[str, object]:
+    version = version_of(engine, "game_sessions", session_id)
+    return {
+        "scope": "session",
+        "id": str(session_id),
+        "session_id": str(session_id),
+        "version": version,
+    }
 
 
 def test_closing_a_team_day_sends_a_team_notification_once_per_transaction(
@@ -105,7 +124,7 @@ def test_closing_a_team_day_sends_a_team_notification_once_per_transaction(
         ),
     )
 
-    assert notes == [team_note(session_id, team_id)]
+    assert notes == [team_note(engine, session_id, team_id)]
 
 
 def test_pausing_a_session_sends_a_session_notification(
@@ -119,7 +138,7 @@ def test_pausing_a_session_sends_a_session_notification(
         run(engine, "UPDATE game_sessions SET paused_at = now() WHERE id = :id", id=session_id),
     )
 
-    assert notes == [session_note(session_id)]
+    assert notes == [session_note(engine, session_id)]
 
 
 def test_a_board_change_sends_a_team_notification(
@@ -137,7 +156,32 @@ def test_a_board_change_sends_a_team_notification(
         ),
     )
 
-    assert notes == [team_note(session_id, team_id)]
+    assert notes == [team_note(engine, session_id, team_id)]
+
+
+def test_a_captain_vote_is_announced_to_the_team_only(
+    engine: Engine, database_url: str, committed_team: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """Before 0021 one vote made the players of every team load their pages again."""
+    session_id, team_id = committed_team
+    run(
+        engine,
+        "INSERT INTO participants (session_id, team_id, display_name, token_hash, "
+        "consent_given_at) VALUES (:session, :team, 'Anna', repeat('a', 64), now())",
+        session=session_id,
+        team=team_id,
+    )()
+
+    notes = announced(
+        database_url,
+        run(
+            engine,
+            "UPDATE participants SET captain_vote_id = id WHERE team_id = :team",
+            team=team_id,
+        ),
+    )
+
+    assert notes == [team_note(engine, session_id, team_id)]
 
 
 def test_a_new_team_is_announced_by_its_session(
@@ -150,7 +194,7 @@ def test_a_new_team_is_announced_by_its_session(
         run(engine, "INSERT INTO teams (session_id, name) VALUES (:id, 'Beta')", id=session_id),
     )
 
-    assert notes == [session_note(session_id)]
+    assert notes == [session_note(engine, session_id)]
 
 
 def test_a_rolled_back_change_announces_nothing(
@@ -201,4 +245,7 @@ def test_the_listener_hands_a_committed_change_to_the_streams_of_its_session(
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-    assert asyncio.run(scenario()) == LiveChange("team", team_id, session_id)
+    received = asyncio.run(scenario())
+
+    version = version_of(engine, "teams", team_id)
+    assert received == LiveChange("team", team_id, session_id, version)

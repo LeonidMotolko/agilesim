@@ -67,6 +67,7 @@ class VelocityOut(BaseModel):
 class ScrumTeamOut(BaseModel):
     team_id: uuid.UUID
     team_name: str
+    members: int = Field(default=0, description="Players in the team (4 to 6 in the scenario)")
     capacity: int | None
     board_url: str | None = Field(
         default=None,

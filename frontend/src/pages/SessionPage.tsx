@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
+import { CardTimes } from "../components/CardTimes";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { DashboardPanel } from "../components/DashboardPanel";
 import { DayStrip } from "../components/DayStrip";
@@ -43,6 +44,7 @@ import { useVersion, type LiveStatus } from "../hooks/useVersion";
 import { api } from "../services/api";
 import type { GameEvent, GameSession, Participant } from "../types/api";
 import { validateDays } from "../utils/validation";
+import { sessionPart } from "../utils/versions";
 import { ScrumSessionView } from "./ScrumSessionView";
 
 export function SessionPage() {
@@ -64,7 +66,10 @@ export function SessionPage() {
   // is down); the panels fetch their data again only when it changes.
   const live = useVersion(loadVersion, VERSION_POLL_MS, { stream: openLive });
   const version = live.version;
-  const session = useAsync(loadSession, { pollMs: SAFETY_POLL_MS, refreshKey: version });
+  const session = useAsync(loadSession, {
+    pollMs: SAFETY_POLL_MS,
+    refreshKey: sessionPart(version),
+  });
 
   const game = session.data;
   if (game === null) {
@@ -325,12 +330,25 @@ function KanbanSession({
   );
   const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
   const teams = useAsync(loadTeams, refresh);
-  const retros = useAsync(loadRetros, refresh);
-  const step = useAsync(loadStep, refresh);
-  const events = useAsync(loadEvents, refresh);
-  const participants = useAsync(loadParticipants, refresh);
-  const action = useAction();
+  // Retrospectives start and end; the plays in between do not change them.
+  const retros = useAsync(loadRetros, {
+    pollMs: SAFETY_POLL_MS,
+    refreshKey: `${sessionPart(version) ?? ""}|${(teams.data ?? [])
+      .map((team) => `${team.current_day}${team.in_retro === true ? "r" : ""}`)
+      .join(",")}`,
+  });
+  // The step guide stands on the Overview only, and it is the dearest read of the page.
   const section = useSection(FACILITATOR_SECTIONS, "overview");
+  const guided = section === "overview";
+  const step = useAsync(loadStep, {
+    pollMs: guided ? SAFETY_POLL_MS : undefined,
+    refreshKey: guided ? version : null,
+  });
+  // Events and participants change with the session, not with every roll of a team.
+  const ofSession = { pollMs: SAFETY_POLL_MS, refreshKey: sessionPart(version) };
+  const events = useAsync(loadEvents, ofSession);
+  const participants = useAsync(loadParticipants, ofSession);
+  const action = useAction();
   // Counts the approvals on this page, so the published history reloads at once.
   const [published, setPublished] = useState(0);
 
@@ -585,6 +603,7 @@ function KanbanSession({
           <>
             <ResultsPanel sessionId={game.id} version={version} />
             <RoundsPanel sessionId={game.id} version={version} />
+            <CardTimes teams={teamList} version={version} />
           </>
         )
       ) : null}

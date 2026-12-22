@@ -152,15 +152,16 @@ class StepService:
             layout = build_layout(self._repo, game)
             days = GameService(self._session)
             retros = RetroService(self._session)
+            in_retro = retros.running_teams(game.id)
             for team in teams:
-                status = days.close_status(team, game, layout)
+                status = days.close_status(team, game, layout, in_retro=team.id in in_retro)
                 progress.append(
                     TeamProgress(
                         team.name,
                         team.current_day,
                         team.finished_at is not None,
                         status.allowed,
-                        in_retro=retros.running(team.id),
+                        in_retro=team.id in in_retro,
                     )
                 )
         else:

@@ -30,6 +30,12 @@ export const SAFETY_POLL_MS = 15000;
  * version is asked for only this often, as a safety net; without the stream it is VERSION_POLL_MS.
  */
 export const LIVE_VERSION_POLL_MS = SAFETY_POLL_MS;
+/**
+ * While the stream is connected the version check above already finds a change that got lost, so
+ * the data themselves are loaded again only once a minute. (Every 15 s, 36 players loading six
+ * things each took most of the free server for nothing.)
+ */
+export const LIVE_DATA_POLL_MS = 60000;
 /** The waits before the live stream is opened again after it failed: 1, 2, 5, 10, then 30 s. */
 export const LIVE_RECONNECT_MS = [1000, 2000, 5000, 10000, 30000] as const;
 /**

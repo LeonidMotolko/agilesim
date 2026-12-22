@@ -580,7 +580,12 @@ describe("PlayPage with today's rules", () => {
   beforeEach(() => {
     vi.mocked(api.getSession)
       .mockReset()
-      .mockResolvedValue({ id: "s1", kind: "kanban", status: "running" } as GameSession);
+      .mockResolvedValue({
+        id: "s1",
+        kind: "kanban",
+        status: "running",
+        timer_seconds_left: null,
+      } as GameSession);
     vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
     vi.mocked(api.board)
       .mockReset()
@@ -1018,7 +1023,12 @@ describe("PlayPage of the captain", () => {
   beforeEach(() => {
     vi.mocked(api.getSession)
       .mockReset()
-      .mockResolvedValue({ id: "s1", kind: "kanban", status: "running" } as GameSession);
+      .mockResolvedValue({
+        id: "s1",
+        kind: "kanban",
+        status: "running",
+        timer_seconds_left: null,
+      } as GameSession);
     vi.mocked(api.teamVersion).mockReset().mockResolvedValue({ version: "1.1" });
     vi.mocked(api.board)
       .mockReset()
@@ -1102,6 +1112,56 @@ describe("PlayPage of the captain", () => {
     expect(screen.getByRole("button", { name: "Roll the Testing die" })).toBeDisabled();
   });
 
+  it("loads only the board again when the team's part of the version changes", async () => {
+    vi.mocked(api.board).mockResolvedValue(boardWith({ version: "1.1", feedback_count: 0 }));
+    renderPlay();
+    await screen.findByText("Day 3 of 8");
+    const others = [api.getSession, api.listEvents, api.teamFeedback, api.mySurvey, api.listTeams];
+    // Everything is loaded once more when the first version is known.
+    await waitFor(() => {
+      for (const call of others) {
+        expect(vi.mocked(call).mock.calls.length).toBeGreaterThan(1);
+      }
+    });
+    const before = others.map((call) => vi.mocked(call).mock.calls.length);
+    const boards = vi.mocked(api.board).mock.calls.length;
+
+    vi.mocked(api.board).mockResolvedValue(
+      boardWith({ version: "1.2", feedback_count: 0, day: 4 }),
+    );
+    vi.mocked(api.teamVersion).mockResolvedValue({ version: "1.2" });
+
+    expect(await screen.findByText("Day 4 of 8", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(vi.mocked(api.board).mock.calls.length).toBe(boards + 1);
+    expect(others.map((call) => vi.mocked(call).mock.calls.length)).toEqual(before);
+  });
+
+  it("leaves the board alone when only the session changes", async () => {
+    vi.mocked(api.board).mockResolvedValue(boardWith({ version: "1.1" }));
+    vi.mocked(api.getSession).mockResolvedValue({
+      id: "s1",
+      kind: "kanban",
+      status: "running",
+      timer_seconds_left: null,
+      paused: false,
+      wip_limits_enabled: false,
+      total_days: 8,
+    } as GameSession);
+    renderPlay();
+    await screen.findByText("Day 3 of 8");
+    await waitFor(() => expect(api.listEvents).toHaveBeenCalled());
+    const boards = vi.mocked(api.board).mock.calls.length;
+    const events = vi.mocked(api.listEvents).mock.calls.length;
+
+    vi.mocked(api.teamVersion).mockResolvedValue({ version: "2.1" });
+
+    await waitFor(
+      () => expect(vi.mocked(api.listEvents).mock.calls.length).toBeGreaterThan(events),
+      { timeout: 4000 },
+    );
+    expect(vi.mocked(api.board).mock.calls.length).toBe(boards);
+  });
+
   it("votes with the player's choice and marks a card that entered today", async () => {
     renderPlay("/play?view=team");
 
@@ -1138,6 +1198,12 @@ describe("PlayPage of the captain", () => {
     vi.mocked(api.board).mockResolvedValue(
       boardWith({ timer_seconds_left: 3725, captain_id: "p1", captain_name: "Anna" }),
     );
+    vi.mocked(api.getSession).mockResolvedValue({
+      id: "s1",
+      kind: "kanban",
+      status: "running",
+      timer_seconds_left: 3725,
+    } as GameSession);
     renderPlay("/play?view=help");
 
     expect(await screen.findByRole("heading", { name: "How to play" })).toBeInTheDocument();

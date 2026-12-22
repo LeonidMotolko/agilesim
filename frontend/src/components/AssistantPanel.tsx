@@ -296,7 +296,10 @@ function Retro({
       <Problem error={action.error} />
       {draft !== null && form !== null ? (
         <article className="assistant-result">
-          <p className="card-meta">{draft.team_name}</p>
+          <p className="card-meta">
+            {draft.team_name}
+            {editable ? <span className="chip">Not published</span> : null}
+          </p>
           {draft.source === "template" ? (
             <p className="banner" role="status">
               <strong>Template text</strong> filled from the game data

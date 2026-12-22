@@ -18,7 +18,11 @@ from agilesim.core.constants import ROLE_FACILITATOR
 from agilesim.core.errors import ConflictError, ForbiddenError, NotFoundError, RuleViolationError
 from agilesim.db.enums import SessionStatus, SprintItemStatus, SprintPhase
 from agilesim.db.models import BacklogItem, GameSession, Participant, SprintItem, Team
-from agilesim.repositories.sessions import SessionRepository, TeamRepository
+from agilesim.repositories.sessions import (
+    ParticipantRepository,
+    SessionRepository,
+    TeamRepository,
+)
 from agilesim.schemas.scrum import (
     BacklogItemCreate,
     BacklogItemOut,
@@ -67,6 +71,7 @@ class ScrumService:
         self._session = session
         self._games = SessionRepository(session)
         self._teams = TeamRepository(session)
+        self._participants = ParticipantRepository(session)
 
     # ------------------------------------------------------------------ access
 
@@ -153,6 +158,7 @@ class ScrumService:
                     sprint=chosen.sprint if chosen else None,
                 )
             )
+        members = self._participants.members_by_team(game.id)
         team_out = []
         for team in teams:
             rows = [row for row in planned if row.team_id == team.id]
@@ -176,6 +182,7 @@ class ScrumService:
                 ScrumTeamOut(
                     team_id=team.id,
                     team_name=team.name,
+                    members=len(members.get(team.id, [])),
                     capacity=team.capacity,
                     board_url=team.board_url,
                     items=[self._sprint_item_out(row, by_id[row.item_id]) for row in current_rows],

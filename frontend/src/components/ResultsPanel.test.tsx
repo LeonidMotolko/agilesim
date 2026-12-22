@@ -1,11 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
 import type { TeamResult } from "../types/api";
-import { ResultsPanel } from "./ResultsPanel";
+import { LogExport, ResultsPanel } from "./ResultsPanel";
 
-vi.mock("../services/api", () => ({ api: { results: vi.fn(), exportLog: vi.fn() } }));
+vi.mock("../services/api", () => ({
+  api: { results: vi.fn(), exportLog: vi.fn(), exportRefused: vi.fn() },
+}));
+vi.mock("../services/http", async (original) => ({
+  ...(await original<typeof import("../services/http")>()),
+  saveFile: vi.fn(),
+}));
 
 function result(overrides: Partial<TeamResult> = {}): TeamResult {
   return {
@@ -56,5 +62,16 @@ describe("ResultsPanel", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "still open after the last day for Comets",
     );
+  });
+});
+
+describe("LogExport", () => {
+  it("downloads the actions the rules refused (UC-02 4a)", async () => {
+    vi.mocked(api.exportRefused).mockResolvedValue({ blob: new Blob(["a"]), filename: "r.csv" });
+    render(<LogExport sessionId="s1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "CSV (refused actions)" }));
+
+    await waitFor(() => expect(api.exportRefused).toHaveBeenCalledWith("s1"));
   });
 });

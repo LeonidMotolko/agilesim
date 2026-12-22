@@ -62,7 +62,9 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   net; when it drops, the page falls back to a check every second and reconnects. SSE replaces
   the WebSocket the BA planned (one-way push is all the game needs, and it passes the same
   proxies as plain HTTP). `backend/scripts/load_test.py` measures the delay with 36 users
-  against a deployment (p95 target 2 s).
+  and the facilitator against a deployment (p95 target 2 s).
+- **Refused actions.** Every roll, spend, move or closed day the rules refuse is logged with its
+  reason (migration 0021) and can be exported as CSV for the debrief.
 - **Confidence survey** before and after the game (US-25), with a CSV for the facilitator.
 - **Administration** (US-28) for the facilitators listed in `AGILESIM_ADMIN_EMAILS`: switch
   accounts off, delete a participant's data, delete finished sessions, and edit scenario templates

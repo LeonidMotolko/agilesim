@@ -2,10 +2,11 @@
 
 import uuid
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 from agilesim.db.enums import CardColumnState, StageKind
-from agilesim.db.models import Card, GameSession, ScenarioStage
+from agilesim.db.models import Card, GameEvent, GameSession, ScenarioCard, ScenarioStage, Team
 from agilesim.repositories.game import GameRepository
 from agilesim.rules.startup_flow import StageInfo
 
@@ -43,6 +44,43 @@ def build_layout(repo: GameRepository, game: GameSession) -> Layout:
     return Layout(
         by_id={s.id: s for s in stages}, by_code={s.code: s for s in stages}, limits=limits
     )
+
+
+class TeamToday:
+    """What a team's board shows about its day, each part read once and only when it is needed."""
+
+    def __init__(self, repo: GameRepository, team: Team) -> None:
+        self._repo = repo
+        self._team = team
+
+    @cached_property
+    def cards(self) -> list[tuple[Card, ScenarioCard]]:
+        return self._repo.cards_with_scenario(self._team.id)
+
+    @cached_property
+    def squares(self) -> dict[uuid.UUID, dict[uuid.UUID, int]]:
+        """Card id -> stage id -> work squares left."""
+        return self._repo.squares_left_by_card(self._team.id)
+
+    @cached_property
+    def entered(self) -> set[uuid.UUID]:
+        """The cards that entered their stage today."""
+        return self._repo.entered_on_day(self._team.id, self._team.current_day)
+
+    @cached_property
+    def rolls(self) -> dict[uuid.UUID, int]:
+        """Stage id -> the face of today's die."""
+        return self._repo.rolls_on_day(self._team.id, self._team.current_day)
+
+    @cached_property
+    def spent(self) -> dict[uuid.UUID, int]:
+        """Stage id -> the points of today's die already spent."""
+        return self._repo.points_spent_on_day(self._team.id, self._team.current_day)
+
+    @cached_property
+    def rules(self) -> list[GameEvent]:
+        """The applied events that change today's dice."""
+        return self._repo.day_rules(self._team.id, self._team.current_day)
 
 
 def log_move(

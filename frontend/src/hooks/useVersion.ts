@@ -5,6 +5,7 @@ import { ApiError } from "../services/http";
 import { readEvents, type SseEvent } from "../services/sse";
 import type { Version } from "../types/api";
 import { asApiError } from "../utils/errors";
+import { newerVersion } from "../utils/versions";
 
 /**
  * The live stream of a page: "off" without one, "connecting" until it first answers, "live"
@@ -33,6 +34,11 @@ export interface VersionOptions {
   stream?: OpenLiveStream | null;
   /** How often the version is still asked for while the stream is connected (safety net). */
   liveIntervalMs?: number;
+  /**
+   * The version after a "change" event, from the number the event carries, or null when it has to
+   * be asked for. Without it every event asks the server. Pass a function that never changes.
+   */
+  afterChange?: (current: string | null, data: string) => string | null;
 }
 
 /** The events after which the version is checked at once; any other event is ignored. */
@@ -81,6 +87,7 @@ export function useVersion(
   options: VersionOptions = {},
 ): VersionState {
   const stream = options.stream ?? null;
+  const afterChange = options.afterChange ?? null;
   const liveIntervalMs = options.liveIntervalMs ?? LIVE_VERSION_POLL_MS;
   const [state, setState] = useState<{ version: string | null; error: ApiError | null }>({
     version: null,
@@ -94,6 +101,16 @@ export function useVersion(
     }
     const controller = new AbortController();
     const { signal } = controller;
+    let known: string | null = null;
+    const learn = (version: string) => {
+      known = newerVersion(known, version);
+      const next = known;
+      setState((current) =>
+        current.version === next && current.error === null
+          ? current
+          : { version: next, error: null },
+      );
+    };
     let running = false;
     let again = false;
     const check = (urgent = false) => {
@@ -105,11 +122,7 @@ export function useVersion(
       load(signal)
         .then((result) => {
           if (!signal.aborted) {
-            setState((current) =>
-              current.version === result.version && current.error === null
-                ? current
-                : { version: result.version, error: null },
-            );
+            learn(result.version);
           }
         })
         .catch((caught: unknown) => {
@@ -169,7 +182,14 @@ export function useVersion(
             pollEvery(liveIntervalMs);
           }
           if (CHECK_EVENTS.has(event.type)) {
-            check(true);
+            // The event itself says the new version, which saves a request per page and change.
+            const next =
+              event.type === "change" ? (afterChange?.(known, event.data) ?? null) : null;
+            if (next !== null) {
+              learn(next);
+            } else {
+              check(true);
+            }
           }
         };
         try {
@@ -212,7 +232,7 @@ export function useVersion(
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [load, intervalMs, stream, liveIntervalMs]);
+  }, [load, intervalMs, stream, liveIntervalMs, afterChange]);
 
   const status: LiveStatus = load === null || stream === null ? "off" : live;
   // The same object until something changes, like the state it is made of.

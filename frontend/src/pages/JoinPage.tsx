@@ -138,6 +138,28 @@ export function JoinPage() {
             error={errors.display_name}
             onChange={(event) => setName(event.target.value)}
           />
+          <details className="privacy-notice">
+            <summary>What is stored about you</summary>
+            <ul>
+              <li>
+                The name you type here (a nickname is fine), your actions in the game, your answers
+                to the two survey questions, and when you agreed. No email and no password.
+              </li>
+              <li>
+                The players of your session and your facilitator see your name. The AI assistant
+                gets game data, not the names of players.
+              </li>
+              <li>
+                It is used to run and discuss the game and for the course research of this diploma
+                project (European Humanities University).
+              </li>
+              <li>Taking part is voluntary; without your consent you cannot join.</li>
+              <li>
+                To see your data or have them deleted, now or later, ask your facilitator, who
+                passes the request on to the author of AgileSim.
+              </li>
+            </ul>
+          </details>
           <label className="choice">
             <input
               type="checkbox"
@@ -147,12 +169,14 @@ export function JoinPage() {
             I agree that my game actions are recorded for the course research
           </label>
           {errors.consent ? <p className="field-error">{errors.consent}</p> : null}
-          <button type="submit" disabled={join.busy}>
-            Join
-          </button>
-          <button type="button" className="secondary" onClick={() => setTeams(null)}>
-            Use another code
-          </button>
+          <div className="form-actions">
+            <button type="submit" disabled={join.busy}>
+              Join
+            </button>
+            <button type="button" className="secondary" onClick={() => setTeams(null)}>
+              Use another code
+            </button>
+          </div>
           <ErrorBanner error={join.error} />
           {join.error !== null ? <ErrorFields error={join.error} /> : null}
         </form>

@@ -719,6 +719,12 @@ th {
   white-space: nowrap;
 }
 
+/* The name of a row is a header for screen readers, not a second table head. */
+tbody th {
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+}
+
 tbody tr {
   transition: background-color 0.12s;
 }
@@ -850,6 +856,13 @@ tbody tr:hover {
 
 .control-bar .day-strip {
   flex: 1 1 320px;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
 }
 
 .export-actions {

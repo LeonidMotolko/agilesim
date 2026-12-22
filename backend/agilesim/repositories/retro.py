@@ -31,6 +31,16 @@ class RetroRepository:
             )
         ).one_or_none()
 
+    def open_teams(self, session_id: uuid.UUID) -> set[uuid.UUID]:
+        """The teams of a session that are in a retrospective now."""
+        return set(
+            self._session.scalars(
+                sa.select(TeamRetrospective.team_id)
+                .join(Team, Team.id == TeamRetrospective.team_id)
+                .where(Team.session_id == session_id, TeamRetrospective.ended_at.is_(None))
+            )
+        )
+
     def list_for_session(self, session_id: uuid.UUID) -> list[tuple[TeamRetrospective, str]]:
         """The retrospectives of a session with the names of their teams: the newest of a team
         first, the teams in the order they were created."""

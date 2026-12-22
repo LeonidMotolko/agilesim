@@ -1,5 +1,7 @@
 """FastAPI application entry point: ``uvicorn agilesim.main:app``."""
 
+import asyncio
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -22,7 +24,7 @@ from agilesim.core.constants import API_PREFIX
 from agilesim.core.errors import register_error_handlers
 from agilesim.core.logging import configure_logging, install_request_logging
 from agilesim.core.security_headers import SecurityHeaders
-from agilesim.db.session import get_engine
+from agilesim.db.session import REQUEST_SLOTS, get_engine
 from agilesim.live.listener import live_lifespan
 
 
@@ -40,6 +42,8 @@ def create_app() -> FastAPI:
         debug=settings.app_env == ENV_DEVELOPMENT,
         lifespan=live_lifespan,
     )
+    # The gate of agilesim.api.deps.database_slot: one per application, shared by its requests.
+    app.state.database_slots = asyncio.Semaphore(REQUEST_SLOTS)
     install_request_logging(app)
     app.add_middleware(SecurityHeaders)
     register_error_handlers(app)
