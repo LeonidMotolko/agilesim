@@ -71,6 +71,11 @@ class CloseDayOut(BaseModel):
 
 class BoardOut(BaseModel):
     team_id: uuid.UUID
+    version: str = Field(
+        default="",
+        description="The version of the board as GET /teams/{id}/version gives it, read before the "
+        "data: a page that has it need not load the board again for that version",
+    )
     day: int = Field(description="The team's own day (0 in the lobby)")
     total_days: int = 8
     finished: bool = Field(default=False, description="The team has closed its last day")
@@ -87,6 +92,9 @@ class BoardOut(BaseModel):
         default=None,
         description="The retrospective the team is in now: until it ends the team cannot roll, "
         "spend, move or close the day",
+    )
+    feedback_count: int = Field(
+        default=0, description="Published feedbacks of the team: load them when it grows"
     )
     wip_limits_enabled: bool
     cards: list[CardOut]
@@ -290,6 +298,11 @@ class CardFlowOut(BaseModel):
     done_day: int | None
     lead_time_days: int | None
     cycle_time_days: int | None
+    elapsed_days: int | None = Field(
+        default=None,
+        description="The Cycle Time of the Kanban Guide (US-19): the days from the pull to Done, "
+        "waiting included, counted like the Lead Time",
+    )
 
 
 EventTitle = Annotated[

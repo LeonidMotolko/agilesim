@@ -90,7 +90,7 @@ Defined in `src/App.tsx`. All pages sit in `Layout` (top bar with navigation and
 | `/` | `HomePage` | public | Landing page with the two ways in: facilitator or player |
 | `/login` | `LoginPage` | public | Facilitator sign-in |
 | `/register` | `RegisterPage` | public | Create a facilitator account |
-| `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent |
+| `/join` | `JoinPage` | public | Player enters join code, picks a team, gives a display name and consent. "What is stored about you" lists the data, who sees them and how to have them deleted |
 | `/sessions` | `SessionsPage` | facilitator | List and create game sessions: "Game" chooses Startup Flow (Kanban, with "Days", 1 to 30, default 8, and its settings) or LegoScrum (Scrum, with the number of sprints, 1 to 5, default 3). The list shows "Day N of T" (N: the furthest team) or the sprint |
 | `/admin` | `AdminPage` | facilitator listed in `AGILESIM_ADMIN_EMAILS` | Accounts, all sessions, deletion of participant data and finished sessions, scenario templates (US-28) |
 | `/sessions/:sessionId` | `SessionPage` | facilitator | One section at a time from the sidebar (`?view=`, see [Session sections](#session-sections-feedback-of-13-december)): Overview (day strip, start, pause, WIP switch on any day, "Finish the game" after asking, step bar, the game timer's form), Teams (each team's day, captain, votes, "Set captain", "Back to vote", "Close day N" per team with `CloseDayCheck` before a forced close), Boards (live team boards), Dashboard, Events (library with "Trigger", own event, AI proposal, all with a team picker), Cards (the lobby's `CardsEditor` with "Generate with AI", "Add a card" during the game), Assistant (chat, retrospective drafts, the published feedback per team), Results (results and rounds), Participants (who joined, teams, the confidence survey), Settings ("Days of the game" in the lobby, the session's settings, the log exports). There is no session-wide "Close day" and no event lock any more. For a LegoScrum session (`kind` `scrum`) the page shows `ScrumSessionView` instead (see [LegoScrum](#legoscrum-phase-2)). |
@@ -138,6 +138,14 @@ free host serves about 17 requests per second, so 36 players polling every secon
   client) triggers a version check at once; the data follows through `refreshKey` as before. A
   check asked for while one runs is made again when it is done, since the running one may have
   read the version just before the change was committed.
+- A `change` event carries the new version of what changed (0021), so a player's page takes it
+  from the event (`afterChange`, `utils/versions.ts`) and asks nothing. Versions never go back:
+  an older answer that arrives late is ignored.
+- Each resource follows only its own part of the version `"session.team"`: the board follows the
+  team, the session and the events follow the session, the feedback follows the board's
+  `feedback_count`. A move therefore costs one board load per team mate; before 22 December it
+  cost seven requests per player. `useAsync` skips a reload when the loaded data already show
+  the change (`isCurrent`). The step guide is loaded only on the facilitator's Overview.
 - While the stream is connected the version is still asked for every 15 s
   (`LIVE_VERSION_POLL_MS`) as a safety net. It counts as connected only after its `ready` event,
   so a proxy that buffers the stream is noticed.
@@ -156,7 +164,7 @@ The BA architecture planned a WebSocket channel; Server-Sent Events are one-way 
 (the server tells, the client fetches), run over plain HTTP through the free host's proxy and
 the nginx `/api/` location, and fall back to the old polling by themselves. Requests are
 cancelled with `AbortController` when the page closes. `backend/scripts/load_test.py` measures
-the delay with 36 users against a deployment; there is no load test in CI.
+the delay with 36 users and the facilitator against a deployment; there is no load test in CI.
 
 ## API client
 
@@ -190,6 +198,7 @@ the delay with 36 users against a deployment; there is no load test in CI.
 | `rounds` | `GET /sessions/{id}/rounds`: Retrospective 1 and both rounds side by side (US-22) |
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
 | `startGame`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/wip-limits` (any day), `GET …/results` |
+| `exportRefused` | `GET /sessions/{id}/refused.csv`: the actions the rules refused, with the reason (UC-02 step 4a) |
 | `mySurvey`, `answerSurvey`, `surveyResults`, `exportSurvey` | `GET/POST /participants/me/survey`, `GET /sessions/{id}/survey`, `…/survey.csv` (US-25) |
 | `sessionRetros`, `startRetro`, `endRetro` | `GET /sessions/{id}/retrospectives` (every retrospective with its numbers), `POST /teams/{tid}/retrospective` (`minutes`), `POST /teams/{tid}/retrospective/end` |
 | `listEvents`, `eventLibrary`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events` (every event carries `effect_text`, `team_ids` and `team_days`), `GET …/events/library` (the scenario's event cards), `POST …/events` (`library_code`, or an own event: title, text, `effect`, `stage`, `amount`, `points`, `from_ai`; both with `team_ids`, default every team playing; applied at once), `…/events/{id}/apply`, `…/dismiss` (only for a waiting draft) |
@@ -369,7 +378,8 @@ place. LegoScrum pages use the same sidebar with their own sections and keep the
 | `SpendPanel` | Names the chosen card and what it needs from its own stage: "ID-104 needs 3 Development points; you have 5" (`spendNeed()`), in a live region, with an edge in the card's stage colour |
 | `CaptainPanel` | With `my_vote_id` set, the vote form gives way to "You voted for Anna." and "Change vote", which opens the form with the vote ticked (focus on it); "Keep my vote" or a saved vote closes it again and the focus returns to "Change vote" |
 | `FeedbackList` | `FeedbackBlocks`: one `<details>` per feedback, labelled "Feedback 2 · day 8 · 14:32" (`feedbackLabel()`: number, the team's day of the draft, the local time of the approval), newest first and open, older ones folded. The player's Feedback section (`FeedbackCard`) lists `GET /teams/{id}/feedback`; `FeedbackHistory` in the facilitator's Assistant section lists `GET /sessions/{id}/feedback` per team (teams without feedback are left out) and reloads after an approval on the page (`onFeedbackPublished`) |
-| `LogExport` | The XLSX and CSV downloads, now under Settings |
+| `LogExport` | The XLSX and CSV downloads and the CSV of the refused actions, now under Settings |
+| `CardTimes` | Results: Lead Time, Cycle Time and the elapsed time of the Kanban Guide for every card of one team (US-19) |
 
 ## LegoScrum (phase 2)
 

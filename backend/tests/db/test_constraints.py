@@ -21,6 +21,7 @@ from agilesim.db.models import (
     GameSession,
     Participant,
     PointSpend,
+    RefusedActionLog,
     Scenario,
     ScenarioCardWork,
     ScenarioEvent,
@@ -597,6 +598,9 @@ INVALID_STATEMENTS = [
     # Game timer and published feedback (0018)
     ("ck_game_sessions_timer_minutes_range", "UPDATE game_sessions SET timer_minutes = 241"),
     ("ck_ai_drafts_team_day_range", "UPDATE ai_drafts SET team_day = 31"),
+    # Refused actions (0021)
+    ("ck_refused_actions_day_non_negative", "UPDATE refused_actions SET day = -1"),
+    ("ck_refused_actions_action_valid", "UPDATE refused_actions SET action = 'x'"),
     # Team retrospectives (0020)
     ("ck_game_sessions_retro_after_day_range", "UPDATE game_sessions SET retro_after_day = 31"),
     ("ck_game_sessions_retro_minutes_range", "UPDATE game_sessions SET retro_minutes = 121"),
@@ -634,6 +638,7 @@ def one_row_of_each(db: Session) -> None:
             SessionStageLimit(session_id=team.session_id, stage_id=analysis.id, wip_limit=2),
             SurveyResponse(participant_id=participant.id, phase="pre", confidence=3),
             AiDraft(session_id=team.session_id, kind="event", prompt="p", content="c", model="m"),
+            RefusedActionLog(team_id=team.id, day=1, action="move", code="rule", reason="r"),
             TeamRetrospective(
                 team_id=team.id, number=1, first_day=1, after_day=4, minutes=15, automatic=True
             ),

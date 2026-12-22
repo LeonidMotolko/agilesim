@@ -1,13 +1,14 @@
 """Data access for the game state: cards, work squares, logs, WIP limits and metrics."""
 
 import uuid
-from typing import Any
+from typing import Any, NamedTuple
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from agilesim.db.enums import EventEffect, EventStatus, StageKind
+from agilesim.db.enums import AiDraftKind, AiDraftStatus, EventEffect, EventStatus, StageKind
 from agilesim.db.models import (
+    AiDraft,
     Card,
     CardMovement,
     CardWork,
@@ -15,7 +16,9 @@ from agilesim.db.models import (
     GameEvent,
     GameEventTeam,
     GameSession,
+    Participant,
     PointSpend,
+    RefusedActionLog,
     ScenarioCard,
     ScenarioCardWork,
     ScenarioEvent,
@@ -23,6 +26,14 @@ from agilesim.db.models import (
     SessionStageLimit,
     Team,
 )
+
+
+class BoardCard(NamedTuple):
+    """Where a card is, as the dashboard counts it."""
+
+    stage_id: uuid.UUID
+    is_blocked: bool
+    is_emergency: bool
 
 
 class GameRepository:
@@ -112,6 +123,31 @@ class GameRepository:
             sa.select(CardWork.stage_id, CardWork.squares_left).where(CardWork.card_id == card_id)
         )
         return dict(rows.tuples().all())
+
+    def squares_left_by_card(self, team_id: uuid.UUID) -> dict[uuid.UUID, dict[uuid.UUID, int]]:
+        """``squares_left`` of every card of a team at once (one query for a board)."""
+        rows = self._session.execute(
+            sa.select(CardWork.card_id, CardWork.stage_id, CardWork.squares_left)
+            .join(Card, Card.id == CardWork.card_id)
+            .where(Card.team_id == team_id)
+        )
+        squares: dict[uuid.UUID, dict[uuid.UUID, int]] = {}
+        for card_id, stage_id, left in rows:
+            squares.setdefault(card_id, {})[stage_id] = left
+        return squares
+
+    def cards_by_team(self, session_id: uuid.UUID) -> dict[uuid.UUID, list[BoardCard]]:
+        """Where every card of a session's teams is (one query for the dashboard)."""
+        rows = self._session.execute(
+            sa.select(Card.team_id, Card.stage_id, Card.is_blocked, ScenarioCard.is_emergency)
+            .join(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
+            .join(Team, Team.id == Card.team_id)
+            .where(Team.session_id == session_id)
+        )
+        teams: dict[uuid.UUID, list[BoardCard]] = {}
+        for team_id, stage_id, blocked, emergency in rows:
+            teams.setdefault(team_id, []).append(BoardCard(stage_id, blocked, emergency))
+        return teams
 
     def squares_total(self, scenario_card_id: uuid.UUID) -> dict[uuid.UUID, int]:
         """The work squares a card needs per stage, as its scenario card defines them."""
@@ -229,22 +265,23 @@ class GameRepository:
             sa.select(Team.id).where(Team.id == team_id).with_for_update(key_share=True)
         )
 
-    def rolled_stages(self, team_id: uuid.UUID, day: int) -> set[uuid.UUID]:
-        """The stages whose die the team rolled on its ``day``."""
-        return set(
-            self._session.scalars(
-                sa.select(DiceRoll.stage_id).where(DiceRoll.team_id == team_id, DiceRoll.day == day)
+    def rolls_on_day(self, team_id: uuid.UUID, day: int) -> dict[uuid.UUID, int]:
+        """The face of every die the team rolled on its ``day``, by stage."""
+        rows = self._session.execute(
+            sa.select(DiceRoll.stage_id, DiceRoll.value).where(
+                DiceRoll.team_id == team_id, DiceRoll.day == day
             )
         )
+        return {stage_id: value for stage_id, value in rows}  # noqa: C416 - Row, not tuple
 
-    def spent_on_day(self, team_id: uuid.UUID, day: int) -> bool:
-        """The team spent at least one point on its ``day`` (work, help or unblocking)."""
-        query = (
-            sa.select(PointSpend.id)
+    def points_spent_on_day(self, team_id: uuid.UUID, day: int) -> dict[uuid.UUID, int]:
+        """The points the team spent on its ``day`` (work, help, unblocking), by the die's stage."""
+        rows = self._session.execute(
+            sa.select(PointSpend.source_stage_id, sa.func.sum(PointSpend.points_spent))
             .where(PointSpend.team_id == team_id, PointSpend.day == day)
-            .limit(1)
+            .group_by(PointSpend.source_stage_id)
         )
-        return self._session.scalars(query).first() is not None
+        return {stage_id: int(points) for stage_id, points in rows}
 
     def add_roll(self, **fields: Any) -> DiceRoll:
         roll = DiceRoll(**fields)
@@ -363,10 +400,6 @@ class GameRepository:
             .where(ScenarioCard.is_emergency.is_(True), ScenarioStage.kind == StageKind.WORK)
         )
 
-    def open_emergency_card(self, team_id: uuid.UUID) -> bool:
-        query = self._open_emergency().where(Card.team_id == team_id).limit(1)
-        return self._session.scalars(query).first() is not None
-
     def emergency_cards(self, team_id: uuid.UUID) -> list[Card]:
         """The team's emergency cards that are on a work stage (not Done yet)."""
         query = (
@@ -396,6 +429,44 @@ class GameRepository:
             .where(Team.session_id == session_id)
         )
         return set(self._session.scalars(query))
+
+    def feedback_count(self, team_id: uuid.UUID) -> int:
+        """The approved retrospective feedbacks of a team (US-23)."""
+        query = sa.select(sa.func.count(AiDraft.id)).where(
+            AiDraft.team_id == team_id,
+            AiDraft.kind == AiDraftKind.RETRO_FEEDBACK,
+            AiDraft.status == AiDraftStatus.APPROVED,
+        )
+        return int(self._session.scalar(query) or 0)
+
+    # ------------------------------------------------------------------ refused actions (0021)
+
+    def add_refusal(self, **fields: Any) -> None:
+        self._session.add(RefusedActionLog(**fields))
+        self._session.flush()
+
+    def refusals_for_session(self, session_id: uuid.UUID) -> list[dict[str, Any]]:
+        """Every refused action of the session, oldest first, with names instead of ids."""
+        rows = self._session.execute(
+            sa.select(
+                Team.name.label("team_name"),
+                RefusedActionLog.day,
+                RefusedActionLog.occurred_at,
+                Participant.display_name.label("participant_name"),
+                RefusedActionLog.action,
+                ScenarioCard.number.label("card_number"),
+                RefusedActionLog.target,
+                RefusedActionLog.code,
+                RefusedActionLog.reason,
+            )
+            .join(Team, Team.id == RefusedActionLog.team_id)
+            .outerjoin(Participant, Participant.id == RefusedActionLog.participant_id)
+            .outerjoin(Card, Card.id == RefusedActionLog.card_id)
+            .outerjoin(ScenarioCard, ScenarioCard.id == Card.scenario_card_id)
+            .where(Team.session_id == session_id)
+            .order_by(RefusedActionLog.id)
+        )
+        return [dict(row._mapping) for row in rows]
 
     # ------------------------------------------------------------------ live updates
 

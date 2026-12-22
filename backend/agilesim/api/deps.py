@@ -1,13 +1,13 @@
 """FastAPI dependencies: database session, services and the authenticated caller."""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -36,7 +36,31 @@ bearer_scheme = HTTPBearer(
     auto_error=False, description="Access token from /v1/auth/login or /v1/join"
 )
 
-DbSession = Annotated[Session, Depends(get_session)]
+
+async def database_slot(request: Request) -> AsyncGenerator[None]:
+    """Waits until the request may use the database.
+
+    The endpoints are synchronous: each step of a request (the session, the endpoint, the
+    clean-up) borrows one of 40 worker threads, while its connection stays taken in between.
+    Without this gate, a class whose 36 pages reload at once filled all the threads with requests
+    waiting for a connection, and the requests that held the connections found no thread to
+    finish in: the server stood still until the pool gave up after 30 s. Waiting here costs
+    neither a thread nor a connection.
+    """
+    async with request.app.state.database_slots:
+        yield
+
+
+async def get_request_session(
+    _slot: Annotated[None, Depends(database_slot)],
+    session: Annotated[Session, Depends(get_session)],
+) -> Session:
+    """The session of the request, opened after its slot is free and closed before it is given
+    back (dependencies end in the reverse order)."""
+    return session
+
+
+DbSession = Annotated[Session, Depends(get_request_session)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 
 SessionOpener = Callable[[], AbstractContextManager[Session]]

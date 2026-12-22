@@ -193,3 +193,21 @@ def test_revision_0020_can_be_undone(engine: Engine, database_url: str) -> None:
 
     assert "team_retrospectives" in sa.inspect(engine).get_table_names()
     assert {"retro_after_day", "retro_minutes"} <= set(columns(engine, "game_sessions"))
+
+
+def test_revision_0021_can_be_undone(engine: Engine, database_url: str) -> None:
+    deferred = sa.text(
+        "SELECT tgname FROM pg_trigger WHERE tgdeferrable AND tgname LIKE '%_live_notify'"
+    )
+
+    migrate.downgrade("0020", url=database_url)
+
+    assert "refused_actions" not in sa.inspect(engine).get_table_names()
+    with engine.connect() as connection:
+        assert connection.scalars(deferred).all() == []
+
+    migrate.upgrade("head", url=database_url)
+
+    assert "refused_actions" in sa.inspect(engine).get_table_names()
+    with engine.connect() as connection:
+        assert len(connection.scalars(deferred).all()) == 2

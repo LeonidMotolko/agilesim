@@ -6,15 +6,17 @@ team's day too, past those conditions with ``force``. A card that entered a stag
 for the team's next day before it takes that stage's points or moves on (one step a day).
 """
 
+import logging
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from agilesim.core.constants import (
@@ -31,6 +33,7 @@ from agilesim.core.constants import (
 )
 from agilesim.core.errors import (
     ConflictError,
+    DomainError,
     ForbiddenError,
     NotFoundError,
     RuleViolationError,
@@ -38,6 +41,7 @@ from agilesim.core.errors import (
 from agilesim.db.enums import (
     CardColumnState,
     EventEffect,
+    RefusedAction,
     SessionStatus,
     StageKind,
 )
@@ -81,12 +85,15 @@ from agilesim.schemas.game import (
     VersionOut,
     WipCounter,
 )
-from agilesim.services.board import Layout, build_layout, log_move
+from agilesim.services.board import Layout, TeamToday, build_layout, log_move
 from agilesim.services.events import event_params
 from agilesim.services.retro import RETRO_RUNNING, RetroService, roi
 from agilesim.services.teams import captaincy, refresh_captain
 
+logger = logging.getLogger(__name__)
+
 RollDie = Callable[[], int]
+REASON_MAX = 500  # refused_actions.reason
 
 
 def default_roll_die() -> int:
@@ -223,6 +230,12 @@ class GameService:
         return game
 
     def close_day(
+        self, team_id: uuid.UUID, caller_id: uuid.UUID, role: str, body: NextDayRequest
+    ) -> BoardOut:
+        with self._refusals_logged(team_id, caller_id, RefusedAction.CLOSE_DAY):
+            return self._close_day(team_id, caller_id, role, body)
+
+    def _close_day(
         self, team_id: uuid.UUID, caller_id: uuid.UUID, role: str, body: NextDayRequest
     ) -> BoardOut:
         """Close the team's day (the captain, or the facilitator); after its last day the team
@@ -421,26 +434,36 @@ class GameService:
     def board(self, team_id: uuid.UUID, caller_id: uuid.UUID, role: str) -> BoardOut:
         team, game = self._team_and_game(team_id)
         self._authorize_view(team, game, caller_id, role)
+        # Before the data: a change that commits meanwhile makes the version too old, never too
+        # new, and the page then simply loads the board again.
+        version = f"{game.state_version}.{team.state_version}"
         layout = self._layout(game)
-        day = team.current_day
-        entered = self._repo.entered_on_day(team.id, day)
+        today = TeamToday(self._repo, team)
         totals = self._repo.squares_totals(game.scenario_id)
         cards = [
             self._card_out(
-                card, scenario_card, layout, entered_today=card.id in entered, totals=totals
+                card,
+                scenario_card,
+                layout,
+                entered_today=card.id in today.entered,
+                totals=totals,
+                squares=today.squares.get(card.id, {}),
             )
-            for card, scenario_card in self._repo.cards_with_scenario(team.id)
+            for card, scenario_card in today.cards
         ]
         wip = [
             WipCounter(
                 stage=stage.code,
-                count=self._repo.count_in_stage(team.id, stage.id),
+                count=sum(
+                    1
+                    for card, scenario_card in today.cards
+                    if card.stage_id == stage.id and not scenario_card.is_emergency
+                ),
                 limit=layout.limits.get(stage.id),
             )
             for stage in layout.work_stages()
         ]
-        rules = self._repo.day_rules(team.id, day)
-        dice = self._dice_today(team, game, layout, rules)
+        retro = self._retros.current(team)
         members = self._participants.members(team.id)
         captain = captaincy(team, members).captain
         # The calling player's own captain vote: the vote form hides once it is set.
@@ -449,26 +472,33 @@ class GameService:
             me = next((member for member in members if member.id == caller_id), None)
         return BoardOut(
             team_id=team.id,
-            day=day,
+            version=version,
+            day=team.current_day,
             total_days=game.total_days,
             finished=team.finished_at is not None,
             captain_id=captain.id if captain else None,
             captain_name=captain.display_name if captain else None,
             is_captain=role == ROLE_PARTICIPANT and captain is not None and captain.id == caller_id,
             my_vote_id=me.captain_vote_id if me is not None else None,
-            close_day=self.close_status(team, game, layout, rules),
-            retro=self._retros.current(team),
+            close_day=self.close_status(
+                team, game, layout, today=today, in_retro=retro is not None
+            ),
+            retro=retro,
+            feedback_count=self._repo.feedback_count(team.id),
             wip_limits_enabled=game.wip_limits_enabled,
             cards=cards,
             wip=wip,
-            dice=dice,
+            dice=self._dice_today(team, game, layout, today),
             timer_seconds_left=game.timer_seconds_left,
             paused=game.paused,
             refactoring_available=self._can_refactor(team, game),
             refactored_on_day=team.refactored_on_day,
-            emergency_open=self._repo.open_emergency_card(team.id),
-            rules_today=_rule_texts(rules),
-            no_roll_stages=_no_roll_stages(rules),
+            emergency_open=any(
+                scenario_card.is_emergency and layout.by_id[card.stage_id].kind is StageKind.WORK
+                for card, scenario_card in today.cards
+            ),
+            rules_today=_rule_texts(today.rules),
+            no_roll_stages=_no_roll_stages(today.rules),
         )
 
     def close_status(
@@ -476,7 +506,9 @@ class GameService:
         team: Team,
         game: GameSession,
         layout: Layout,
-        rules: list[GameEvent] | None = None,
+        *,
+        today: TeamToday | None = None,
+        in_retro: bool | None = None,
     ) -> CloseDayOut:
         """Whether the team's day can close now, and what is missing, as the players read it:
         every die of the day rolled (a stage whose roll an event forbids today is exempt) and
@@ -488,45 +520,36 @@ class GameService:
             return CloseDayOut(allowed=False, reasons=["Your team has finished the game."])
         if game.paused:
             return CloseDayOut(allowed=False, reasons=["The game is paused."])
-        if self._retros.running(team.id):
+        if self._retros.running(team.id) if in_retro is None else in_retro:
             return CloseDayOut(allowed=False, reasons=["Your team is in its retrospective."])
-        day = team.current_day
-        if rules is None:
-            rules = self._repo.day_rules(team.id, day)
-        skipped = set(_no_roll_stages(rules))
-        rolled = self._repo.rolled_stages(team.id, day)
-        missing = [
-            stage.name
-            for stage in layout.work_stages()
-            if stage.code not in skipped and stage.id not in rolled
-        ]
+        today = today or TeamToday(self._repo, team)
+        not_rolled = [stage for stage in layout.work_stages() if stage.id not in today.rolls]
+        skipped = _no_roll_stages(today.rules) if not_rolled else []
+        missing = [stage.name for stage in not_rolled if stage.code not in skipped]
         reasons: list[str] = []
         if missing:
             noun = "die" if len(missing) == 1 else "dice"
             reasons.append(f"Roll the {stage_list(missing)} {noun}.")
-        spent = self._repo.spent_on_day(team.id, day) or team.refactored_on_day == day
+        spent = bool(today.spent) or team.refactored_on_day == team.current_day
         # With dice still to roll the points of today are not known yet.
-        if not spent and (missing or self._can_spend(team, game, layout, rules)):
+        if not spent and (missing or self._can_spend(team, game, layout, today)):
             reasons.append("Spend at least one point.")
         return CloseDayOut(allowed=not reasons, reasons=reasons)
 
-    def _can_spend(
-        self, team: Team, game: GameSession, layout: Layout, rules: list[GameEvent]
-    ) -> bool:
+    def _can_spend(self, team: Team, game: GameSession, layout: Layout, today: TeamToday) -> bool:
         """Whether any card can take a point of today's dice.
 
         It cannot when every card in a work stage entered it today or has no work left there, or
         when the dice that could help give less than 2 points: such a day would otherwise never
         close without the facilitator."""
-        points = {die.stage: die.points_left for die in self._dice_today(team, game, layout, rules)}
+        points = {die.stage: die.points_left for die in self._dice_today(team, game, layout, today)}
         help_possible = max(points.values(), default=0) >= HELP_DIVISOR
-        entered = self._repo.entered_on_day(team.id, team.current_day)
         candidates: list[tuple[Card, ScenarioCard, ScenarioStage]] = []
-        for card, scenario_card in self._repo.cards_with_scenario(team.id):
+        for card, scenario_card in today.cards:
             stage = layout.by_id[card.stage_id]
-            if stage.kind is not StageKind.WORK or card.id in entered:
+            if stage.kind is not StageKind.WORK or card.id in today.entered:
                 continue
-            if card.is_blocked or self._repo.squares_left(card.id).get(stage.id):
+            if card.is_blocked or today.squares.get(card.id, {}).get(stage.id):
                 candidates.append((card, scenario_card, stage))
         # The critical bug takes every die while it can take points (US-13).
         emergencies = [item for item in candidates if item[1].is_emergency]
@@ -547,6 +570,10 @@ class GameService:
         )
 
     def refactor(self, team_id: uuid.UUID, caller_id: uuid.UUID) -> DiceOut:
+        with self._refusals_logged(team_id, caller_id, RefusedAction.REFACTOR):
+            return self._refactor(team_id, caller_id)
+
+    def _refactor(self, team_id: uuid.UUID, caller_id: uuid.UUID) -> DiceOut:
         """Spend the whole Development roll of today on refactoring (US-14, Q19).
 
         No card gets those points; every later Development roll of the team gives one point
@@ -623,13 +650,14 @@ class GameService:
         game = self._owned_game(session_id, facilitator_id)
         layout = self._layout(game)
         results = {row["team_id"]: row for row in self._repo.team_results(game.id)}
+        cards_by_team = self._repo.cards_by_team(game.id)
         teams = []
         for team in self._teams.list_for_session(game.id):
-            cards = [card for card, _ in self._repo.cards_with_scenario(team.id)]
+            cards = cards_by_team.get(team.id, [])
             columns = [
                 DashboardColumn(
                     stage=stage.code,
-                    count=self._repo.count_in_stage(team.id, stage.id),
+                    count=sum(1 for c in cards if c.stage_id == stage.id and not c.is_emergency),
                     limit=layout.limits.get(stage.id) if game.wip_limits_enabled else None,
                 )
                 for stage in layout.work_stages()
@@ -715,11 +743,18 @@ class GameService:
     def flow(self, team_id: uuid.UUID, caller_id: uuid.UUID, role: str) -> list[CardFlowOut]:
         team, game = self._team_and_game(team_id)
         self._authorize_view(team, game, caller_id, role)
-        return [CardFlowOut(**row) for row in self._repo.card_flow(team.id)]
+        return [
+            CardFlowOut(**row, elapsed_days=row["lead_time_days"])
+            for row in self._repo.card_flow(team.id)
+        ]
 
     # ------------------------------------------------------------------ players: dice
 
     def roll(self, team_id: uuid.UUID, caller_id: uuid.UUID, body: DiceRequest) -> DiceOut:
+        with self._refusals_logged(team_id, caller_id, RefusedAction.ROLL, target=body.stage):
+            return self._roll(team_id, caller_id, body)
+
+    def _roll(self, team_id: uuid.UUID, caller_id: uuid.UUID, body: DiceRequest) -> DiceOut:
         ctx = self._play_context(team_id, caller_id)
         stage = ctx.layout.by_code[body.stage]
         day = self._lock_team_day(ctx.team)
@@ -758,6 +793,16 @@ class GameService:
     # ------------------------------------------------------------------ players: points
 
     def spend(self, team_id: uuid.UUID, caller_id: uuid.UUID, body: SpendRequest) -> SpendOut:
+        with self._refusals_logged(
+            team_id,
+            caller_id,
+            RefusedAction.SPEND,
+            card_id=body.card_id,
+            target=body.source_stage,
+        ):
+            return self._spend(team_id, caller_id, body)
+
+    def _spend(self, team_id: uuid.UUID, caller_id: uuid.UUID, body: SpendRequest) -> SpendOut:
         ctx = self._play_context(team_id, caller_id)
         previous = self._repo.find_spend(ctx.team.id, body.request_id)
         if previous is not None:
@@ -860,6 +905,14 @@ class GameService:
     def move(
         self, team_id: uuid.UUID, card_id: uuid.UUID, caller_id: uuid.UUID, body: MoveRequest
     ) -> MoveOut:
+        with self._refusals_logged(
+            team_id, caller_id, RefusedAction.MOVE, card_id=card_id, target=body.to_stage
+        ):
+            return self._move(team_id, card_id, caller_id, body)
+
+    def _move(
+        self, team_id: uuid.UUID, card_id: uuid.UUID, caller_id: uuid.UUID, body: MoveRequest
+    ) -> MoveOut:
         ctx = self._play_context(team_id, caller_id)
         previous = self._repo.find_movement(ctx.team.id, body.request_id)
         if previous is not None:
@@ -917,6 +970,62 @@ class GameService:
             card=self._card_out(card, scenario_card, ctx.layout, entered_today=entered),
             replayed=False,
         )
+
+    # ------------------------------------------------------------------ refused actions (0021)
+
+    @contextmanager
+    def _refusals_logged(
+        self,
+        team_id: uuid.UUID,
+        caller_id: uuid.UUID,
+        action: RefusedAction,
+        *,
+        card_id: uuid.UUID | None = None,
+        target: str | None = None,
+    ) -> Generator[None]:
+        """Log an action of a player that the rules refuse, then let the refusal go on.
+
+        UC-02 step 4a: the board and the movement log stay as they were, and the refusal is
+        written with its reason to a log of its own (K4 in the pilot). A player of another team
+        (403) is not logged: it says nothing about this team's play."""
+        try:
+            yield
+        except (RuleViolationError, ConflictError) as refusal:
+            # Nothing of the refused action may be saved with the log row, and its locks go.
+            self._session.rollback()
+            try:
+                self._log_refusal(team_id, caller_id, action, card_id, target, refusal)
+            except SQLAlchemyError:
+                # The player still gets the reason; only the log row is lost.
+                self._session.rollback()
+                logger.warning("a refused action could not be logged", exc_info=True)
+            raise
+
+    def _log_refusal(
+        self,
+        team_id: uuid.UUID,
+        caller_id: uuid.UUID,
+        action: RefusedAction,
+        card_id: uuid.UUID | None,
+        target: str | None,
+        refusal: DomainError,
+    ) -> None:
+        team = self._teams.get(team_id)
+        player = self._participants.get(caller_id)
+        if team is None or player is None or player.team_id != team.id:
+            return
+        known = card_id is not None and self._repo.get_card(team.id, card_id) is not None
+        self._repo.add_refusal(
+            team_id=team.id,
+            participant_id=player.id,
+            card_id=card_id if known else None,
+            day=team.current_day,
+            action=action,
+            target=target,
+            code=refusal.code,
+            reason=refusal.message[:REASON_MAX],
+        )
+        self._session.commit()
 
     # ------------------------------------------------------------------ helpers
 
@@ -1018,9 +1127,11 @@ class GameService:
         *,
         entered_today: bool | None = None,
         totals: dict[uuid.UUID, dict[uuid.UUID, int]] | None = None,
+        squares: dict[uuid.UUID, int] | None = None,
     ) -> CardOut:
-        """``totals``: the work squares of the scenario's cards, read once for a whole board."""
-        squares = self._repo.squares_left(card.id)
+        """``totals`` and ``squares`` (left on this card): read once for a whole board."""
+        if squares is None:
+            squares = self._repo.squares_left(card.id)
         total = (totals or {}).get(scenario_card.id)
         if total is None:
             total = self._repo.squares_total(scenario_card.id)
@@ -1044,22 +1155,21 @@ class GameService:
         )
 
     def _dice_today(
-        self, team: Team, game: GameSession, layout: Layout, rules: list[GameEvent]
+        self, team: Team, game: GameSession, layout: Layout, today: TeamToday
     ) -> list[DiceOut]:
         dice: list[DiceOut] = []
         for stage in layout.work_stages():
-            roll = self._repo.get_roll(team.id, stage.id, team.current_day)
-            if roll is None:
+            value = today.rolls.get(stage.id)
+            if value is None:
                 continue
-            spent = self._repo.points_spent(team.id, stage.id, team.current_day)
-            points = self._points(team, game, stage.code, roll.day, roll.value, rules)
+            points = self._points(team, game, stage.code, team.current_day, value, today.rules)
             dice.append(
                 DiceOut(
                     stage=stage.code,
-                    day=roll.day,
-                    value=roll.value,
+                    day=team.current_day,
+                    value=value,
                     points=points,
-                    points_left=max(0, points - spent),
+                    points_left=max(0, points - today.spent.get(stage.id, 0)),
                 )
             )
         return dice

@@ -181,6 +181,9 @@ export const api = {
   /** The log of the session: XLSX with a sheet per team, or CSV with every move (US-18). */
   exportLog: (sessionId: string, kind: "xlsx" | "csv") =>
     download(`/sessions/${sessionId}/export.${kind}`, `agilesim-log.${kind}`),
+  /** The actions the rules refused, with the reason (UC-02 4a). */
+  exportRefused: (sessionId: string) =>
+    download(`/sessions/${sessionId}/refused.csv`, "agilesim-refused.csv"),
 
   /** US-25: the confidence question of the player before and after the game. */
   mySurvey: (signal?: AbortSignal) => get<MySurvey>("/participants/me/survey", signal),

@@ -132,7 +132,14 @@ class SessionService:
     def team_outs(self, session_id: uuid.UUID, viewer_id: uuid.UUID | None = None) -> list[TeamOut]:
         """The teams of a session with their day, captain and votes (and the calling player's
         own vote on the player's team)."""
-        return [self.team_out(team, viewer_id) for team in self.list_teams(session_id)]
+        members = self._participants.members_by_team(session_id)
+        in_retro = self._retros.open_teams(session_id)
+        return [
+            team_out(
+                team, members.get(team.id, []), viewer_id=viewer_id, in_retro=team.id in in_retro
+            )
+            for team in self.list_teams(session_id)
+        ]
 
     def team_out(self, team: Team, viewer_id: uuid.UUID | None = None) -> TeamOut:
         return self._out(team, self._participants.members(team.id), viewer_id)

@@ -17,6 +17,9 @@ erDiagram
     game_events ||--o{ game_event_teams : "hits"
     teams ||--o{ game_event_teams : "hit on its day"
     teams ||--o{ team_retrospectives : "looks back in"
+    teams ||--o{ refused_actions : "was refused"
+    participants |o--o{ refused_actions : "tried"
+    cards |o--o{ refused_actions : "about"
     participants |o--o{ teams : "captain of"
     participants |o--o{ participants : "votes for"
     game_sessions ||--o{ ai_drafts : "AI drafts"
@@ -186,6 +189,16 @@ erDiagram
         smallint day
         smallint value
     }
+    refused_actions {
+        bigint id PK
+        uuid team_id FK
+        uuid participant_id FK
+        uuid card_id FK
+        smallint day
+        varchar action
+        varchar code
+        varchar reason
+    }
     point_spends {
         bigint id PK
         uuid card_id FK
@@ -200,5 +213,5 @@ erDiagram
     classDef logs fill:#fee2e2,stroke:#b91c1c,color:#0f172a
     class scenarios,scenario_stages,scenario_cards,scenario_card_work,scenario_events catalogue
     class facilitators,game_sessions,session_stage_limits,teams,participants accounts
-    class cards,card_work,game_events,game_event_teams,survey_responses,ai_drafts,backlog_items,sprint_items state
-    class card_movements,dice_rolls,point_spends logs
+    class cards,card_work,game_events,game_event_teams,team_retrospectives,survey_responses,ai_drafts,backlog_items,sprint_items state
+    class card_movements,dice_rolls,point_spends,refused_actions logs

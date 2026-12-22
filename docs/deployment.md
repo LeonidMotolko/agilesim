@@ -121,11 +121,17 @@ A page learns about a change through one event stream, `GET /api/v1/sessions/{id
   stream (`frontend/nginx.conf`: `proxy_buffering off`, `gzip off`, `proxy_read_timeout 1h`).
   On Render the stream goes through Render's HTTPS proxy to uvicorn; the ping every 15 s keeps
   an idle stream open.
-* **Measuring it.** `backend/scripts/load_test.py` creates a session with 6 teams of 6 players,
-  opens a stream for each player (`--mode sse`, the default; `--mode poll` measures the old
-  polling) and prints p50, p95 and the maximum of the time until the team mates' version check
-  sees a change and until the `change` event arrives; it exits with 1 when the p95 is above
-  2 s. It creates real data, so run it against a test deployment or locally:
+* **Requests and connections.** At most 10 requests use the database at the same time
+  (`REQUEST_SLOTS` in `db/session.py`); the others wait in the event loop, which costs neither a
+  worker thread nor a connection. 5 more connections are kept for the event streams and the
+  readiness check. Without this gate a class whose pages reloaded together filled all 40 worker
+  threads with requests waiting for a connection, and the server stood still for 30 s.
+* **Measuring it.** `backend/scripts/load_test.py` creates a session with 6 teams of 6 players
+  that play at the same time, opens a stream for each page and loads what the pages load. It
+  prints p50, p95 and the maximum of the answer to an action, the new board at a team mate and
+  the new dashboard at the facilitator, and exits with 1 when one of the last two is above 2 s
+  (p95). `--think` sets the pause between two actions of a team. It creates real data, so run
+  it against a test deployment or locally:
 
   ```bash
   cd backend

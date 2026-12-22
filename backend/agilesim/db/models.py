@@ -44,6 +44,7 @@ from agilesim.db.enums import (
     EventStatus,
     LeadTimeConvention,
     ParticipantRole,
+    RefusedAction,
     ScenarioKind,
     SessionStatus,
     SprintItemStatus,
@@ -851,3 +852,30 @@ class SprintItem(Base):
     note: Mapped[str | None] = mapped_column(sa.Text())
     reviewed_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = created_at()
+
+
+class RefusedActionLog(Base):
+    """An action of a player the rules refused, with the reason they read (UC-02 4a; 0021)."""
+
+    __tablename__ = "refused_actions"
+    __table_args__ = (
+        sa.CheckConstraint("day >= 0", name="day_non_negative"),
+        enum_check("action", RefusedAction),
+        sa.Index("ix_refused_actions_team_id", "team_id"),
+        sa.Index("ix_refused_actions_participant_id", "participant_id"),
+        sa.Index("ix_refused_actions_card_id", "card_id"),
+    )
+
+    id: Mapped[int] = bigint_pk()
+    team_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("teams.id", ondelete="CASCADE"))
+    participant_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.ForeignKey("participants.id", ondelete="SET NULL")
+    )
+    card_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("cards.id", ondelete="CASCADE"))
+    day: Mapped[int] = mapped_column(sa.SmallInteger())
+    action: Mapped[RefusedAction] = mapped_column(enum_type(RefusedAction))
+    # The stage of the die, or the column the card was dropped on.
+    target: Mapped[str | None] = mapped_column(sa.String(32))
+    code: Mapped[str] = mapped_column(sa.String(32))
+    reason: Mapped[str] = mapped_column(sa.String(500))
+    occurred_at: Mapped[datetime] = created_at()

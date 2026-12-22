@@ -91,6 +91,16 @@ class SurveyPhase(StrEnum):
     POST = "post"
 
 
+class RefusedAction(StrEnum):
+    """What a player tried when the rules refused it (0021)."""
+
+    ROLL = "roll"
+    SPEND = "spend"
+    MOVE = "move"
+    REFACTOR = "refactor"
+    CLOSE_DAY = "close_day"
+
+
 class AiDraftKind(StrEnum):
     EVENT = "event"
     RETRO_FEEDBACK = "retro_feedback"

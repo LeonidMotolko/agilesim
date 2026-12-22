@@ -163,6 +163,18 @@ class ParticipantRepository:
             )
         )
 
+    def members_by_team(self, session_id: uuid.UUID) -> dict[uuid.UUID, list[Participant]]:
+        """``members`` of every team of a session at once."""
+        teams: dict[uuid.UUID, list[Participant]] = {}
+        for member in self._session.scalars(
+            sa.select(Participant)
+            .where(Participant.session_id == session_id, Participant.team_id.is_not(None))
+            .order_by(Participant.joined_at, Participant.id)
+        ):
+            if member.team_id is not None:
+                teams.setdefault(member.team_id, []).append(member)
+        return teams
+
     def list_for_session(self, session_id: uuid.UUID) -> list[Participant]:
         return list(
             self._session.scalars(

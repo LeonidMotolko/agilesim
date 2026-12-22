@@ -210,6 +210,10 @@ export interface CloseDay {
 
 export interface Board {
   team_id: string;
+  /** The version of the board, like GET /teams/{id}/version: this board shows at least it. */
+  version?: string;
+  /** Published feedbacks of the team: they are loaded again when it grows. */
+  feedback_count?: number;
   /** The team's own day. */
   day: number;
   /** Days of the game. */
@@ -331,6 +335,8 @@ export interface CardFlow {
   done_day: number | null;
   lead_time_days: number | null;
   cycle_time_days: number | null;
+  /** The Cycle Time of the Kanban Guide: from the pull to Done, waiting included (US-19). */
+  elapsed_days: number | null;
 }
 
 export type EventStatus = "proposed" | "confirmed" | "applied" | "dismissed";
@@ -735,6 +741,8 @@ export interface Velocity {
 export interface ScrumTeam {
   team_id: string;
   team_name: string;
+  /** Players in the team; the scenario asks for 4 to 6. */
+  members?: number;
   /** Items the team commits to in a sprint (US-29); null until the facilitator sets it. */
   capacity: number | null;
   /** The team's own whiteboard; null: the session's board_url is used. */

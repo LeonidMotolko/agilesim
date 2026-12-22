@@ -1,13 +1,13 @@
 """The event stream of one caller: what it may see of its session's changes, in SSE format.
 
     event: ready      data: {"session_id": "...", "retry_ms": 3000}   (first, once)
-    event: change     data: {"scope": "team" | "session", "id": "..."}
+    event: change     data: {"scope": "team" | "session", "id": "...", "version": 4711}
     event: resync     data: {}                                         (changes were lost)
     : ping                                                             (a comment, regularly)
 
-The data carry no game state: the browser answers every event with its usual version check and
-reloads exactly as it did when it polled, so the stream needs no access rules beyond who may
-see which team changed.
+The data carry no game state, only the new version number: the browser reloads what depends on
+the team or on the session, so the stream needs no access rules beyond who may see which team
+changed.
 """
 
 import asyncio
@@ -94,7 +94,10 @@ async def live_events(
             if isinstance(item, Resync):
                 yield RESYNC_EVENT
             elif await audience.sees(item):
-                yield sse_event("change", {"scope": item.scope, "id": str(item.id)})
+                data: dict[str, object] = {"scope": item.scope, "id": str(item.id)}
+                if item.version is not None:
+                    data["version"] = item.version
+                yield sse_event("change", data)
     except LeftSessionError:
         return
     finally:
