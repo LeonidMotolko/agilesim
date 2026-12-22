@@ -27,6 +27,10 @@ MIN_GAME_DAYS = 1
 MAX_GAME_DAYS = 30
 # The game timer: at most four hours, a long class (0018).
 MAX_TIMER_MINUTES = 240
+# The retrospective of a team (0020): after day 4 for 15 minutes in the scenario.
+RETRO_AFTER_DAY = 4
+RETRO_MINUTES = 15
+MAX_RETRO_MINUTES = 120
 FIRST_ROUND_LAST_DAY = 4  # days 1-4 are played without WIP limits in the classic schedule
 DAY_ONE_PULL = 5  # the five most valuable cards are pulled on day 1
 BLOCK_RELEASE_POINTS = 3  # full Development points that remove a BLOCKED marker

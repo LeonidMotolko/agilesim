@@ -28,6 +28,7 @@ import type {
   MySurvey,
   Participant,
   ParticipantAdmin,
+  Retro,
   RetroDraft,
   ScrumSettings,
   ScrumState,
@@ -79,9 +80,17 @@ export const api = {
   createSession: (name: string, settings: SessionSettings | ScrumSettings) =>
     post<GameSession>("/sessions", { name, ...settings }),
   getSession: (id: string, signal?: AbortSignal) => get<GameSession>(`/sessions/${id}`, signal),
-  /** The AI opt-in (US-23, any time) or the number of days (Startup Flow, lobby only). */
-  updateSettings: (sessionId: string, settings: { ai_free_text?: boolean; total_days?: number }) =>
-    request<GameSession>("PATCH", `/sessions/${sessionId}/settings`, { body: settings }),
+  /** The AI opt-in and the retrospective (any time) or the number of days (lobby only). */
+  updateSettings: (
+    sessionId: string,
+    settings: {
+      ai_free_text?: boolean;
+      total_days?: number;
+      /** null: retrospectives start only by hand. */
+      retro_after_day?: number | null;
+      retro_minutes?: number;
+    },
+  ) => request<GameSession>("PATCH", `/sessions/${sessionId}/settings`, { body: settings }),
   /** Changes with every change of the session or its boards: poll it, reload on change. */
   sessionVersion: (sessionId: string, signal?: AbortSignal) =>
     get<Version>(`/sessions/${sessionId}/version`, signal),
@@ -162,6 +171,13 @@ export const api = {
   openHelp: (sessionId: string) => post<{ help_opened: number }>(`/sessions/${sessionId}/help`),
   rounds: (sessionId: string, signal?: AbortSignal) =>
     get<GameRound[]>(`/sessions/${sessionId}/rounds`, signal),
+  /** Every retrospective of the session with its numbers, the newest of each team first. */
+  sessionRetros: (sessionId: string, signal?: AbortSignal) =>
+    get<Retro[]>(`/sessions/${sessionId}/retrospectives`, signal),
+  /** Stops one team for its retrospective now; the other teams play on. */
+  startRetro: (teamId: string, minutes: number) =>
+    post<Retro>(`/teams/${teamId}/retrospective`, { minutes }),
+  endRetro: (teamId: string) => post<Retro>(`/teams/${teamId}/retrospective/end`),
   /** The log of the session: XLSX with a sheet per team, or CSV with every move (US-18). */
   exportLog: (sessionId: string, kind: "xlsx" | "csv") =>
     download(`/sessions/${sessionId}/export.${kind}`, `agilesim-log.${kind}`),

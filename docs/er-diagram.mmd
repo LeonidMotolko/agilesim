@@ -16,6 +16,7 @@ erDiagram
     scenario_events |o--o{ game_events : "origin"
     game_events ||--o{ game_event_teams : "hits"
     teams ||--o{ game_event_teams : "hit on its day"
+    teams ||--o{ team_retrospectives : "looks back in"
     participants |o--o{ teams : "captain of"
     participants |o--o{ participants : "votes for"
     game_sessions ||--o{ ai_drafts : "AI drafts"
@@ -79,6 +80,8 @@ erDiagram
         smallint current_day
         smallint total_days
         smallint timer_minutes
+        smallint retro_after_day
+        smallint retro_minutes
         smallint sprint_count
         text sprint_phase
     }
@@ -137,6 +140,17 @@ erDiagram
         uuid session_id FK
         uuid scenario_event_id FK
         text status
+    }
+    team_retrospectives {
+        uuid id PK
+        uuid team_id FK
+        smallint number
+        smallint first_day
+        smallint after_day
+        smallint minutes
+        boolean automatic
+        timestamptz started_at
+        timestamptz ended_at
     }
     game_event_teams {
         uuid event_id PK

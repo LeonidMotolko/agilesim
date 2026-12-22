@@ -193,6 +193,11 @@ retrospective compares the first round (before the WIP limits were switched on) 
 (with limits): typical findings are how many cards were in progress at once, where cards waited,
 and whether the team helped the bottleneck.
 
+Every team also has its own retrospective during the game. It starts by itself when the team
+closes the day set for the session (day 4 by default), or when the facilitator starts it. The team
+does not play until the facilitator ends it; the other teams go on. It never switches the WIP
+limits on: the facilitator does that by hand, whenever she wants.
+
 ## Kanban principles behind the game
 
 Visualise the work, limit work in progress, manage the flow, make the rules explicit, and

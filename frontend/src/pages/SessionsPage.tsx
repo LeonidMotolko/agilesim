@@ -5,7 +5,14 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { FormField } from "../components/FormField";
 import { LoadingState } from "../components/LoadingState";
 import { SortableTable, type Column } from "../components/SortableTable";
-import { GAME_DAYS, MAX_DAYS, MIN_DAYS } from "../constants";
+import {
+  GAME_DAYS,
+  MAX_DAYS,
+  MAX_RETRO_MINUTES,
+  MIN_DAYS,
+  RETRO_AFTER_DAY,
+  RETRO_MINUTES,
+} from "../constants";
 import { useAction } from "../hooks/useAction";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -17,7 +24,12 @@ import type {
   SessionTemplate,
 } from "../types/api";
 import { filterRows } from "../utils/table";
-import { validateDays, validateName } from "../utils/validation";
+import {
+  validateDays,
+  validateName,
+  validateRetroDay,
+  validateRetroMinutes,
+} from "../utils/validation";
 
 const COLUMNS: Column<GameSession>[] = [
   {
@@ -60,6 +72,10 @@ export function SessionsPage() {
   const [sprintsError, setSprintsError] = useState<string | undefined>();
   const [days, setDays] = useState(String(GAME_DAYS));
   const [daysError, setDaysError] = useState<string | undefined>();
+  const [retroDay, setRetroDay] = useState(String(RETRO_AFTER_DAY));
+  const [retroDayError, setRetroDayError] = useState<string | undefined>();
+  const [retroMinutes, setRetroMinutes] = useState(String(RETRO_MINUTES));
+  const [retroMinutesError, setRetroMinutesError] = useState<string | undefined>();
   const [leadTime, setLeadTime] = useState<LeadTimeConvention>("difference");
   const [cycleTime, setCycleTime] = useState<CycleTimeDefinition>("active");
   const [penalty, setPenalty] = useState("0");
@@ -93,11 +109,17 @@ export function SessionsPage() {
     const totalDays = Number(days);
     const daysProblem = scrum ? undefined : validateDays(days);
     setDaysError(daysProblem);
+    const retroDayProblem = scrum ? undefined : validateRetroDay(retroDay);
+    setRetroDayError(retroDayProblem);
+    const retroMinutesProblem = scrum ? undefined : validateRetroMinutes(retroMinutes);
+    setRetroMinutesError(retroMinutesProblem);
     if (
       problem !== undefined ||
       penaltyProblem !== undefined ||
       sprintsProblem !== undefined ||
-      daysProblem !== undefined
+      daysProblem !== undefined ||
+      retroDayProblem !== undefined ||
+      retroMinutesProblem !== undefined
     ) {
       return;
     }
@@ -108,6 +130,8 @@ export function SessionsPage() {
           ? { template: "legoscrum", sprint_count: sprintCount }
           : {
               total_days: totalDays,
+              retro_after_day: retroDay.trim() === "" ? null : Number(retroDay),
+              retro_minutes: Number(retroMinutes),
               lead_time_convention: leadTime,
               cycle_time_definition: cycleTime,
               emergency_penalty: penaltyValue,
@@ -173,6 +197,33 @@ export function SessionsPage() {
             value={days}
             error={daysError}
             onChange={(event) => setDays(event.target.value)}
+          />
+        ) : null}
+        {template === "startup_flow" ? (
+          <FormField
+            label="Retrospective after day"
+            id="new-retro-after-day"
+            type="number"
+            min={MIN_DAYS}
+            max={MAX_DAYS}
+            step={1}
+            placeholder="by hand"
+            value={retroDay}
+            error={retroDayError}
+            onChange={(event) => setRetroDay(event.target.value)}
+          />
+        ) : null}
+        {template === "startup_flow" ? (
+          <FormField
+            label="Retrospective minutes"
+            id="new-retro-minutes"
+            type="number"
+            min={1}
+            max={MAX_RETRO_MINUTES}
+            step={1}
+            value={retroMinutes}
+            error={retroMinutesError}
+            onChange={(event) => setRetroMinutes(event.target.value)}
           />
         ) : null}
         <button type="submit" disabled={action.busy}>

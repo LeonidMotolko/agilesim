@@ -181,3 +181,15 @@ def test_revision_0019_can_be_undone(engine: Engine, database_url: str) -> None:
             "notify_live_change",
             "teams_live_notify",
         ]
+
+
+def test_revision_0020_can_be_undone(engine: Engine, database_url: str) -> None:
+    migrate.downgrade("0019", url=database_url)
+
+    assert "team_retrospectives" not in sa.inspect(engine).get_table_names()
+    assert columns(engine, "game_sessions").isdisjoint({"retro_after_day", "retro_minutes"})
+
+    migrate.upgrade("head", url=database_url)
+
+    assert "team_retrospectives" in sa.inspect(engine).get_table_names()
+    assert {"retro_after_day", "retro_minutes"} <= set(columns(engine, "game_sessions"))

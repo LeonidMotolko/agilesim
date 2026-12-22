@@ -78,5 +78,5 @@ def test_the_lobby_counts_the_teams_and_the_days():
 
 
 def test_every_step_has_a_rule_to_show():
-    assert set(HELP) == {"lobby", "paused", "decide_event", "play", "close", "finished"}
+    assert set(HELP) == {"lobby", "paused", "decide_event", "retro", "play", "close", "finished"}
     assert all(len(text) > 80 for text in HELP.values())

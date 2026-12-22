@@ -16,6 +16,10 @@ export const MIN_DAYS = 1;
 export const MAX_DAYS = 30;
 /** The longest game timer the facilitator can set, in minutes (POST /sessions/{id}/timer). */
 export const MAX_TIMER_MINUTES = 240;
+/** A team's retrospective in the scenario: after day 4, for 15 minutes (at most 120 here). */
+export const RETRO_AFTER_DAY = 4;
+export const RETRO_MINUTES = 15;
+export const MAX_RETRO_MINUTES = 120;
 export const POLL_MS = 3000;
 /** Live updates (US-04, US-21: within 2 s): the version is asked for every second... */
 export const VERSION_POLL_MS = 1000;

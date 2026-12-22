@@ -19,6 +19,7 @@ EXPECTED_TABLES = {
     "game_sessions",
     "session_stage_limits",
     "teams",
+    "team_retrospectives",
     "participants",
     "cards",
     "card_work",

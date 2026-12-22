@@ -18,6 +18,7 @@ from agilesim.repositories.game import GameRepository
 from agilesim.repositories.sessions import SessionRepository, TeamRepository
 from agilesim.services.board import build_layout
 from agilesim.services.game import GameService
+from agilesim.services.retro import RetroService
 
 PLAY_RULE = "Each team rolls all three dice, spends points, then its captain closes the day."
 
@@ -35,6 +36,13 @@ HELP: dict[str, str] = {
     "paused": (
         "The game is paused: the teams can look at their boards, but they cannot roll, spend, "
         "move or close a day, and the game timer stands still. Resume the game to go on."
+    ),
+    "retro": (
+        "A team is in its retrospective: it looks at its numbers and does not play, the other "
+        "teams go on. Discuss the cards that reached Done, the cards stuck in Development and "
+        "Testing and the money earned, then agree on a change such as WIP limits (you switch them "
+        "on yourself, they never go on alone). The timer only shows the time: the team plays on "
+        "when you end the retrospective under Retrospective."
     ),
     "play": (
         "Every team plays at its own pace. A team rolls each of its three dice once a day "
@@ -65,6 +73,7 @@ class TeamProgress:
     day: int
     finished: bool
     can_close: bool
+    in_retro: bool = False
 
 
 @dataclass(frozen=True)
@@ -83,6 +92,8 @@ class Step:
 def _team_line(team: TeamProgress) -> str:
     if team.finished:
         return f"{team.name}: finished"
+    if team.in_retro:
+        return f"{team.name}: day {team.day}, in its retrospective"
     if team.can_close:
         return f"{team.name}: day {team.day}, ready to close"
     return f"{team.name}: day {team.day}"
@@ -106,6 +117,10 @@ def current_step(game: GameSession, teams: list[TeamProgress], waiting: list[str
         names = ", ".join(waiting)
         detail = f"Waiting: {names}. The teams play on meanwhile. {summary}"
         return Step("decide_event", day, "Decide the waiting event", detail, True)
+    in_retro = [team.name for team in teams if team.in_retro]
+    if in_retro:
+        title = f"Retrospective: {', '.join(in_retro)}"
+        return Step("retro", day, title, f"{summary} The other teams play on.", True)
     playing = [team for team in teams if not team.finished]
     if playing and all(team.can_close for team in playing):
         title = "Captains can close their days"
@@ -136,11 +151,16 @@ class StepService:
         if game.status is SessionStatus.RUNNING and not game.paused:
             layout = build_layout(self._repo, game)
             days = GameService(self._session)
+            retros = RetroService(self._session)
             for team in teams:
                 status = days.close_status(team, game, layout)
                 progress.append(
                     TeamProgress(
-                        team.name, team.current_day, team.finished_at is not None, status.allowed
+                        team.name,
+                        team.current_day,
+                        team.finished_at is not None,
+                        status.allowed,
+                        in_retro=retros.running(team.id),
                     )
                 )
         else:

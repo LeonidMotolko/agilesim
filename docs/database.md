@@ -28,7 +28,7 @@ The tables fall into four blocks; the diagram shows each block in its own colour
 * **Accounts and sessions** (green): `facilitators`, `game_sessions`, `session_stage_limits`, `teams`,
   `participants`.
 * **Game state** (yellow): `cards`, `card_work`, `game_events`, `game_event_teams` (which team
-  an event hit and on which day of that team, 0017), `survey_responses`, `ai_drafts`,
+  an event hit and on which day of that team, 0017), `team_retrospectives` (0020), `survey_responses`, `ai_drafts`,
   and for LegoScrum (0014) `backlog_items` (the product backlog of a session) and `sprint_items`
   (an item a team planned in a sprint, with the review result). A LegoScrum session is a
   `game_sessions` row with `sprint_count` set; it uses no cards, stages or events. The velocity
@@ -120,7 +120,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   LegoScrum since 0014) and, since 0016, a new version row for every template edit, so this check
   rests on the API alone.
 
-## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017, 0018 and 0019)
+## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017, 0018, 0019 and 0020)
 
 | Object | What it does |
 | --- | --- |
@@ -135,6 +135,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
 | trigger `ai_drafts_feedback_team_version` (0018) | Gives the team a new `state_version` (`bump_team_version()`) when a retrospective feedback of the team is approved, edited or not: on INSERT or on UPDATE OF `status`, `content`, only WHEN `kind = 'retro_feedback'`, `status = 'approved'` and `team_id` is set. The players' page polls the team's version and shows the published feedback within 1-2 s; a new draft, a rejection or an event proposal changes nothing they see. |
 | `bump_survey_version()` + trigger `survey_responses_version` (0018) | A stored survey answer (INSERT or UPDATE) gives the player's team a new `state_version`, or the session's own number when the player has no team yet, so the player's page and the facilitator's survey results reload. |
 | `notify_live_change()` + triggers `teams_live_notify`, `game_sessions_live_notify` (0019) | AFTER UPDATE FOR EACH ROW, WHEN `OLD.state_version IS DISTINCT FROM NEW.state_version`: `pg_notify('agilesim_live', …)` with `{"scope": "team", "id": <team>, "session_id": <session>}` or `{"scope": "session", "id": <session>, "session_id": <session>}`. PostgreSQL delivers a notification only at commit (nothing for a rolled-back change) and once per transaction for identical payloads, so a request that moves several cards sends one. A plain AFTER UPDATE, not `UPDATE OF state_version`: a column list sees only the SET list of the statement, and most numbers are set by the BEFORE triggers on `set_state_version()` (a new day, a captain, a pause, any session update). Every bump is an UPDATE of `teams` or `game_sessions` (a new team or participant bumps its session), so no INSERT trigger is needed. One `LISTEN agilesim_live` connection per API process (`backend/agilesim/live/`) passes the change to the open event streams `GET /sessions/{id}/live` (Server-Sent Events); the browser then checks its version as before. |
+| trigger `team_retrospectives_team_version` (0020) | Gives the team a new `state_version` (`bump_team_version()`) when its retrospective starts or ends, so the team's boards lock or open and the facilitator is told at once. |
 | `mask_email(text)` | `anna.k@example.com` becomes `a***@example.com`. |
 | `mask_name(text)` | `Anna Kowalska` becomes `A***` (0005). |
 | view `facilitators_masked` | Facilitators without the password hash, with a masked name and e-mail (`display_name_masked`, `email_masked`); the only way `app_read` sees who an account belongs to. |
@@ -165,7 +166,7 @@ or running game, `pre`) and once after it (`post`) through `POST /participants/m
 | Role | Login | Rights |
 | --- | --- | --- |
 | `app_read` | no | SELECT on all tables and views, except the personal columns: `facilitators.email`, `facilitators.password_hash`, `facilitators.display_name`, `participants.display_name`, `participants.token_hash` (column-level grants). Sees names and e-mails only masked, through `facilitators_masked` and `participants_masked`. |
-| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`), and UPDATE and DELETE on `scenario_cards` and `scenario_card_work`, limited by the trigger `guard_card_list()` to the private card list of a session in the lobby (0017); INSERT and UPDATE of `day` only on `game_event_teams` (0017). |
+| `app_write` | no | Inherits `app_read`. INSERT/UPDATE/DELETE on game state; INSERT only on the three logs (the triggers are a second lock); SELECT/INSERT/UPDATE on `facilitators` and SELECT on `participants` (the API shows names, checks password hashes and join tokens); INSERT only on the five catalogue tables (0016: an administrator's template edit is saved as a new version; UPDATE and DELETE of the catalogue stay with `app_admin`), and UPDATE and DELETE on `scenario_cards` and `scenario_card_work`, limited by the trigger `guard_card_list()` to the private card list of a session in the lobby (0017); INSERT and UPDATE of `day` only on `game_event_teams` (0017); INSERT and UPDATE of `ended_at` only on `team_retrospectives` (0020). |
 | `app_admin` | no | All privileges on the schema's tables and views, plus CREATE in the schema: catalogue changes and maintenance. |
 | `agilesim_app` | yes | The role the API connects with (`AGILESIM_DATABASE_URL`). Member of `app_write`. Not a superuser, owns nothing. Created by `db/init/10-app-role.sh` in Docker Compose and CI; on Render it is created by hand ([deployment.md](deployment.md#setting-it-up-once), step "Limited database role"), and until then the API uses the database owner. |
 | migration role (`POSTGRES_USER`) | yes | Runs the migrations only (`AGILESIM_MIGRATION_DATABASE_URL`) and owns the objects they create. In the Docker setup this is the bootstrap superuser of the official PostgreSQL image; the API never uses it. |
@@ -203,6 +204,7 @@ and for removing a participant:
 | `ix_participants_team_id` | Members of a team |
 | `ix_teams_captain_id`, `ix_participants_captain_vote_id` | Removing a participant: the `SET NULL` of the captain and of the votes for them (0017) |
 | `ix_game_event_teams_team_id_day` | The events that hit a team on its day: dice rules, refactoring (0017) |
+| `uq_team_retrospectives_open` (partial, `ended_at IS NULL`) | One open retrospective per team, and the check "is the team in one now" on every roll, spend and move (0020) |
 | `ix_game_events_session_id_day` | The event of the current day |
 | `ix_scenario_events_scenario_id_day` | Event cards of a scenario by day |
 | `ix_ai_drafts_session_id_kind` | Pending drafts of a session |
@@ -238,6 +240,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0017` | Every team at its own pace (supervisor's feedback of 12 December): `game_sessions.total_days`; `teams.current_day`, `finished_at`, `captain_id`, `captain_by_facilitator`, `wip_from_day`; `participants.captain_vote_id`; session-owned card lists (`scenarios.owner_session_id`, partial unique key on code and version, `scenario_cards.added_during_game`, UPDATE/DELETE for `app_write` guarded by `guard_card_list()`); `game_event_teams` instead of the unique key on (session, scenario event); `card_daily_state` up to the team's day; version triggers. Running sessions get their day on every team and their events on every team (backfill) |
 | `0018` | Game timer and published feedback (UI round of 13 December): `game_sessions.timer_minutes` (the length of the timer of the whole game, CHECK 1 to 240; set in the lobby it starts with the game); `ai_drafts.team_day` (the team's day when a draft was made, CHECK 0 to 30; earlier drafts keep NULL); version triggers `ai_drafts_feedback_team_version` (an approved team feedback) and `survey_responses_version` with `bump_survey_version()` (a stored survey answer) |
 | `0019` | Live notifications (live stress test of 13 December: polling reached team mates after 6.8 s p50): `notify_live_change()` and the triggers `teams_live_notify`, `game_sessions_live_notify`, which announce every committed `state_version` change on the channel `agilesim_live` for the event streams of the API |
+| `0020` | Team retrospectives (supervisor's feedback of 22 December, US-22, UC-01 step 8a): `team_retrospectives` with a partial unique index (one open per team), `game_sessions.retro_after_day` and `retro_minutes`, trigger `team_retrospectives_team_version`. Existing sessions keep `retro_after_day` NULL, so a running game does not stop unexpectedly |
 
 ```bash
 cd backend
@@ -404,6 +407,8 @@ One game run by a facilitator for several teams.
 | `help_opened` | integer | NN, default 0, CHECK `>= 0`: help openings of the step bar, a pilot measure (US-32, 0009) |
 | `timer_ends_at` | timestamptz | When the advisory game timer runs out (Q14); NULL: no timer runs, also in the lobby (a timer set there gets its end when the game starts, from `timer_minutes`). The end of the game stops it; a team's new day never touches it; a resumed pause moves it on by the pause length (0010, 0017, 0018). A LegoScrum session keeps its phase timer here |
 | `timer_minutes` | smallint | CHECK 1 to 240: the length of the game timer the facilitator set, in the lobby or during the game (Startup Flow); NULL: none set, or stopped with 0 minutes. Kept after the end of the game for the record (0018) |
+| `retro_after_day` | smallint | CHECK 1 to 30: a team's retrospective starts by itself when the team closes this day; NULL: only by hand (sessions before 0020, LegoScrum). The API gives a new Startup Flow session 4, as in the scenario. The last day of the game starts none (0020) |
+| `retro_minutes` | smallint | NN, default 15, CHECK 1 to 120: the length of a retrospective when the facilitator gives none (0020) |
 | `paused_at` | timestamptz | When the facilitator paused the game; NULL while it runs. Moves, rolls, spends and closing days are refused while it is set, and the game timer stands still (US-06, 0011) |
 | `emergency_penalty` | numeric(10,2) | NN, default 0, CHECK `>= 0`: money taken off a team whose emergency card is still open after the last day ("unresolved emergency", US-13, Q7; 0013) |
 | `dev_bonus_capped` | boolean | NN, default false: after refactoring a Development roll gives at most 6 (US-14 "a cap at 6 is a setting"; 0013) |
@@ -443,6 +448,21 @@ WIP limit of one stage in one session (overrides the scenario default).
 | `captain_id` | uuid | FK `participants`, set null; indexed: the team member who closes the team's day. Kept in step with the vote (most votes; a tie goes to the member who joined first) unless `captain_by_facilitator`; the API always works the captain out from the current members (0017) |
 | `captain_by_facilitator` | boolean | NN, default false: the facilitator set `captain_id` herself; false hands the choice back to the vote (0017) |
 | `wip_from_day` | smallint | CHECK `>= 1`: the team's day when the WIP limits were first switched on; Round 2 of the team starts there (US-22). NULL: one round (0017) |
+
+### `team_retrospectives`
+A retrospective of one team (US-22, 0020). While `ended_at` is NULL the team cannot roll, spend, move or close its day; the other teams play on. Its numbers (cards done and stuck, money, points) are computed from the logs for `first_day` to `after_day` and never stored.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | PK |
+| `team_id` | uuid | FK `teams`, cascade; UK with `number`; partial UK while `ended_at` is NULL |
+| `number` | smallint | NN, `>= 1`: 1 for the team's first retrospective |
+| `first_day` | smallint | NN, `>= 1`: the first day it looks back on (the day after the previous one) |
+| `after_day` | smallint | NN, `>= first_day`: the last day it looks back on |
+| `minutes` | smallint | NN, 1 to 120: its length; the timer is advisory |
+| `automatic` | boolean | NN: it started by itself after `game_sessions.retro_after_day`; false: the facilitator started it |
+| `started_at` | timestamptz | NN, default now |
+| `ended_at` | timestamptz | CHECK `>= started_at`: when the facilitator ended it, or the end of the game; NULL: it runs |
 
 ### `backlog_items`
 An item of a LegoScrum product backlog, written by the facilitator as Product Owner (0014).

@@ -1,4 +1,4 @@
-import { MAX_DAYS, MIN_DAYS } from "../constants";
+import { MAX_DAYS, MAX_RETRO_MINUTES, MIN_DAYS } from "../constants";
 
 export type FormErrors = Record<string, string>;
 
@@ -65,4 +65,17 @@ export function validateDays(text: string): string | undefined {
   return Number.isInteger(value) && value >= MIN_DAYS && value <= MAX_DAYS
     ? undefined
     : `Enter ${MIN_DAYS} to ${MAX_DAYS} days`;
+}
+
+/** The day after which retrospectives start by themselves; an empty field: only by hand. */
+export function validateRetroDay(text: string): string | undefined {
+  return text.trim() === "" ? undefined : validateDays(text)?.replace(" days", ", or leave empty");
+}
+
+/** Why a typed length of a retrospective cannot be used, or undefined. */
+export function validateRetroMinutes(text: string): string | undefined {
+  const value = text.trim() === "" ? Number.NaN : Number(text);
+  return Number.isInteger(value) && value >= 1 && value <= MAX_RETRO_MINUTES
+    ? undefined
+    : `Enter 1 to ${MAX_RETRO_MINUTES} minutes`;
 }

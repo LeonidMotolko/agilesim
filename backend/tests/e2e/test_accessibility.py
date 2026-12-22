@@ -49,6 +49,7 @@ FACILITATOR_SECTIONS = (
     "Boards",
     "Dashboard",
     "Events",
+    "Retrospective",
     "Cards",
     "Assistant",
     "Results",

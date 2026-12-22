@@ -210,12 +210,14 @@ def new_game(
     start_board: dict[int, tuple[str, str]] | None = None,
     squares: dict[int, dict[str, int]] | None = None,
 ) -> Game:
-    """A session with team Alpha and its player Anna; ``settings`` go into the session."""
+    """A session with team Alpha and its player Anna; ``settings`` go into the session.
+
+    The automatic retrospective after day 4 is off, so a test can play every day in a row;
+    tests/api/test_retro.py switches it on."""
     seed_cards(db, cards, emergency=emergency, start_board=start_board, squares=squares)
     facilitator = register_facilitator(client, email)
-    created = client.post(
-        "/v1/sessions", json={"name": "Group 1", **(settings or {})}, headers=facilitator
-    )
+    body = {"name": "Group 1", "retro_after_day": None, **(settings or {})}
+    created = client.post("/v1/sessions", json=body, headers=facilitator)
     assert created.status_code == 201, created.text
     session = created.json()
     team = create_team(client, facilitator, session["id"], "Alpha")

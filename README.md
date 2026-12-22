@@ -28,7 +28,14 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   rolled (a die an event forbids today excepted) and at least one point is spent; the
   facilitator can close a team's day too, also past these two conditions. A team that closed its
   last day has finished; the game ends when every team has finished, or when the facilitator
-  finishes it.
+  finishes it. Points that are left never stop a day, and a day on which no card can take a
+  point closes without one.
+- **A retrospective per team** (US-22; the supervisor's feedback of 22 December). It starts by
+  itself when a team closes the day set for the session (day 4 as in the scenario, changeable at
+  any time, or switched off), or whenever the facilitator presses the button, with the length she
+  gives (15 minutes by default). The team sees its numbers and cannot play until she ends it; the
+  other teams go on, and she is told on every section which team is in one. The WIP limits never
+  go on by themselves.
 - **Rules checked by the server.** One roll per stage and day; points go to cards of their own
   stage; help to another stage is a separate action at half value. One step a day: a card that
   entered a column today (moved, pulled, or put there by an event) takes no points of that column
@@ -45,7 +52,7 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   round if never).
 - **Facilitator controls.** Step bar, pause (it freezes the game timer), advisory timer of the
   whole game (0-240 minutes, set in the lobby or during the game),
-  corrections with a comment (they also clear a block), Retrospective 1 rounds side by side,
+  corrections with a comment (they also clear a block), Round 1 and Round 2 side by side,
   results with money per point, dashboard of all teams (US-21), XLSX and CSV export of the log
   (CSV: the facilitator's name on manual rows, times in UTC, formula cells escaped).
 - **Live updates.** Every change raises a version number (database triggers, migration 0013),

@@ -59,6 +59,7 @@ def team_out(
     *,
     public: bool = False,
     viewer_id: uuid.UUID | None = None,
+    in_retro: bool = False,
 ) -> TeamOut:
     """A team with its day, captain and votes; ``public`` leaves out the players' names (the
     team list a visitor sees with only the join code). ``viewer_id``: the calling player, whose
@@ -82,4 +83,5 @@ def team_out(
             for member, count in current.votes
         ],
         my_vote_id=None if public or viewer is None else viewer.captain_vote_id,
+        in_retro=in_retro,
     )

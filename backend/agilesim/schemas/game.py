@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from agilesim.core.constants import MAX_GAME_DAYS, SPEND_MAX
 from agilesim.db.enums import CardColumnState, EventEffect, EventSource, EventStatus
+from agilesim.schemas.retro import RetroOut
 from agilesim.schemas.text import MULTI_LINE, SINGLE_LINE
 
 WorkStageCode = Literal["analysis", "development", "testing"]
@@ -25,6 +26,11 @@ class CardOut(BaseModel):
     stage: str
     state: CardColumnState | None
     is_blocked: bool
+    unblock_points_left: int | None = Field(
+        default=None,
+        description="Points of the card's own stage that still remove the block; null when the "
+        "card is not blocked",
+    )
     squares_left: dict[str, int] = Field(
         description="Work squares still open per work stage of the card"
     )
@@ -77,6 +83,11 @@ class BoardOut(BaseModel):
         "facilitator and for a player who has not voted",
     )
     close_day: CloseDayOut = Field(default_factory=lambda: CloseDayOut(allowed=False))
+    retro: RetroOut | None = Field(
+        default=None,
+        description="The retrospective the team is in now: until it ends the team cannot roll, "
+        "spend, move or close the day",
+    )
     wip_limits_enabled: bool
     cards: list[CardOut]
     wip: list[WipCounter]
@@ -231,7 +242,7 @@ class DashboardTeamOut(BaseModel):
 class StepOut(BaseModel):
     """What the facilitator should do now (US-32)."""
 
-    code: str = Field(description="lobby, paused, decide_event, play, close or finished")
+    code: str = Field(description="lobby, paused, decide_event, retro, play, close or finished")
     day: int
     title: str
     detail: str

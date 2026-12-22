@@ -2995,3 +2995,53 @@ button.small {
   align-items: center;
   gap: 0.8rem;
 }
+
+/* ------------------------------------------------------------------ retrospective (22 December) */
+
+.retro-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+}
+
+.team-retro {
+  border-left: 5px solid var(--testing);
+}
+
+.team-retro-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.retro-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin: 0.8rem 0;
+}
+
+.retro-numbers dt {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.retro-numbers dd {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.close-day-bar h2:focus {
+  outline-offset: 4px;
+}
+
+.retro-panel form,
+.close-day-bar .close-day {
+  margin-top: 0.8rem;
+}

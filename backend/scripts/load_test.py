@@ -132,7 +132,9 @@ async def set_up(client: httpx.AsyncClient) -> tuple[str, dict[str, str], list[l
     registered.raise_for_status()
     facilitator = {"Authorization": f"Bearer {registered.json()['access_token']}"}
     session = (
-        await client.post("/sessions", json={"name": "Load test"}, headers=facilitator)
+        await client.post(
+            "/sessions", json={"name": "Load test", "retro_after_day": None}, headers=facilitator
+        )
     ).json()
     teams: list[list[Player]] = []
     for number in range(TEAMS):

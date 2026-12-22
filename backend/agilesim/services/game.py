@@ -83,6 +83,7 @@ from agilesim.schemas.game import (
 )
 from agilesim.services.board import Layout, build_layout, log_move
 from agilesim.services.events import event_params
+from agilesim.services.retro import RETRO_RUNNING, RetroService, roi
 from agilesim.services.teams import captaincy, refresh_captain
 
 RollDie = Callable[[], int]
@@ -151,13 +152,6 @@ def stage_list(names: list[str]) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def roi(money: Any, points: int) -> float | None:
-    """Money per dice point (US-20), rounded to cents; None before any point is spent."""
-    if not points:
-        return None
-    return round(float(money) / points, 2)
-
-
 class GameService:
     def __init__(self, session: Session, roll_die: RollDie = default_roll_die) -> None:
         self._session = session
@@ -167,6 +161,7 @@ class GameService:
         self._teams = TeamRepository(session)
         self._participants = ParticipantRepository(session)
         self._events = EventRepository(session)
+        self._retros = RetroService(session)
 
     # ------------------------------------------------------------------ facilitator: game control
 
@@ -234,7 +229,8 @@ class GameService:
         has finished, and when every team has finished the game ends.
 
         The day closes once every die of the day is rolled (a die an event forbids today
-        excepted) and at least one point is spent; the facilitator may force it past those two.
+        excepted) and at least one point is spent (unless no card can take any); the facilitator
+        may force it past those two. Closing the day set for the retrospective starts it (0020).
         ``expected_day`` is the day the caller saw: another day means that someone closed it
         meanwhile, and a second click must not close the next day too.
         """
@@ -273,6 +269,9 @@ class GameService:
                 f"{team.name} is on day {team.current_day}, not day {body.expected_day}: "
                 "reload the board"
             )
+        if self._retros.running(team.id):
+            # Not a condition to force: the retrospective is ended first.
+            raise ConflictError(f"{team.name} is in its retrospective: end it first")
         layout = self._layout(game)
         status = self.close_status(team, game, layout)
         if not status.allowed and not (facilitator and body.force):
@@ -282,7 +281,9 @@ class GameService:
         if team.current_day >= game.total_days:
             team.finished_at = now
         else:
+            closed = team.current_day
             team.current_day += 1
+            self._retros.start_after_day(team, game, closed)
         self._session.flush()
         teams = self._teams.list_for_session(game.id)
         game.current_day = max(other.current_day for other in teams)
@@ -303,8 +304,8 @@ class GameService:
         self._session.commit()
         return game
 
-    @staticmethod
-    def _finish(game: GameSession, teams: list[Team], now: datetime) -> None:
+    def _finish(self, game: GameSession, teams: list[Team], now: datetime) -> None:
+        self._retros.end_all(teams, now)
         for team in teams:
             if team.finished_at is None:
                 team.finished_at = now
@@ -456,6 +457,7 @@ class GameService:
             is_captain=role == ROLE_PARTICIPANT and captain is not None and captain.id == caller_id,
             my_vote_id=me.captain_vote_id if me is not None else None,
             close_day=self.close_status(team, game, layout, rules),
+            retro=self._retros.current(team),
             wip_limits_enabled=game.wip_limits_enabled,
             cards=cards,
             wip=wip,
@@ -478,13 +480,16 @@ class GameService:
     ) -> CloseDayOut:
         """Whether the team's day can close now, and what is missing, as the players read it:
         every die of the day rolled (a stage whose roll an event forbids today is exempt) and
-        at least one point spent (work, help, unblocking or refactoring)."""
+        at least one point spent (work, help, unblocking or refactoring). Points that are left
+        never stop the day, and on a day when no card can take a point none is asked for."""
         if game.status is not SessionStatus.RUNNING:
             return CloseDayOut(allowed=False, reasons=["The game is not running."])
         if team.finished_at is not None:
             return CloseDayOut(allowed=False, reasons=["Your team has finished the game."])
         if game.paused:
             return CloseDayOut(allowed=False, reasons=["The game is paused."])
+        if self._retros.running(team.id):
+            return CloseDayOut(allowed=False, reasons=["Your team is in its retrospective."])
         day = team.current_day
         if rules is None:
             rules = self._repo.day_rules(team.id, day)
@@ -499,9 +504,36 @@ class GameService:
         if missing:
             noun = "die" if len(missing) == 1 else "dice"
             reasons.append(f"Roll the {stage_list(missing)} {noun}.")
-        if not (self._repo.spent_on_day(team.id, day) or team.refactored_on_day == day):
+        spent = self._repo.spent_on_day(team.id, day) or team.refactored_on_day == day
+        # With dice still to roll the points of today are not known yet.
+        if not spent and (missing or self._can_spend(team, game, layout, rules)):
             reasons.append("Spend at least one point.")
         return CloseDayOut(allowed=not reasons, reasons=reasons)
+
+    def _can_spend(
+        self, team: Team, game: GameSession, layout: Layout, rules: list[GameEvent]
+    ) -> bool:
+        """Whether any card can take a point of today's dice.
+
+        It cannot when every card in a work stage entered it today or has no work left there, or
+        when the dice that could help give less than 2 points: such a day would otherwise never
+        close without the facilitator."""
+        points = {die.stage: die.points_left for die in self._dice_today(team, game, layout, rules)}
+        help_possible = max(points.values(), default=0) >= HELP_DIVISOR
+        entered = self._repo.entered_on_day(team.id, team.current_day)
+        candidates: list[tuple[Card, ScenarioCard, ScenarioStage]] = []
+        for card, scenario_card in self._repo.cards_with_scenario(team.id):
+            stage = layout.by_id[card.stage_id]
+            if stage.kind is not StageKind.WORK or card.id in entered:
+                continue
+            if card.is_blocked or self._repo.squares_left(card.id).get(stage.id):
+                candidates.append((card, scenario_card, stage))
+        # The critical bug takes every die while it can take points (US-13).
+        emergencies = [item for item in candidates if item[1].is_emergency]
+        return any(
+            points.get(stage.code, 0) >= 1 or (help_possible and not card.is_blocked)
+            for card, _, stage in emergencies or candidates
+        )
 
     def _can_refactor(self, team: Team, game: GameSession) -> bool:
         """The technical-debt event hit the team today and the team has not refactored."""
@@ -940,6 +972,8 @@ class GameService:
         self._session.refresh(team)
         if team.finished_at is not None:
             raise ConflictError("Your team has finished the game")
+        if self._retros.running(team.id):
+            raise ConflictError(RETRO_RUNNING)
         return team.current_day
 
     def _layout(self, game: GameSession) -> Layout:
@@ -954,6 +988,11 @@ class GameService:
         **fields: Any,
     ) -> None:
         log_move(self._repo, card, day, target, state, **fields)
+
+    def _unblock_points_left(self, card: Card) -> int:
+        """Points of the card's own stage that still remove its block."""
+        done = self._repo.unblock_progress(card.id, card.stage_id, card.updated_at)
+        return (card.unblock_points or BLOCK_RELEASE_POINTS) - done
 
     def _place_on_start_board(
         self, card: Card, scenario_card: ScenarioCard, layout: Layout
@@ -998,6 +1037,7 @@ class GameService:
             stage=layout.by_id[card.stage_id].code,
             state=card.stage_state,
             is_blocked=card.is_blocked,
+            unblock_points_left=self._unblock_points_left(card) if card.is_blocked else None,
             squares_left={layout.by_id[stage_id].code: left for stage_id, left in squares.items()},
             squares_total={layout.by_id[stage_id].code: work for stage_id, work in total.items()},
             entered_today=entered_today,
@@ -1064,8 +1104,7 @@ class GameService:
         if body.points > points_left:
             noun = "point" if points_left == 1 else "points"
             raise RuleViolationError(f"Only {points_left} {noun} left")
-        done = self._repo.unblock_progress(card.id, target.id, card.updated_at)
-        needed = (card.unblock_points or BLOCK_RELEASE_POINTS) - done
+        needed = self._unblock_points_left(card)
         if body.points > needed:
             noun = "point is" if needed == 1 else "points are"
             raise RuleViolationError(f"Only {needed} more {noun} needed to unblock the card")

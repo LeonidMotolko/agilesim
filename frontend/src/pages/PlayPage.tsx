@@ -14,6 +14,7 @@ import {
   type SectionBadge,
   type SectionItem,
 } from "../components/SectionLayout";
+import { TeamRetro } from "../components/TeamRetro";
 import { useToast } from "../components/Toasts";
 import {
   HELP_MIN_POINTS,
@@ -243,7 +244,14 @@ export function FeedbackCard({ feedback }: { feedback: TeamFeedback[] }) {
 
 /** Why the player cannot act right now, or null when she can (m9). */
 export function lockReason(board: Board): string | null {
-  return board.paused ? "Game paused" : null;
+  if (board.paused) {
+    return "Game paused";
+  }
+  return inRetro(board) ? "Your team is in its retrospective" : null;
+}
+
+function inRetro(board: Board): boolean {
+  return board.retro !== undefined && board.retro !== null;
 }
 
 /** What every player of a Startup Flow team does each day (shown on the desk). */
@@ -276,6 +284,70 @@ function captainText(board: Board, team: TeamState | null): string {
   return board.is_captain
     ? `You are the captain (${how}): you close the day.`
     : `Your captain is ${board.captain_name} (${how}).`;
+}
+
+/**
+ * Closing the day on the board itself (feedback of 22 December: it was only in the Team section
+ * and could not be found): the captain's button, or who closes the day, and what is missing.
+ */
+export function CloseDayBar({
+  board,
+  busy,
+  locked,
+  onCloseDay,
+}: {
+  board: Board;
+  busy: boolean;
+  /** Why nobody can act now (paused, retrospective), or null. */
+  locked: string | null;
+  /** Resolves to true when the day was closed. */
+  onCloseDay: () => Promise<boolean>;
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { allowed, reasons } = board.close_day;
+  const unused = board.dice.reduce((sum, die) => sum + die.points_left, 0);
+  let note = reasons.join(" ");
+  if (allowed) {
+    note =
+      unused > 0
+        ? `The day can be closed. You do not have to use every point: ${pluralize(unused, "unused point")} will be lost.`
+        : "The day can be closed.";
+  }
+
+  const close = async () => {
+    // The button is disabled on the new day, which drops the focus: the heading takes it.
+    if (await onCloseDay()) {
+      headingRef.current?.focus();
+    }
+  };
+
+  return (
+    <section className="panel close-day-bar" aria-labelledby="close-day-title">
+      <h2 id="close-day-title" ref={headingRef} tabIndex={-1}>
+        End of day {board.day}
+      </h2>
+      <p className="hint" id="close-day-note" aria-live="polite">
+        {note}
+      </p>
+      {board.is_captain ? (
+        <button
+          type="button"
+          className="close-day"
+          disabled={busy || locked !== null || !allowed}
+          aria-describedby="close-day-note"
+          onClick={() => void close()}
+        >
+          Close day {board.day}
+        </button>
+      ) : (
+        <p className="hint">
+          {board.captain_name === null
+            ? "Your team needs a captain to close the day: vote under Team."
+            : `Your captain ${board.captain_name} closes the day.`}
+        </p>
+      )}
+    </section>
+  );
 }
 
 /**
@@ -605,6 +677,7 @@ export function RulesHelp({ rejoinToken }: { rejoinToken: string | null }) {
       <h2 id="rules-help-title">How to play</h2>
       <ul className="rules-list">
         <li>{DAY_INSTRUCTIONS}</li>
+        <li>You do not have to use every point: what is left is lost when the day closes.</li>
         <li>
           A die gives points to cards of its own stage: one point crosses out one square. Points of
           another stage are help: they count half, rounded down, and need at least 2 points.
@@ -765,6 +838,9 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   const handleCloseDay = (): Promise<boolean> =>
     act(async () => {
       const next = await api.closeTeamDay(teamId, data.day);
+      if (next.retro !== undefined && next.retro !== null) {
+        return `Day ${data.day} closed: time for your retrospective`;
+      }
       return next.finished
         ? `Day ${data.day} closed: your team has finished the game`
         : `Day ${data.day} closed: day ${next.day} begins`;
@@ -840,6 +916,12 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
             look at the board, and you can roll, spend and move again when the game resumes.
           </p>
         ) : null}
+        {inRetro(data) && !finished ? (
+          <p className="banner banner-warning" role="status">
+            <strong>Retrospective.</strong> Your team does not play until your facilitator ends it;
+            the numbers are on the Board.
+          </p>
+        ) : null}
         {data.emergency_open && !finished ? (
           <p className="banner banner-error" role="status">
             <strong>All dice go to the emergency card</strong> until it is in Done.
@@ -857,74 +939,87 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   return (
     <SectionLayout items={items} active={section} top={top}>
       {section === "board" ? (
-        <div className="play">
-          <aside className="desk" aria-label="Your desk">
-            {finished ? null : <p className="day-instructions">{DAY_INSTRUCTIONS}</p>}
-            {todaysEvents.map((event) => (
-              <p key={event.id} className="today-event" role="status">
-                <strong>{event.title}.</strong> {event.description}
-              </p>
-            ))}
+        <>
+          {data.retro !== undefined && data.retro !== null && !finished ? (
+            <TeamRetro retro={data.retro} />
+          ) : null}
+          <div className="play">
+            <aside className="desk" aria-label="Your desk">
+              {finished ? null : <p className="day-instructions">{DAY_INSTRUCTIONS}</p>}
+              {todaysEvents.map((event) => (
+                <p key={event.id} className="today-event" role="status">
+                  <strong>{event.title}.</strong> {event.description}
+                </p>
+              ))}
 
-            <section className="panel" aria-labelledby="dice-title">
-              <h2 id="dice-title">Dice</h2>
-              {data.rules_today.length > 0 && !finished ? (
-                <ul className="day-rules" aria-label="Rules of today">
-                  {data.rules_today.map((rule, index) => (
-                    <li key={`${index}-${rule}`}>{rule}</li>
+              <section className="panel" aria-labelledby="dice-title">
+                <h2 id="dice-title">Dice</h2>
+                {data.rules_today.length > 0 && !finished ? (
+                  <ul className="day-rules" aria-label="Rules of today">
+                    {data.rules_today.map((rule, index) => (
+                      <li key={`${index}-${rule}`}>{rule}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <ul className="dice-row">
+                  {WORK_STAGES.map((stage) => (
+                    <DieTray
+                      key={stage}
+                      stage={stage}
+                      die={data.dice.find((item) => item.stage === stage)}
+                      disabled={action.busy || data.day === 0 || finished || locked !== null}
+                      noRoll={finished ? undefined : noRollReason(data, todaysEvents, stage)}
+                      onRoll={handleRoll}
+                    />
                   ))}
                 </ul>
-              ) : null}
-              <ul className="dice-row">
-                {WORK_STAGES.map((stage) => (
-                  <DieTray
-                    key={stage}
-                    stage={stage}
-                    die={data.dice.find((item) => item.stage === stage)}
-                    disabled={action.busy || data.day === 0 || finished || locked !== null}
-                    noRoll={finished ? undefined : noRollReason(data, todaysEvents, stage)}
-                    onRoll={handleRoll}
-                  />
-                ))}
-              </ul>
-              <RefactoringOffer
+                <RefactoringOffer
+                  board={data}
+                  busy={action.busy || locked !== null}
+                  onRefactor={handleRefactor}
+                />
+              </section>
+
+              <SpendPanel
                 board={data}
+                selectedId={selectedId}
+                busy={action.busy}
+                finished={finished}
+                locked={locked}
+                onSpend={(card, source, points, help) =>
+                  void act(async () => {
+                    const result = await api.spend(teamId, {
+                      card_id: card.id,
+                      source_stage: source,
+                      points,
+                      request_id: newRequestId(),
+                      help,
+                    });
+                    return describeSpend(card, result);
+                  })
+                }
+              />
+              {finished || data.day === 0 ? null : (
+                <CloseDayBar
+                  board={data}
+                  busy={action.busy}
+                  locked={locked}
+                  onCloseDay={handleCloseDay}
+                />
+              )}
+            </aside>
+
+            <section className="board-area" aria-label="Team board">
+              <BoardView
+                board={data}
+                onMove={finished ? undefined : handleMove}
+                onSelect={finished ? undefined : (card) => setSelectedId(card.id)}
+                selectedCardId={selectedId}
                 busy={action.busy || locked !== null}
-                onRefactor={handleRefactor}
               />
             </section>
-
-            <SpendPanel
-              board={data}
-              selectedId={selectedId}
-              busy={action.busy}
-              finished={finished}
-              locked={locked}
-              onSpend={(card, source, points, help) =>
-                void act(async () => {
-                  const result = await api.spend(teamId, {
-                    card_id: card.id,
-                    source_stage: source,
-                    points,
-                    request_id: newRequestId(),
-                    help,
-                  });
-                  return describeSpend(card, result);
-                })
-              }
-            />
-          </aside>
-
-          <section className="board-area" aria-label="Team board">
-            <BoardView
-              board={data}
-              onMove={finished ? undefined : handleMove}
-              onSelect={finished ? undefined : (card) => setSelectedId(card.id)}
-              selectedCardId={selectedId}
-              busy={action.busy || locked !== null}
-            />
-          </section>
-        </div>
+          </div>
+        </>
       ) : null}
 
       {section === "team" ? (
@@ -992,6 +1087,18 @@ export function spendNeed(card: Card, board: Board): string {
   return `ID-${card.number} needs ${pluralize(left, `${stage} point`)}; you have ${have}`;
 }
 
+/**
+ * The most points of ``source`` that this card can use (feedback of 22 December: the form offered
+ * 3 points for a card that needed 2, and the server refused them). Help counts half.
+ */
+export function usablePoints(card: Card, source: string): number {
+  if (card.is_blocked) {
+    return card.unblock_points_left ?? SPEND_MAX;
+  }
+  const squares = card.squares_left[card.stage] ?? 0;
+  return card.stage === source ? squares : squares * 2;
+}
+
 function isWorkStage(code: string): code is WorkStage {
   return WORK_STAGES.some((stage) => stage === code);
 }
@@ -1026,7 +1133,9 @@ export function SpendPanel({
   const pickedStage = picked !== null && picked.cardId === selectedId ? picked.stage : null;
   const own = card === undefined ? undefined : withPoints.find((die) => die.stage === card.stage);
   const chosen = withPoints.find((die) => die.stage === pickedStage) ?? own ?? withPoints[0];
-  const available = Math.min(chosen?.points_left ?? 1, SPEND_MAX);
+  const useful =
+    card !== undefined && chosen !== undefined ? usablePoints(card, chosen.stage) : SPEND_MAX;
+  const available = Math.max(1, Math.min(chosen?.points_left ?? 1, SPEND_MAX, useful));
   const amount = Math.min(Math.max(points, 1), available);
   const inWorkStage = card !== undefined && isWorkStage(card.stage);
   const help = card !== undefined && chosen !== undefined && chosen.stage !== card.stage;

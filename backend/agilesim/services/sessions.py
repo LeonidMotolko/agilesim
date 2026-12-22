@@ -20,6 +20,7 @@ from agilesim.core.errors import (
 )
 from agilesim.db.enums import CycleTimeDefinition, LeadTimeConvention, SessionStatus
 from agilesim.db.models import GameSession, Participant, Team
+from agilesim.repositories.retro import RetroRepository
 from agilesim.repositories.sessions import (
     ParticipantRepository,
     SessionRepository,
@@ -42,6 +43,7 @@ class SessionService:
         self._games = SessionRepository(session)
         self._teams = TeamRepository(session)
         self._participants = ParticipantRepository(session)
+        self._retros = RetroRepository(session)
 
     # ------------------------------------------------------------------ facilitator use cases
 
@@ -56,7 +58,8 @@ class SessionService:
         """A new session in the lobby; the metric conventions are fixed for the whole game.
 
         ``settings``: ``emergency_penalty``, ``dev_bonus_capped``, ``ai_free_text``,
-        ``total_days`` and, for a LegoScrum session, ``sprint_count`` (US-26).
+        ``total_days``, ``retro_after_day``, ``retro_minutes`` and, for a LegoScrum session,
+        ``sprint_count`` (US-26).
 
         A Startup Flow session plays on its own copy of the latest template (0017): the
         facilitator edits the cards of her session in the lobby, and the template and every
@@ -132,7 +135,13 @@ class SessionService:
         return [self.team_out(team, viewer_id) for team in self.list_teams(session_id)]
 
     def team_out(self, team: Team, viewer_id: uuid.UUID | None = None) -> TeamOut:
-        return team_out(team, self._participants.members(team.id), viewer_id=viewer_id)
+        return self._out(team, self._participants.members(team.id), viewer_id)
+
+    def _out(
+        self, team: Team, members: list[Participant], viewer_id: uuid.UUID | None = None
+    ) -> TeamOut:
+        in_retro = self._retros.open_for_team(team.id) is not None
+        return team_out(team, members, viewer_id=viewer_id, in_retro=in_retro)
 
     def list_participants(
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID
@@ -190,17 +199,22 @@ class SessionService:
         session_id: uuid.UUID,
         facilitator_id: uuid.UUID,
         *,
-        ai_free_text: bool | None,
-        total_days: int | None = None,
+        changes: dict[str, Any],
     ) -> GameSession:
-        """Change a setting: the AI opt-in at any time (US-23), the number of days in the lobby."""
+        """Change the settings named in ``changes``: the AI opt-in (US-23) and the retrospective
+        (0020) at any time, the number of days in the lobby."""
         game = self.owned(session_id, facilitator_id)
+        total_days = changes.get("total_days")
         if total_days is not None and total_days != game.total_days:
             if game.status is not SessionStatus.LOBBY:
                 raise ConflictError("The number of days can be changed only in the lobby")
             game.total_days = total_days
-        if ai_free_text is not None:
-            game.ai_free_text = ai_free_text
+        if changes.get("ai_free_text") is not None:
+            game.ai_free_text = changes["ai_free_text"]
+        if "retro_after_day" in changes:  # None switches the automatic retrospective off
+            game.retro_after_day = changes["retro_after_day"]
+        if changes.get("retro_minutes") is not None:
+            game.retro_minutes = changes["retro_minutes"]
         self._session.commit()
         return game
 
@@ -227,7 +241,7 @@ class SessionService:
         members = self._participants.members(team.id)
         refresh_captain(team, members)
         self._session.commit()
-        return team_out(team, members, viewer_id=voter.id)
+        return self._out(team, members, voter.id)
 
     def set_captain(
         self,
@@ -254,7 +268,7 @@ class SessionService:
             team.captain_id = chosen.id
         refresh_captain(team, members)
         self._session.commit()
-        return team_out(team, members)
+        return self._out(team, members)
 
     @staticmethod
     def _captain_changes_allowed(game: GameSession) -> None:
