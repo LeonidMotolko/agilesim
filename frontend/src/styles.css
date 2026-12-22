@@ -3040,3 +3040,8 @@ button.small {
 .close-day-bar h2:focus {
   outline-offset: 4px;
 }
+
+.retro-panel form,
+.close-day-bar .close-day {
+  margin-top: 0.8rem;
+}

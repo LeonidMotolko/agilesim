@@ -220,10 +220,6 @@ describe("SessionPage of a Startup Flow session", () => {
   });
 
   it("tells the facilitator on every section that a team's retrospective started", async () => {
-    vi.mocked(api.sessionRetros).mockResolvedValueOnce([]).mockResolvedValue([RETRO]);
-    vi.mocked(api.sessionVersion)
-      .mockResolvedValueOnce({ version: "1" })
-      .mockResolvedValue({ version: "2" });
     render(
       <ToastProvider>
         <MemoryRouter initialEntries={["/sessions/s1?view=dashboard"]}>
@@ -234,11 +230,21 @@ describe("SessionPage of a Startup Flow session", () => {
       </ToastProvider>,
     );
 
+    // The page knows that no retrospective runs; then the team closes its day.
+    await screen.findByRole("heading", { name: "Dashboard" });
+    await waitFor(() => expect(api.sessionVersion).toHaveBeenCalled());
+    await waitFor(async () => {
+      expect(api.sessionRetros).toHaveBeenCalled();
+      await Promise.all(vi.mocked(api.sessionRetros).mock.results.map((call) => call.value));
+    });
+    vi.mocked(api.sessionRetros).mockResolvedValue([RETRO]);
+    vi.mocked(api.sessionVersion).mockResolvedValue({ version: "2" });
+
     const notice = "Rockets is in its retrospective after day 4 (it started by itself)";
     // The banner of the status bar...
     expect(await screen.findByText(`${notice}.`, {}, { timeout: 4000 })).toBeInTheDocument();
     // ...the toast (on screen and in its live region)...
-    expect(screen.getAllByText(notice).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(notice)).length).toBeGreaterThan(0);
     // ...and the badge of the section.
     expect(
       screen.getByRole("link", { name: "Retrospective, 1 team is in its retrospective" }),
