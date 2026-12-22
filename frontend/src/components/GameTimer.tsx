@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCountdown } from "../hooks/useCountdown";
 
 /** "4:05" from 245 seconds, "1:23:45" from 5025: hours appear only when there are any. */
 export function formatSeconds(total: number): string {
@@ -27,20 +27,7 @@ export function GameTimer({
   /** The length set in the lobby, shown while the timer waits for the start; null: none. */
   waitingMinutes?: number | null;
 }) {
-  const [left, setLeft] = useState(secondsLeft);
-
-  useEffect(() => {
-    setLeft(secondsLeft);
-    if (secondsLeft === null || secondsLeft <= 0 || paused) {
-      return undefined;
-    }
-    const startedAt = Date.now();
-    const id = window.setInterval(() => {
-      const passed = Math.floor((Date.now() - startedAt) / 1000);
-      setLeft(Math.max(0, secondsLeft - passed));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [secondsLeft, paused]);
+  const left = useCountdown(secondsLeft, paused);
 
   if (left === null) {
     return waitingMinutes !== null && waitingMinutes > 0 ? (

@@ -26,6 +26,7 @@ from agilesim.services.auth import AuthService
 from agilesim.services.events import EventService
 from agilesim.services.export import ExportService
 from agilesim.services.game import GameService
+from agilesim.services.retro import RetroService
 from agilesim.services.scrum import ScrumService
 from agilesim.services.sessions import SessionService
 from agilesim.services.steps import StepService
@@ -99,6 +100,10 @@ def get_game_service(session: DbSession) -> GameService:
     return GameService(session)
 
 
+def get_retro_service(session: DbSession) -> RetroService:
+    return RetroService(session)
+
+
 def get_step_service(session: DbSession) -> StepService:
     return StepService(session)
 
@@ -165,6 +170,7 @@ SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
 GameServiceDep = Annotated[GameService, Depends(get_game_service)]
 EventServiceDep = Annotated[EventService, Depends(get_event_service)]
 ExportServiceDep = Annotated[ExportService, Depends(get_export_service)]
+RetroServiceDep = Annotated[RetroService, Depends(get_retro_service)]
 StepServiceDep = Annotated[StepService, Depends(get_step_service)]
 AssistantServiceDep = Annotated[AssistantService, Depends(get_assistant_service)]
 AdminServiceDep = Annotated[AdminService, Depends(get_admin_service)]

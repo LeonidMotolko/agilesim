@@ -29,6 +29,7 @@ from agilesim.db.models import (
     SprintItem,
     SurveyResponse,
     Team,
+    TeamRetrospective,
 )
 from tests.db import factories as f
 from tests.db.conftest import failing
@@ -596,6 +597,21 @@ INVALID_STATEMENTS = [
     # Game timer and published feedback (0018)
     ("ck_game_sessions_timer_minutes_range", "UPDATE game_sessions SET timer_minutes = 241"),
     ("ck_ai_drafts_team_day_range", "UPDATE ai_drafts SET team_day = 31"),
+    # Team retrospectives (0020)
+    ("ck_game_sessions_retro_after_day_range", "UPDATE game_sessions SET retro_after_day = 31"),
+    ("ck_game_sessions_retro_minutes_range", "UPDATE game_sessions SET retro_minutes = 121"),
+    ("ck_team_retrospectives_number_positive", "UPDATE team_retrospectives SET number = 0"),
+    ("ck_team_retrospectives_days_ordered", "UPDATE team_retrospectives SET first_day = 5"),
+    ("ck_team_retrospectives_minutes_range", "UPDATE team_retrospectives SET minutes = 0"),
+    (
+        "ck_team_retrospectives_ended_after_started",
+        "UPDATE team_retrospectives SET ended_at = started_at - interval '1 second'",
+    ),
+    (
+        "uq_team_retrospectives_open",
+        "INSERT INTO team_retrospectives (team_id, number, first_day, after_day, minutes, "
+        "automatic) SELECT team_id, 2, 5, 6, 15, false FROM team_retrospectives",
+    ),
 ]
 
 
@@ -618,6 +634,9 @@ def one_row_of_each(db: Session) -> None:
             SessionStageLimit(session_id=team.session_id, stage_id=analysis.id, wip_limit=2),
             SurveyResponse(participant_id=participant.id, phase="pre", confidence=3),
             AiDraft(session_id=team.session_id, kind="event", prompt="p", content="c", model="m"),
+            TeamRetrospective(
+                team_id=team.id, number=1, first_day=1, after_day=4, minutes=15, automatic=True
+            ),
         ]
     )
     db.flush()

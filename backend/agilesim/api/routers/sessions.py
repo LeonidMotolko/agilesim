@@ -45,7 +45,11 @@ def create_session(
         dev_bonus_capped=body.dev_bonus_capped,
         ai_free_text=body.ai_free_text,
         total_days=body.total_days,
-        **({"sprint_count": body.sprint_count} if body.template == "legoscrum" else {}),
+        **(
+            {"sprint_count": body.sprint_count}
+            if body.template == "legoscrum"
+            else {"retro_after_day": body.retro_after_day, "retro_minutes": body.retro_minutes}
+        ),
     )
     return SessionOut.model_validate(game)
 
@@ -172,10 +176,10 @@ def update_settings(
     facilitator: CurrentFacilitator,
     service: SessionServiceDep,
 ) -> SessionOut:
-    """Change a setting: the AI opt-in for typed text at any time (US-23), the number of days
-    in the lobby."""
+    """Change a setting: the AI opt-in for typed text (US-23) and the retrospective at any time,
+    the number of days in the lobby."""
     game = service.update_settings(
-        session_id, facilitator.id, ai_free_text=body.ai_free_text, total_days=body.total_days
+        session_id, facilitator.id, changes=body.model_dump(exclude_unset=True)
     )
     return SessionOut.model_validate(game)
 

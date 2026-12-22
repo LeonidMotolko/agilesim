@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ToastProvider } from "../components/Toasts";
 import { api } from "../services/api";
-import type { Board, GameEvent, GameSession, TeamState } from "../types/api";
+import type { Board, GameEvent, GameSession, Retro, TeamState } from "../types/api";
 import { DaysSetting, GameTimerControl, SessionPage, waitingEvents } from "./SessionPage";
 
 vi.mock("../services/api", () => ({
@@ -32,6 +33,9 @@ vi.mock("../services/api", () => ({
     pause: vi.fn(),
     setTimer: vi.fn(),
     sessionFeedback: vi.fn(),
+    sessionRetros: vi.fn(),
+    startRetro: vi.fn(),
+    endRetro: vi.fn(),
   },
 }));
 
@@ -98,6 +102,25 @@ const BOARD: Board = {
   my_vote_id: null,
 };
 
+const RETRO: Retro = {
+  id: "r1",
+  team_id: "t1",
+  team_name: "Rockets",
+  number: 1,
+  first_day: 1,
+  after_day: 4,
+  minutes: 15,
+  automatic: true,
+  started_at: "2026-12-22T10:00:00Z",
+  ended_at: null,
+  seconds_left: 900,
+  done_cards: 1,
+  stuck_cards: 3,
+  money_earned: 40,
+  points_spent: 20,
+  roi: 2,
+};
+
 function renderPage(path = "/sessions/s1") {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -151,6 +174,9 @@ describe("SessionPage of a Startup Flow session", () => {
       .mockResolvedValue(game({ status: "lobby" }));
     vi.mocked(api.setTimer).mockReset().mockResolvedValue(game());
     vi.mocked(api.sessionFeedback).mockReset().mockResolvedValue([]);
+    vi.mocked(api.sessionRetros).mockReset().mockResolvedValue([]);
+    vi.mocked(api.startRetro).mockReset().mockResolvedValue(RETRO);
+    vi.mocked(api.endRetro).mockReset().mockResolvedValue(RETRO);
   });
 
   it("opens on the overview and shows one section at a time, named in the address", async () => {
@@ -191,6 +217,85 @@ describe("SessionPage of a Startup Flow session", () => {
     fireEvent.click(screen.getByRole("link", { name: "Overview" }));
     fireEvent.click(await screen.findByRole("button", { name: "Switch on WIP limits" }));
     await waitFor(() => expect(api.setWipLimits).toHaveBeenCalledWith("s1", true));
+  });
+
+  it("tells the facilitator on every section that a team's retrospective started", async () => {
+    vi.mocked(api.sessionRetros).mockResolvedValueOnce([]).mockResolvedValue([RETRO]);
+    vi.mocked(api.sessionVersion)
+      .mockResolvedValueOnce({ version: "1" })
+      .mockResolvedValue({ version: "2" });
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={["/sessions/s1?view=dashboard"]}>
+          <Routes>
+            <Route path="/sessions/:sessionId" element={<SessionPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+
+    const notice = "Rockets is in its retrospective after day 4 (it started by itself)";
+    // The banner of the status bar...
+    expect(await screen.findByText(`${notice}.`, {}, { timeout: 4000 })).toBeInTheDocument();
+    // ...the toast (on screen and in its live region)...
+    expect(screen.getAllByText(notice).length).toBeGreaterThan(0);
+    // ...and the badge of the section.
+    expect(
+      screen.getByRole("link", { name: "Retrospective, 1 team is in its retrospective" }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts a team's retrospective with the given minutes, without the WIP limits", async () => {
+    renderPage("/sessions/s1?view=retro");
+
+    fireEvent.change(await screen.findByLabelText("Minutes for the next one"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start the retrospective of Rockets" }));
+
+    await waitFor(() => expect(api.startRetro).toHaveBeenCalledWith("t1", 10));
+    expect(api.setWipLimits).not.toHaveBeenCalled();
+  });
+
+  it("refuses a length that is not 1 to 120 minutes", async () => {
+    renderPage("/sessions/s1?view=retro");
+
+    fireEvent.change(await screen.findByLabelText("Minutes for the next one"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Start the retrospective of Rockets" }));
+
+    expect(await screen.findByText("Enter 1 to 120 minutes")).toBeInTheDocument();
+    expect(api.startRetro).not.toHaveBeenCalled();
+  });
+
+  it("shows the numbers of a running retrospective and ends it", async () => {
+    vi.mocked(api.sessionRetros).mockResolvedValue([RETRO]);
+    renderPage("/sessions/s1?view=retro");
+
+    const table = await screen.findByRole("region", { name: "Retrospective numbers" });
+    expect(within(table).getByText("days 1–4")).toBeInTheDocument();
+    expect(within(table).getByText("$2.00")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "End the retrospective of Rockets" }));
+
+    await waitFor(() => expect(api.endRetro).toHaveBeenCalledWith("t1"));
+  });
+
+  it("changes the day of the automatic retrospective, or switches it off", async () => {
+    vi.mocked(api.getSession).mockResolvedValue(game({ retro_after_day: 4, retro_minutes: 15 }));
+    renderPage("/sessions/s1?view=retro");
+
+    const day = await screen.findByLabelText("Starts by itself after day");
+    expect(day).toHaveValue(4);
+    fireEvent.change(day, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.updateSettings).toHaveBeenCalledWith("s1", {
+        retro_after_day: null,
+        retro_minutes: 15,
+      }),
+    );
   });
 
   it("finishes the game for every team only after asking", async () => {

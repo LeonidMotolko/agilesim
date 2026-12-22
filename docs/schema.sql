@@ -1240,5 +1240,50 @@ CREATE TRIGGER game_sessions_live_notify AFTER UPDATE ON game_sessions FOR EACH 
 
 UPDATE alembic_version SET version_num='0019' WHERE alembic_version.version_num = '0018';
 
+-- Running upgrade 0019 -> 0020
+
+ALTER TABLE game_sessions ADD COLUMN retro_after_day SMALLINT;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_retro_after_day_range CHECK (retro_after_day BETWEEN 1 AND 30);
+
+ALTER TABLE game_sessions ADD COLUMN retro_minutes SMALLINT DEFAULT 15 NOT NULL;
+
+ALTER TABLE game_sessions ADD CONSTRAINT ck_game_sessions_retro_minutes_range CHECK (retro_minutes BETWEEN 1 AND 120);
+
+CREATE TABLE team_retrospectives (
+    id UUID DEFAULT gen_random_uuid() NOT NULL,
+    team_id UUID NOT NULL,
+    number SMALLINT NOT NULL,
+    first_day SMALLINT NOT NULL,
+    after_day SMALLINT NOT NULL,
+    minutes SMALLINT NOT NULL,
+    automatic BOOLEAN NOT NULL,
+    started_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    ended_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT pk_team_retrospectives PRIMARY KEY (id),
+    CONSTRAINT uq_team_retrospectives_team_number UNIQUE (team_id, number),
+    CONSTRAINT fk_team_retrospectives_team_id_teams FOREIGN KEY(team_id)
+        REFERENCES teams (id) ON DELETE CASCADE,
+    CONSTRAINT ck_team_retrospectives_number_positive CHECK (number >= 1),
+    CONSTRAINT ck_team_retrospectives_days_ordered
+        CHECK (first_day >= 1 AND after_day >= first_day),
+    CONSTRAINT ck_team_retrospectives_minutes_range CHECK (minutes BETWEEN 1 AND 120),
+    CONSTRAINT ck_team_retrospectives_ended_after_started CHECK (ended_at >= started_at)
+);
+
+CREATE UNIQUE INDEX uq_team_retrospectives_open ON team_retrospectives (team_id) WHERE ended_at IS NULL;
+
+CREATE TRIGGER team_retrospectives_team_version AFTER INSERT OR UPDATE ON team_retrospectives FOR EACH ROW EXECUTE FUNCTION bump_team_version();
+
+GRANT SELECT ON team_retrospectives TO app_read;
+
+GRANT INSERT ON team_retrospectives TO app_write;
+
+GRANT UPDATE (ended_at) ON team_retrospectives TO app_write;
+
+GRANT ALL PRIVILEGES ON team_retrospectives TO app_admin;
+
+UPDATE alembic_version SET version_num='0020' WHERE alembic_version.version_num = '0019';
+
 COMMIT;
 

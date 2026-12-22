@@ -253,6 +253,8 @@ class GameSession(Base):
         sa.CheckConstraint("sprint_count BETWEEN 1 AND 5", name="sprint_count_range"),
         sa.CheckConstraint("total_days BETWEEN 1 AND 30", name="total_days_range"),
         sa.CheckConstraint("timer_minutes BETWEEN 1 AND 240", name="timer_minutes_range"),
+        sa.CheckConstraint("retro_after_day BETWEEN 1 AND 30", name="retro_after_day_range"),
+        sa.CheckConstraint("retro_minutes BETWEEN 1 AND 120", name="retro_minutes_range"),
         sa.CheckConstraint("current_sprint >= 1", name="current_sprint_positive"),
         enum_check("sprint_phase", SprintPhase),
         sa.CheckConstraint(
@@ -308,6 +310,10 @@ class GameSession(Base):
     total_days: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="8")
     # The length of the game timer the facilitator set, in minutes (0018); NULL: none set.
     timer_minutes: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # The day after which a team's retrospective starts by itself (0020); NULL: only by hand.
+    retro_after_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # The length of a retrospective when the facilitator gives none, in minutes (0020).
+    retro_minutes: Mapped[int] = mapped_column(sa.SmallInteger(), server_default="15")
 
     @property
     def paused(self) -> bool:
@@ -386,6 +392,46 @@ class Team(Base):
     )
     captain_by_facilitator: Mapped[bool] = mapped_column(server_default=sa.false())
     wip_from_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
+
+
+class TeamRetrospective(Base):
+    """A retrospective of one team (US-22; 0020): the team waits until ``ended_at`` is set.
+
+    Its numbers are not stored: they are computed from the logs for first_day..after_day."""
+
+    __tablename__ = "team_retrospectives"
+    __table_args__ = (
+        sa.UniqueConstraint("team_id", "number", name="uq_team_retrospectives_team_number"),
+        sa.CheckConstraint("number >= 1", name="number_positive"),
+        sa.CheckConstraint("first_day >= 1 AND after_day >= first_day", name="days_ordered"),
+        sa.CheckConstraint("minutes BETWEEN 1 AND 120", name="minutes_range"),
+        sa.CheckConstraint("ended_at >= started_at", name="ended_after_started"),
+        sa.Index(
+            "uq_team_retrospectives_open",
+            "team_id",
+            unique=True,
+            postgresql_where=sa.text("ended_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    team_id: Mapped[uuid.UUID] = mapped_column(sa.ForeignKey("teams.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(sa.SmallInteger())
+    first_day: Mapped[int] = mapped_column(sa.SmallInteger())
+    after_day: Mapped[int] = mapped_column(sa.SmallInteger())
+    minutes: Mapped[int] = mapped_column(sa.SmallInteger())
+    # It started by itself after ``game_sessions.retro_after_day``; False: by the facilitator.
+    automatic: Mapped[bool] = mapped_column()
+    started_at: Mapped[datetime] = created_at()
+    ended_at: Mapped[datetime | None] = mapped_column()
+
+    @property
+    def seconds_left(self) -> int | None:
+        """Seconds until its advisory timer runs out (0 once it has), None after its end."""
+        if self.ended_at is not None:
+            return None
+        passed = (datetime.now(UTC) - self.started_at).total_seconds()
+        return max(0, math.ceil(self.minutes * 60 - passed))
 
 
 class Participant(Base):

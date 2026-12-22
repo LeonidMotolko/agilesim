@@ -36,6 +36,8 @@ describe("SessionsPage", () => {
     await waitFor(() =>
       expect(api.createSession).toHaveBeenCalledWith("Group 7", {
         total_days: 8,
+        retro_after_day: 4,
+        retro_minutes: 15,
         lead_time_convention: "difference",
         cycle_time_definition: "active",
         emergency_penalty: 150,

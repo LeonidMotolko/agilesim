@@ -54,6 +54,10 @@ export interface GameSession {
   timer_seconds_left: number | null;
   /** Startup Flow: the length of the game timer the facilitator set (0-240), null when off. */
   timer_minutes: number | null;
+  /** Startup Flow: a team's retrospective starts by itself after this day; null: only by hand. */
+  retro_after_day?: number | null;
+  /** Startup Flow: the length of a retrospective in minutes. */
+  retro_minutes?: number;
   /** Moves, rolls and spends wait (US-06). */
   paused: boolean;
   /** Money lost when the emergency card is still open after the last day (US-13). */
@@ -81,6 +85,9 @@ export type SessionTemplate = "startup_flow" | "legoscrum";
 export interface SessionSettings {
   /** Days of the game, 1 to 30. */
   total_days: number;
+  /** A team's retrospective starts by itself after this day; null: only by hand. */
+  retro_after_day: number | null;
+  retro_minutes: number;
   lead_time_convention: LeadTimeConvention;
   cycle_time_definition: CycleTimeDefinition;
   emergency_penalty: number;
@@ -127,6 +134,31 @@ export interface TeamState extends Team {
   captain_by_facilitator: boolean;
   /** Every member of the team with her votes. */
   votes: CaptainVotes[];
+  /** The team is in its retrospective now and does not play. */
+  in_retro?: boolean;
+}
+
+/** A retrospective of one team with the numbers of the days it looks back on (US-22). */
+export interface Retro {
+  id: string;
+  team_id: string;
+  team_name: string;
+  /** 1 for the team's first retrospective. */
+  number: number;
+  first_day: number;
+  after_day: number;
+  minutes: number;
+  /** It started by itself after the day set for the session. */
+  automatic: boolean;
+  started_at: string;
+  ended_at: string | null;
+  /** Advisory timer: 0 when up, null once the retrospective has ended. */
+  seconds_left: number | null;
+  done_cards: number;
+  stuck_cards: number;
+  money_earned: number;
+  points_spent: number;
+  roi: number | null;
 }
 
 export type WorkStage = "analysis" | "development" | "testing";
@@ -141,6 +173,8 @@ export interface Card {
   stage: string;
   state: "in_progress" | "ready" | null;
   is_blocked: boolean;
+  /** Points of its own stage that still unblock the card; null when it is not blocked. */
+  unblock_points_left?: number | null;
   /** Work squares still to cross out, by work stage code. */
   squares_left: Record<string, number>;
   /** The card's work squares, by work stage code (same keys as `squares_left`). */
@@ -187,6 +221,8 @@ export interface Board {
   /** The caller is the team's captain (she closes the day). */
   is_captain: boolean;
   close_day: CloseDay;
+  /** The retrospective the team is in now: until it ends the team cannot play. */
+  retro?: Retro | null;
   wip_limits_enabled: boolean;
   cards: Card[];
   wip: WipCounter[];

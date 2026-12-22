@@ -13,6 +13,7 @@ from agilesim.api.routers import (
     events,
     game,
     live,
+    retro,
     scrum,
     sessions,
 )
@@ -47,6 +48,7 @@ def create_app() -> FastAPI:
     app.include_router(game.router, prefix=API_PREFIX)
     app.include_router(events.router, prefix=API_PREFIX)
     app.include_router(cards.router, prefix=API_PREFIX)
+    app.include_router(retro.router, prefix=API_PREFIX)
     app.include_router(assistant.router, prefix=API_PREFIX)
     app.include_router(admin.router, prefix=API_PREFIX)
     app.include_router(scrum.router, prefix=API_PREFIX)

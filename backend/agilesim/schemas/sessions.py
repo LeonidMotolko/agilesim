@@ -10,8 +10,11 @@ from agilesim.core.constants import (
     GAME_DAYS,
     JOIN_CODE_LENGTH,
     MAX_GAME_DAYS,
+    MAX_RETRO_MINUTES,
     MAX_TIMER_MINUTES,
     MIN_GAME_DAYS,
+    RETRO_AFTER_DAY,
+    RETRO_MINUTES,
 )
 from agilesim.db.enums import (
     CycleTimeDefinition,
@@ -36,6 +39,19 @@ class SessionCreate(BaseModel):
         ge=MIN_GAME_DAYS,
         le=MAX_GAME_DAYS,
         description="Startup Flow: the number of days every team plays",
+    )
+    retro_after_day: int | None = Field(
+        default=RETRO_AFTER_DAY,
+        ge=MIN_GAME_DAYS,
+        le=MAX_GAME_DAYS,
+        description="Startup Flow: a team's retrospective starts by itself when the team closes "
+        "this day; null: only by hand. The last day of the game starts none",
+    )
+    retro_minutes: int = Field(
+        default=RETRO_MINUTES,
+        ge=1,
+        le=MAX_RETRO_MINUTES,
+        description="Startup Flow: the length of a retrospective",
     )
     lead_time_convention: LeadTimeConvention = Field(
         default=LeadTimeConvention.DIFFERENCE,
@@ -68,6 +84,19 @@ class SessionSettingsUpdate(BaseModel):
         le=MAX_GAME_DAYS,
         description="The number of days; changeable only in the lobby",
     )
+    retro_after_day: int | None = Field(
+        default=None,
+        ge=MIN_GAME_DAYS,
+        le=MAX_GAME_DAYS,
+        description="The day after which a team's retrospective starts by itself; an explicit "
+        "null switches that off, a missing field changes nothing. Changeable at any time",
+    )
+    retro_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_RETRO_MINUTES,
+        description="The length of a retrospective; changeable at any time",
+    )
 
 
 class SessionOut(BaseModel):
@@ -93,6 +122,11 @@ class SessionOut(BaseModel):
         default=None,
         description="The length of the game timer that was set, in minutes; null: none set",
     )
+    retro_after_day: int | None = Field(
+        default=None,
+        description="A team's retrospective starts by itself after this day; null: only by hand",
+    )
+    retro_minutes: int = RETRO_MINUTES
     paused: bool = Field(default=False, description="Moves, rolls and spends wait (US-06)")
     emergency_penalty: float = 0
     dev_bonus_capped: bool = False
@@ -150,6 +184,9 @@ class TeamOut(BaseModel):
         default=None,
         description="The member the calling player voted for as captain; null for the "
         "facilitator, a visitor and a player who has not voted",
+    )
+    in_retro: bool = Field(
+        default=False, description="The team is in its retrospective now and does not play"
     )
 
 

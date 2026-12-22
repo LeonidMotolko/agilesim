@@ -160,6 +160,23 @@ def test_players_vote_a_captain_and_the_captain_closes_the_day(
     expect(ann.get_by_role("button", name="Roll the Analysis die")).to_be_enabled(timeout=SLOW)
 
 
+def hold_the_retrospective(page: Page, player: Page, team: str) -> None:
+    """Closing day 4 stops the team by itself (US-22): the facilitator is told, the players see
+    their numbers on a locked board, the WIP limits stay off, and she ends it."""
+    notice = page.get_by_text(f"{team} is in its retrospective after day 4 (it started by itself).")
+    expect(notice).to_be_visible(timeout=SLOW)
+    expect(player.get_by_role("heading", name="Retrospective 1: days 1\u20134")).to_be_visible(
+        timeout=SLOW
+    )
+    expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_disabled()
+    expect(page.locator(".session-head").get_by_text("WIP limits on")).to_have_count(0)
+    page.get_by_role("link", name="Open Retrospective").click()
+    page.get_by_role("button", name=f"End the retrospective of {team}").click()
+    expect(notice).to_have_count(0, timeout=SLOW)
+    expect(player.get_by_role("button", name="Roll the Analysis die")).to_be_enabled(timeout=SLOW)
+    open_section(page, "Teams")
+
+
 def test_the_end_of_the_game_is_shown_to_the_player(
     page: Page, facilitator: Account, new_player_page: Callable[[], Page]
 ) -> None:
@@ -184,6 +201,8 @@ def test_the_end_of_the_game_is_shown_to_the_player(
             page.get_by_role("button", name="Switch on WIP limits").click()
             expect(page.locator(".session-head").get_by_text("WIP limits on")).to_be_visible()
         force_close_day(page, team, day)
+        if day == 4:
+            hold_the_retrospective(page, player, team)
 
     # --- after its last day the team has finished, and so has the session ---
     expect(teams.get_by_text("Finished", exact=True)).to_be_visible(timeout=SLOW)

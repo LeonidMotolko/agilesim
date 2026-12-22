@@ -13,6 +13,7 @@ import type {
   GameEvent,
   GameSession,
   Participant,
+  Retro,
   SpendResult,
   TeamFeedback,
   TeamState,
@@ -23,7 +24,9 @@ import {
   FeedbackCard,
   PlayPage,
   RefactoringOffer,
+  CloseDayBar,
   SpendPanel,
+  usablePoints,
   SurveyCard,
   describeRoll,
   describeSpend,
@@ -158,9 +161,29 @@ describe("SpendPanel", () => {
     expect(screen.getByText("ID-104 needs 2 Development points; you have 7")).toBeVisible();
   });
 
-  it("spends the points of the card's own stage, up to 7 after refactoring", () => {
+  it("offers no more points than the card can use, so the server never refuses them", () => {
+    // The supervisor's case: the die gave more points than the card needs.
     const onSpend = vi.fn();
     render(<SpendPanel board={boardWith()} selectedId="c1" busy={false} onSpend={onSpend} />);
+
+    for (let press = 0; press < 8; press += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "More points" }));
+    }
+    expect(screen.getByLabelText("Points to spend")).toHaveTextContent("2");
+    expect(screen.getByRole("button", { name: "More points" })).toBeDisabled();
+  });
+
+  it("spends the points of the card's own stage, up to 7 after refactoring", () => {
+    const onSpend = vi.fn();
+    const big = card({ squares_left: { development: 9 } });
+    render(
+      <SpendPanel
+        board={boardWith({ cards: [big] })}
+        selectedId="c1"
+        busy={false}
+        onSpend={onSpend}
+      />,
+    );
 
     expect(screen.getByRole("radio", { name: "Development, 7 points left" })).toBeChecked();
     for (let press = 0; press < 8; press += 1) {
@@ -933,6 +956,56 @@ describe("teamBadge", () => {
   });
 });
 
+describe("usablePoints", () => {
+  it("counts help half and a block by the points it still needs", () => {
+    const needsTwo = card({ squares_left: { development: 2 } });
+    expect(usablePoints(needsTwo, "development")).toBe(2);
+    expect(usablePoints(needsTwo, "analysis")).toBe(4);
+    expect(usablePoints(card({ is_blocked: true, unblock_points_left: 1 }), "development")).toBe(1);
+  });
+});
+
+const RETRO: Retro = {
+  id: "r1",
+  team_id: "t1",
+  team_name: "Rockets",
+  number: 1,
+  first_day: 1,
+  after_day: 4,
+  minutes: 15,
+  automatic: true,
+  started_at: "2026-12-22T10:00:00Z",
+  ended_at: null,
+  seconds_left: 900,
+  done_cards: 1,
+  stuck_cards: 3,
+  money_earned: 40,
+  points_spent: 21,
+  roi: 1.9,
+};
+
+describe("CloseDayBar", () => {
+  it("says that unused points do not stop the day", () => {
+    const ready = boardWith({ is_captain: true, close_day: { allowed: true, reasons: [] } });
+    render(<CloseDayBar board={ready} busy={false} locked={null} onCloseDay={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Close day 3" })).toBeEnabled();
+    expect(screen.getByText(/10 unused points will be lost/)).toBeInTheDocument();
+  });
+
+  it("tells the other players who closes the day and what is missing", () => {
+    const waiting = boardWith({
+      captain_name: "Anna",
+      close_day: { allowed: false, reasons: ["Roll the Testing die."] },
+    });
+    render(<CloseDayBar board={waiting} busy={false} locked={null} onCloseDay={vi.fn()} />);
+
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("Your captain Anna closes the day.")).toBeInTheDocument();
+    expect(screen.getByText("Roll the Testing die.")).toBeInTheDocument();
+  });
+});
+
 describe("PlayPage of the captain", () => {
   const anna: Participant = {
     id: "p1",
@@ -1003,6 +1076,30 @@ describe("PlayPage of the captain", () => {
     fireEvent.click(close);
 
     await waitFor(() => expect(api.closeTeamDay).toHaveBeenCalledWith("t1", 3));
+  });
+
+  it("closes the day on the board itself", async () => {
+    renderPlay();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Close day 3" }));
+
+    await waitFor(() => expect(api.closeTeamDay).toHaveBeenCalledWith("t1", 3));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /^End of day/ })).toHaveFocus());
+  });
+
+  it("shows the team's numbers and locks the board during the retrospective", async () => {
+    vi.mocked(api.board).mockResolvedValue(
+      boardWith({ is_captain: true, retro: RETRO, close_day: { allowed: true, reasons: [] } }),
+    );
+    renderPlay();
+
+    expect(
+      await screen.findByRole("heading", { name: "Retrospective 1: days 1–4" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Stuck in Development or Testing").nextSibling).toHaveTextContent("3");
+    expect(screen.getByRole("timer")).toHaveTextContent(/^Retrospective 1[45]:/);
+    expect(screen.getByRole("button", { name: "Close day 3" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Roll the Testing die" })).toBeDisabled();
   });
 
   it("votes with the player's choice and marks a card that entered today", async () => {

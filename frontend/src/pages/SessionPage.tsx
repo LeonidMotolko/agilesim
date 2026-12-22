@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 
 import { AssistantPanel } from "../components/AssistantPanel";
 import { ConfirmButton } from "../components/ConfirmButton";
@@ -14,10 +14,12 @@ import { FeedbackHistory } from "../components/FeedbackList";
 import { GameTimer } from "../components/GameTimer";
 import { LogExport, ResultsPanel } from "../components/ResultsPanel";
 import { RoundsPanel } from "../components/RoundsPanel";
+import { RetroPanel, retroNotice, runningRetros } from "../components/RetroPanel";
 import { ParticipantsPanel } from "../components/ParticipantsPanel";
 import {
   SectionLayout,
   SectionPlaceholder,
+  VIEW_PARAM,
   useSection,
   type SectionBadge,
   type SectionItem,
@@ -27,6 +29,7 @@ import { StepBar } from "../components/StepBar";
 import { SurveyPanel } from "../components/SurveyPanel";
 import { TeamBoardViewer } from "../components/TeamBoardViewer";
 import { TeamsPanel } from "../components/TeamsPanel";
+import { useToast } from "../components/Toasts";
 import {
   MAX_DAYS,
   MAX_TIMER_MINUTES,
@@ -255,6 +258,7 @@ export const FACILITATOR_SECTIONS = [
   "boards",
   "dashboard",
   "events",
+  "retro",
   "cards",
   "assistant",
   "results",
@@ -269,6 +273,7 @@ const SECTION_LABELS: Record<FacilitatorSection, string> = {
   boards: "Boards",
   dashboard: "Dashboard",
   events: "Events",
+  retro: "Retrospective",
   cards: "Cards",
   assistant: "Assistant",
   results: "Results",
@@ -314,8 +319,13 @@ function KanbanSession({
     (signal: AbortSignal) => api.listParticipants(sessionId, signal),
     [sessionId],
   );
+  const loadRetros = useCallback(
+    (signal: AbortSignal) => api.sessionRetros(sessionId, signal),
+    [sessionId],
+  );
   const refresh = { pollMs: SAFETY_POLL_MS, refreshKey: version };
   const teams = useAsync(loadTeams, refresh);
+  const retros = useAsync(loadRetros, refresh);
   const step = useAsync(loadStep, refresh);
   const events = useAsync(loadEvents, refresh);
   const participants = useAsync(loadParticipants, refresh);
@@ -324,7 +334,28 @@ function KanbanSession({
   // Counts the approvals on this page, so the published history reloads at once.
   const [published, setPublished] = useState(0);
 
+  // A retrospective that starts by itself is announced once, on whatever section she is; the
+  // banner in the status bar stays until she ends it.
+  const { notify } = useToast();
+  const knownRetros = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (retros.data === null) {
+      return;
+    }
+    const known = knownRetros.current;
+    knownRetros.current = new Set(retros.data.map((retro) => retro.id));
+    if (known === null) {
+      return;
+    }
+    for (const retro of runningRetros(retros.data)) {
+      if (retro.automatic && !known.has(retro.id)) {
+        notify(retroNotice(retro));
+      }
+    }
+  }, [retros.data, notify]);
+
   const teamList = teams.data ?? [];
+  const openRetros = runningRetros(retros.data ?? []);
   const lobby = game.status === "lobby";
   const running = game.status === "running";
   const finished = game.status === "finished";
@@ -333,6 +364,7 @@ function KanbanSession({
     reloadSession();
     teams.reload();
     step.reload();
+    void retros.reload();
   };
 
   const run = async (work: () => Promise<unknown>) => {
@@ -346,6 +378,9 @@ function KanbanSession({
   const badges: Partial<Record<FacilitatorSection, SectionBadge | null>> = {
     events: countBadge(waitingEvents(events.data ?? []), (count) =>
       count === 1 ? "1 event waits for you" : `${count} events wait for you`,
+    ),
+    retro: countBadge(openRetros.length, (count) =>
+      count === 1 ? "1 team is in its retrospective" : `${count} teams are in a retrospective`,
     ),
     participants: countBadge(withoutTeam, (count) =>
       count === 1 ? "1 participant has no team" : `${count} participants have no team`,
@@ -380,6 +415,14 @@ function KanbanSession({
       <div className="join-ticket">
         <span>Join code</span>
         <code className="join-code">{game.join_code}</code>
+      </div>
+      <div className="status-bar-alerts" aria-live="polite">
+        {openRetros.map((retro) => (
+          <p key={retro.id} className="banner banner-warning retro-notice">
+            <span>{retroNotice(retro)}.</span>
+            <Link to={{ search: `?${VIEW_PARAM}=retro` }}>Open Retrospective</Link>
+          </p>
+        ))}
       </div>
     </header>
   );
@@ -501,6 +544,10 @@ function KanbanSession({
             void events.reload();
           }}
         />
+      ) : null}
+
+      {section === "retro" ? (
+        <RetroPanel game={game} teams={teamList} retros={retros.data ?? []} onChanged={reloadAll} />
       ) : null}
 
       {section === "cards" ? (

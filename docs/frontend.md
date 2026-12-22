@@ -191,6 +191,7 @@ the delay with 36 users against a deployment; there is no load test in CI.
 | `exportLog` | `GET /sessions/{id}/export.xlsx` or `…/export.csv` (file with the access token, saved by `saveFile`) |
 | `startGame`, `setWipLimits`, `results` | `POST /sessions/{id}/start`, `…/wip-limits` (any day), `GET …/results` |
 | `mySurvey`, `answerSurvey`, `surveyResults`, `exportSurvey` | `GET/POST /participants/me/survey`, `GET /sessions/{id}/survey`, `…/survey.csv` (US-25) |
+| `sessionRetros`, `startRetro`, `endRetro` | `GET /sessions/{id}/retrospectives` (every retrospective with its numbers), `POST /teams/{tid}/retrospective` (`minutes`), `POST /teams/{tid}/retrospective/end` |
 | `listEvents`, `eventLibrary`, `createEvent`, `applyEvent`, `dismissEvent` | `…/events` (every event carries `effect_text`, `team_ids` and `team_days`), `GET …/events/library` (the scenario's event cards), `POST …/events` (`library_code`, or an own event: title, text, `effect`, `stage`, `amount`, `points`, `from_ai`; both with `team_ids`, default every team playing; applied at once), `…/events/{id}/apply`, `…/dismiss` (only for a waiting draft) |
 | `board`, `flow`, `teamFeedback`, `sessionFeedback` | `GET /teams/{id}/board` (cards with `squares_left` and `squares_total`, the player's `my_vote_id`), `GET /teams/{id}/flow`, `GET /teams/{id}/feedback` (approved retrospective feedback, newest first, each with `number`, `team_day`, `created_at`), `GET /sessions/{id}/feedback` (the facilitator's history: every team with its `items`) |
 | `rollDie`, `spend`, `moveCard` | `POST /teams/{id}/dice`, `…/spend` (`help: true` for help to another stage), `…/cards/{card}/move` |
@@ -335,6 +336,19 @@ flowchart LR
     E --> G[The team's next day]
     H[Facilitator: Close day N] -->|422: asked, then force| G
 ```
+
+## Retrospective of a team (feedback of 22 December)
+
+US-22 and step 8a of UC-01: every team has its own retrospective, by itself after the chosen day or
+by hand at any time.
+
+| Component | What it does |
+| --- | --- |
+| `SessionPage` | A banner in the status bar for every team in a retrospective, a badge on the section, and a toast when one starts by itself, so the facilitator learns it on any section |
+| `RetroPanel` | "Starts by itself after day" (empty: only by hand) and "Length in minutes", saved at any time; per team "Start retrospective" with the minutes given, or the timer and "End retrospective"; the numbers of every retrospective. It never touches the WIP limits |
+| `TeamRetro` | The player's Board section during a retrospective: cards in Done, stuck cards, money, points, the timer and three questions; the board below is locked (`lockReason`) |
+| `CloseDayBar` | "End of day N" on the Board section: the captain's "Close day N", what is missing, and that unused points do not stop the day |
+| `usablePoints` | The spend form offers no more points than the card can use |
 
 ## Session sections (feedback of 13 December)
 

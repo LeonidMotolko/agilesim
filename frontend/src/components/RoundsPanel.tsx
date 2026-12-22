@@ -27,7 +27,7 @@ function roundTitle(round: GameRound): string {
 }
 
 /**
- * Retrospective 1 and the final screen (US-22): per team, the cards finished in each round, the
+ * The final screen (US-22; the retrospectives have their own section): per team, the cards finished in each round, the
  * cards stuck in Development or Testing at its end, the money and the dice points of the round.
  * Rounds are shown side by side, so the effect of the WIP limits of Round 2 can be discussed.
  */
@@ -48,8 +48,8 @@ export function RoundsPanel({
     <section className="panel" aria-labelledby="rounds-title">
       <h2 id="rounds-title">Rounds</h2>
       <p className="hint">
-        Stuck: cards in Development or Testing at the end of the round. Use Round 1 for
-        Retrospective 1; after day 8 both rounds are side by side.
+        Stuck: cards in Development or Testing at the end of the round. A team&apos;s Round 2 starts
+        on its day when the WIP limits were first switched on.
       </p>
       {rounds.loading && rounds.data === null ? <LoadingState label="Loading rounds…" /> : null}
       <ErrorBanner error={rounds.error} />

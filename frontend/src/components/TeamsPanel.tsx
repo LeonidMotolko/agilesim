@@ -165,7 +165,8 @@ export function TeamsPanel({
       <ul className="plain-list team-list" ref={listRef}>
         {teams.map((team) => {
           const asking = force !== null && force.teamId === team.id ? force : null;
-          const canClose = running && !paused && !team.finished && team.current_day > 0;
+          const inRetro = team.in_retro === true;
+          const canClose = running && !paused && !team.finished && team.current_day > 0 && !inRetro;
           return (
             <li key={team.id} className="team-row">
               <div className="team-row-head">
@@ -173,6 +174,7 @@ export function TeamsPanel({
                 <span className={`chip${team.finished ? " chip-done" : ""}`}>
                   {teamDayText(team, totalDays)}
                 </span>
+                {inRetro ? <span className="chip chip-paused">In its retrospective</span> : null}
               </div>
               <p className="card-meta">
                 Captain: {captainText(team)}
