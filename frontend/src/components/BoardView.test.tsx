@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Board, Card } from "../types/api";
-import { BoardView, StageProgress, enteredTodayReason } from "./BoardView";
+import { BoardView, StageProgress, canMoveOn, canTakePoints, waitText } from "./BoardView";
 
 function card(overrides: Partial<Card> = {}): Card {
   return {
@@ -45,6 +45,15 @@ function boardOf(cards: Card[], overrides: Partial<Board> = {}): Board {
     my_vote_id: null,
     ...overrides,
   };
+}
+
+/** A card in the Done list of Analysis: it can move on. */
+function readyCard(overrides: Partial<Card> = {}): Card {
+  return card({
+    state: "ready",
+    squares_left: { analysis: 0, development: 4, testing: 3 },
+    ...overrides,
+  });
 }
 
 /** jsdom has no DataTransfer; the board only sets data and reads the types. */
@@ -94,28 +103,61 @@ describe("BoardView", () => {
     expect(screen.getByRole("list", { name: "Done cards" })).toBeInTheDocument();
   });
 
-  it("marks a card that entered today and disables its buttons with the reason", () => {
-    const entered = card({ entered_today: true });
+  it("offers only what a card can do today: work, wait for the night, or move on", () => {
+    const working = card();
+    const finished = card({
+      id: "c2",
+      number: 102,
+      finished_today: true,
+      squares_left: { analysis: 0, development: 4, testing: 3 },
+    });
+    const ready = card({
+      ...finished,
+      id: "c3",
+      number: 103,
+      state: "ready",
+      finished_today: false,
+    });
     render(
-      <BoardView board={boardOf([entered], { day: 4 })} onMove={vi.fn()} onSelect={vi.fn()} />,
+      <BoardView
+        board={boardOf([working, finished, ready], { day: 4 })}
+        onMove={vi.fn()}
+        onSelect={vi.fn()}
+      />,
     );
+    const tile = (number: number) =>
+      within(screen.getByText(`ID-${number}`).closest("li") as HTMLElement);
 
-    expect(screen.getByText("Entered today")).toBeVisible();
-    const reason = "ID-101 entered Analysis today: it can take Analysis points and move from day 5";
-    for (const name of ["Work on it", "Move to Development"]) {
-      const button = screen.getByRole("button", { name });
-      expect(button).toBeDisabled();
-      expect(button).toHaveAccessibleDescription(reason);
-    }
-    expect(screen.getByText("ID-101").closest("li")).toHaveAttribute("draggable", "false");
+    expect(tile(101).getByRole("button", { name: "Work on it" })).toBeEnabled();
+    expect(tile(101).queryByRole("button", { name: /Move/ })).not.toBeInTheDocument();
+    expect(tile(102).queryByRole("button")).not.toBeInTheDocument();
+    expect(tile(102).getByText("Finished today: moves on from day 5")).toBeVisible();
+    expect(tile(103).getByRole("button", { name: "Move to Development" })).toBeEnabled();
+    expect(tile(103).queryByRole("button", { name: "Work on it" })).not.toBeInTheDocument();
+    expect(screen.getByText("ID-102").closest("li")).toHaveAttribute("draggable", "false");
+    expect(screen.getByText("ID-103").closest("li")).toHaveAttribute("draggable", "true");
   });
 
-  it("explains the wait of a card added to the backlog today, and none in Done", () => {
-    expect(enteredTodayReason(card({ stage: "backlog", entered_today: true }), 3)).toBe(
-      "ID-101 was added today: it can be pulled from day 4",
+  it("says when a card without work left moves on", () => {
+    const done = { analysis: 0, development: 0, testing: 0 };
+    const finished = card({ squares_left: done, finished_today: true });
+    expect(waitText(finished, 3, 8)).toBe("Finished today: moves on from day 4");
+    expect(waitText({ ...finished, stage: "testing" }, 8, 8)).toBe(
+      "Goes to Done when the day closes",
     );
-    expect(enteredTodayReason(card({ stage: "done", entered_today: true }), 3)).toBeNull();
-    expect(enteredTodayReason(card(), 3)).toBeNull();
+    expect(waitText(finished, 8, 8)).toBe("Finished today");
+    // A card without work in this stage: ready at once, but one stage a day.
+    expect(waitText(card({ squares_left: done, state: "ready", entered_today: true }), 3, 8)).toBe(
+      "No work here: moves on from day 4",
+    );
+    expect(waitText(card(), 3, 8)).toBeNull();
+    expect(waitText(card({ stage: "backlog", state: null }), 3, 8)).toBeNull();
+  });
+
+  it("lets points go to a blocked card, which does not move", () => {
+    const blocked = card({ state: "ready", is_blocked: true, squares_left: { analysis: 0 } });
+    expect(canTakePoints(blocked)).toBe(true);
+    expect(canMoveOn(blocked)).toBe(false);
   });
 
   it("lets a keyboard user focus the scrolling board and columns even without cards", () => {
@@ -135,10 +177,12 @@ describe("BoardView", () => {
 
   it("shows no buttons to a viewer and a move button to a player", () => {
     const { rerender } = render(<BoardView board={boardOf([card()])} />);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    // The stage tabs only show a column; nothing on a card can be pressed.
+    const ticket = screen.getByText("ID-101").closest("li")!;
+    expect(within(ticket).queryByRole("button")).not.toBeInTheDocument();
 
     const onMove = vi.fn();
-    rerender(<BoardView board={boardOf([card()])} onMove={onMove} onSelect={vi.fn()} />);
+    rerender(<BoardView board={boardOf([readyCard()])} onMove={onMove} onSelect={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Move to Development" }));
 
     expect(onMove).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), "development");
@@ -186,23 +230,44 @@ describe("BoardView", () => {
     expect(moved).not.toHaveFocus();
   });
 
-  it("shortens a long row of squares to four boxes and the rest as a number", () => {
-    const long = card({ squares_left: { analysis: 8, development: 5, testing: 1 } });
-    const { container } = render(<BoardView board={boardOf([long])} />);
-
-    const rows = container.querySelectorAll(".squares li");
-    expect(rows[0]?.querySelectorAll("i")).toHaveLength(4);
-    expect(rows[0]?.querySelector(".sq-more")).toHaveTextContent("+4");
-    expect(rows[1]?.querySelectorAll("i")).toHaveLength(5);
-    expect(rows[1]?.querySelector(".sq-more")).toBeNull();
-  });
-
-  it("shows the squares left in the card's stage as a number and a bar", () => {
+  it("draws one square per point of the stage, the full ones still to do", () => {
     const { container } = render(<BoardView board={boardOf([card()])} />);
 
-    // Analysis: 1 of 3 squares left, so two thirds of the bar are filled.
+    // Analysis: 1 of 3 squares left. The sentence says it, the squares only repeat it.
+    const row = container.querySelector(".work-squares");
     expect(screen.getByText("ID-101").closest("li")).toHaveTextContent("Analysis 1 left of 3");
-    expect(container.querySelector<HTMLElement>(".card-progress-bar i")?.style.width).toBe("67%");
+    expect(row).toHaveAttribute("aria-hidden", "true");
+    expect(row?.querySelectorAll("i")).toHaveLength(3);
+    expect(row?.querySelectorAll("i.on")).toHaveLength(1);
+  });
+
+  it("lists the work of the later stages as numbers, without the stages already passed", () => {
+    render(
+      <BoardView
+        board={boardOf([
+          card({ stage: "development", squares_left: { analysis: 2, development: 5, testing: 1 } }),
+        ])}
+      />,
+    );
+
+    const later = screen.getByRole("list", { name: "Work in the next stages" });
+    expect(later).toHaveTextContent(/^Testing 1$/);
+  });
+
+  it("brings a column into view from the stage tabs of a narrow board", () => {
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo as typeof Element.prototype.scrollTo;
+    render(<BoardView board={boardOf([card()])} />);
+
+    const tabs = screen.getByRole("group", { name: "Show a column" });
+    expect(within(tabs).getAllByRole("button")).toHaveLength(5);
+    fireEvent.click(within(tabs).getByRole("button", { name: /^Testing/ }));
+
+    expect(scrollTo).toHaveBeenCalledOnce();
+    expect(within(tabs).getByRole("button", { name: /^Testing/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("says when the stage's work is done, when a card has none, and falls back without totals", () => {
@@ -267,7 +332,7 @@ describe("BoardView", () => {
 
   it("moves a card dragged onto the next column", () => {
     const onMove = vi.fn();
-    render(<BoardView board={boardOf([card()])} onMove={onMove} onSelect={vi.fn()} />);
+    render(<BoardView board={boardOf([readyCard()])} onMove={onMove} onSelect={vi.fn()} />);
     const tile = screen.getByText("ID-101").closest("li");
     expect(tile).toHaveAttribute("draggable", "true");
     const dataTransfer = fakeDataTransfer();
@@ -286,7 +351,7 @@ describe("BoardView", () => {
 
   it("accepts a dragged card only in the next column", () => {
     const onMove = vi.fn();
-    render(<BoardView board={boardOf([card()])} onMove={onMove} onSelect={vi.fn()} />);
+    render(<BoardView board={boardOf([readyCard()])} onMove={onMove} onSelect={vi.fn()} />);
     const dataTransfer = fakeDataTransfer();
 
     const tile = screen.getByText("ID-101").closest("li") as HTMLElement;
@@ -301,7 +366,7 @@ describe("BoardView", () => {
 
   it("clears the drop hint when a poll moves the dragged card away (S2)", () => {
     const { rerender } = render(
-      <BoardView board={boardOf([card()])} onMove={vi.fn()} onSelect={vi.fn()} />,
+      <BoardView board={boardOf([readyCard()])} onMove={vi.fn()} onSelect={vi.fn()} />,
     );
     const tile = screen.getByText("ID-101").closest("li") as HTMLElement;
     fireEvent.dragStart(tile, { dataTransfer: fakeDataTransfer() });
@@ -310,7 +375,7 @@ describe("BoardView", () => {
     // Another player moved the card; its tile is remounted and dragend never comes.
     rerender(
       <BoardView
-        board={boardOf([card({ stage: "development" })])}
+        board={boardOf([readyCard({ stage: "development", state: "in_progress" })])}
         onMove={vi.fn()}
         onSelect={vi.fn()}
       />,
@@ -322,14 +387,16 @@ describe("BoardView", () => {
 
   it("does not let a viewer, a card in Done or a busy board drag", () => {
     const done = card({ id: "c2", number: 102, stage: "done", squares_left: {} });
-    const { rerender } = render(<BoardView board={boardOf([card(), done])} />);
+    const { rerender } = render(<BoardView board={boardOf([readyCard(), done])} />);
     expect(screen.getByText("ID-101").closest("li")).toHaveAttribute("draggable", "false");
 
-    rerender(<BoardView board={boardOf([card(), done])} onMove={vi.fn()} onSelect={vi.fn()} />);
+    rerender(
+      <BoardView board={boardOf([readyCard(), done])} onMove={vi.fn()} onSelect={vi.fn()} />,
+    );
     expect(screen.getByText("ID-102").closest("li")).toHaveAttribute("draggable", "false");
 
     rerender(
-      <BoardView board={boardOf([card(), done])} onMove={vi.fn()} onSelect={vi.fn()} busy />,
+      <BoardView board={boardOf([readyCard(), done])} onMove={vi.fn()} onSelect={vi.fn()} busy />,
     );
     expect(screen.getByText("ID-101").closest("li")).toHaveAttribute("draggable", "false");
   });

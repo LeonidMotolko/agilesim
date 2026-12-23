@@ -1,9 +1,9 @@
 """Security headers on every response (NFR-05; the warnings of the OWASP ZAP baseline scan).
 
 The API gets the headers that suit any response. The pages of the frontend also get a Content
-Security Policy: scripts, data and frames only from the site itself, styles and fonts also from
-Google Fonts (``index.html`` loads them). nginx of Docker Compose sends the same values for the
-pages it serves (``frontend/nginx.conf``); keep both in step.
+Security Policy: scripts, styles, fonts and data only from the site itself (the fonts are part of
+the build since 23 December, so no page asks Google for them). nginx of Docker Compose sends the
+same values for the pages it serves (``frontend/nginx.conf``); keep both in step.
 """
 
 from starlette.datastructures import MutableHeaders
@@ -18,8 +18,8 @@ COMMON_HEADERS = {
 }
 PAGE_CSP = (
     "default-src 'self'; script-src 'self'; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "font-src 'self'; img-src 'self' data:; connect-src 'self'; "
     "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 )
 # Only the all-in-one site runs behind HTTPS (Render); browsers ignore the header over HTTP.

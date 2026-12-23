@@ -5,8 +5,9 @@ from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
+from agilesim.db.enums import EventStatus
 from agilesim.db.models import GameEvent, GameEventTeam, ScenarioEvent
 
 
@@ -58,6 +59,29 @@ class EventRepository:
             .with_for_update(of=GameEvent)
         ).first()
         return (row[0], row[1]) if row else None
+
+    def due(
+        self, session_id: uuid.UUID, team_id: uuid.UUID, day: int
+    ) -> list[tuple[GameEvent, ScenarioEvent | None]]:
+        """The planned events that hit the team on ``day``, in the order they were planned: those
+        for all teams and those that name it, unless it was hit or skipped already."""
+        target = aliased(GameEventTeam)
+        rows = self._session.execute(
+            sa.select(GameEvent, ScenarioEvent)
+            .outerjoin(ScenarioEvent, ScenarioEvent.id == GameEvent.scenario_event_id)
+            .outerjoin(target, sa.and_(target.event_id == GameEvent.id, target.team_id == team_id))
+            .where(
+                GameEvent.session_id == session_id,
+                GameEvent.planned.is_(True),
+                GameEvent.planned_day == day,
+                GameEvent.status.in_([EventStatus.CONFIRMED, EventStatus.APPLIED]),
+                sa.or_(GameEvent.for_all_teams.is_(True), target.team_id.is_not(None)),
+                target.day.is_(None),
+                target.skipped_reason.is_(None),
+            )
+            .order_by(GameEvent.created_at, GameEvent.id)
+        )
+        return [(event, template) for event, template in rows]
 
     # ------------------------------------------------------------------ the teams an event hits
 

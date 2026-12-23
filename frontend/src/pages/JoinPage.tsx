@@ -5,10 +5,18 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { FormField } from "../components/FormField";
 import { useAction } from "../hooks/useAction";
 import { api } from "../services/api";
+import { ApiError } from "../services/http";
 import { useAuth } from "../state/AuthContext";
 import type { Team } from "../types/api";
 import { fieldErrors } from "../utils/errors";
 import { validateJoinCode, validateName, type FormErrors } from "../utils/validation";
+
+/** A code nobody has is the usual mistake here, and it needs words about the code. */
+function lookupProblem(error: unknown): unknown {
+  return error instanceof ApiError && error.status === 404
+    ? "No game has this code. Check its six characters with your facilitator."
+    : error;
+}
 
 export function JoinPage() {
   const { auth, joinGame } = useAuth();
@@ -102,7 +110,7 @@ export function JoinPage() {
           <button type="submit" disabled={lookup.busy}>
             Find my game
           </button>
-          <ErrorBanner error={lookup.error} />
+          <ErrorBanner error={lookupProblem(lookup.error)} />
         </form>
       ) : (
         <form onSubmit={handleJoin} noValidate>

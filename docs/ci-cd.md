@@ -162,7 +162,7 @@ First run, 12 December 2026, against https://agilesim.onrender.com
 62 PASS, 6 warnings, none of high risk: cache-control directives (10015), storable content
 (10049), `style-src 'unsafe-inline'` in the CSP (10055, kept for the styles React sets at run time),
 "modern web application" (10109, informational), no Subresource Integrity on the Google Fonts
-stylesheet (90003) and no Cross-Origin-Embedder-Policy (90004). NFR-05 asks for no high-severity
+stylesheet (90003; the fonts are served by the site since 23 December) and no Cross-Origin-Embedder-Policy (90004). NFR-05 asks for no high-severity
 finding, so it is met.
 
 All workflows have `permissions: contents: read` (the publish job adds `packages: write`) and a
@@ -227,8 +227,7 @@ pre-commit hook, not in CI.
 
 Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
 `Referrer-Policy` and `Permissions-Policy` (`agilesim/core/security_headers.py`); the pages also
-get a Content Security Policy (scripts only from the site, styles and fonts also from Google
-Fonts) and, on Render, HSTS. nginx of Docker Compose sends the same page headers
+get a Content Security Policy (scripts, styles and fonts only from the site) and, on Render, HSTS. nginx of Docker Compose sends the same page headers
 (`frontend/nginx.conf`). The `zap` workflow checks them on the deployed site.
 
 ## Requirements map

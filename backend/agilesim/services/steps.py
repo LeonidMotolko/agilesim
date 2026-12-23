@@ -47,9 +47,10 @@ HELP: dict[str, str] = {
     "play": (
         "Every team plays at its own pace. A team rolls each of its three dice once a day "
         "(Analysis, Development, Testing), spends the points on its cards (help from another "
-        "stage counts half) and moves finished cards one column forward. A card that entered a "
-        "column today waits for the next day. When every die is rolled and at least one point "
-        "is spent, the team's captain closes the day. Trigger events from the library and "
+        "stage counts half). A card finished today stays in progress until the day closes; the "
+        "next day it is in the Done list, and the team moves it to the next column and works on "
+        "it there. When every die is rolled and at least one point is spent, the team's captain "
+        "closes the day. Trigger events from the library, or plan them for a day, and "
         "switch the WIP limits on or off whenever you want; you can close a team's day yourself."
     ),
     "close": (
@@ -107,7 +108,7 @@ def current_step(game: GameSession, teams: list[TeamProgress], waiting: list[str
         detail = f"{count} team{'s' if count != 1 else ''} so far; {game.total_days} days"
         return Step("lobby", 0, "Add teams and start the game", detail, close_allowed=False)
     if game.status is SessionStatus.FINISHED:
-        detail = "The rounds, the results and the log are below."
+        detail = "The results and the rounds are under Results, the log under Settings."
         return Step("finished", day, "The game is over: lead the debrief", detail, False)
     if game.paused:
         detail = "Moves, rolls, spends and closing days wait until you resume the game."

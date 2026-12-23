@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-import { BoardView, enteredTodayReason } from "../components/BoardView";
+import { BoardView, canTakePoints, waitText } from "../components/BoardView";
 import { DayStrip } from "../components/DayStrip";
 import { DieTray } from "../components/Dice";
 import { ErrorBanner } from "../components/ErrorBanner";
@@ -45,6 +45,7 @@ import type {
   WorkStage,
 } from "../types/api";
 import { describeError, newRequestId } from "../utils/errors";
+import { prefersReducedMotion } from "../utils/motion";
 import { hasTeamPart, sessionPart, teamPart, versionAfterChange } from "../utils/versions";
 import { ScrumPlay } from "./ScrumPlay";
 
@@ -606,8 +607,8 @@ export function RefactoringOffer({
   return (
     <div className="refactoring-offer">
       <p>
-        <strong>Technical debt.</strong> Your team may spend the whole Development roll on
-        refactoring: no card gets those points, and every later Development roll gives one more.
+        <strong>Technical debt.</strong> Refactor today, and every later Development roll gives one
+        point more; no card gets today&apos;s Development points.
         {development === undefined ? " Roll the Development die first." : null}
       </p>
       <button
@@ -693,7 +694,14 @@ export function RulesHelp({ rejoinToken }: { rejoinToken: string | null }) {
           A die gives points to cards of its own stage: one point crosses out one square. Points of
           another stage are help: they count half, rounded down, and need at least 2 points.
         </li>
-        <li>A card that entered a column today takes no points there and moves on tomorrow.</li>
+        <li>
+          A card finishes one stage a day. When its last square is crossed out it stays in progress
+          until the day closes; the next day it is under Done, and you move it to the next column
+          and work on it there.
+        </li>
+        <li>
+          When your last day closes, the cards finished in Testing go to Done and earn their money.
+        </li>
         <li>A blocked card needs points of its own stage to be unblocked.</li>
         <li>While the emergency card is on the board, every die goes to it.</li>
         <li>
@@ -759,7 +767,6 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   const ofSession = sessionPart(live.version);
   const ofTeam = teamPart(live.version);
   const session = useAsync(loadSession, { pollMs, refreshKey: ofSession });
-  const events = useAsync(loadEvents, { pollMs, refreshKey: ofSession });
   const settings = session.data;
   const board = useAsync(loadBoard, {
     pollMs,
@@ -767,6 +774,11 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
     isCurrent: (loaded) =>
       hasTeamPart(loaded.version, ofTeam) &&
       (settings === null || boardSettings(settings) === boardSettings(loaded)),
+  });
+  // A planned event hits the team when its day begins, so a new day loads the events too.
+  const events = useAsync(loadEvents, {
+    pollMs,
+    refreshKey: `${ofSession ?? ""}|${board.data?.day ?? ""}`,
   });
   const feedback = useAsync(loadFeedback, {
     pollMs,
@@ -786,7 +798,10 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
     refreshKey: section === "survey" ? `survey|${live.version ?? ""}` : ofSession,
   });
   const action = useAction((caught) => notify(describeError(caught), "error"));
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The chosen card, with the day and the stage it was chosen in: a new day, a move or the end of
+  // the game puts it back, so the points panel never talks about yesterday's card.
+  const [selected, setSelected] = useState<{ id: string; day: number; stage: string } | null>(null);
+  const overRef = useRef<HTMLParagraphElement>(null);
 
   // New feedback (feedback of 13 December): a badge on "Feedback" until the player opens it,
   // and a toast when one arrives while the page is open.
@@ -850,6 +865,23 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   const data = board.data;
   // Each team plays at its own pace: the team's board says when it has finished its last day.
   const finished = data?.finished === true || session.data?.status === "finished";
+  const selectedId =
+    selected !== null &&
+    !finished &&
+    data?.day === selected.day &&
+    data.cards.some((card) => card.id === selected.id && card.stage === selected.stage)
+      ? selected.id
+      : null;
+
+  // The last "Close day" takes its own button away; the message about the end gets the focus.
+  const wasPlaying = useRef(false);
+  useEffect(() => {
+    if (finished && wasPlaying.current && document.activeElement === document.body) {
+      overRef.current?.focus();
+    }
+    wasPlaying.current = data !== null && !finished;
+  }, [data, finished]);
+
   if (data === null) {
     return board.error !== null ? (
       <ErrorBanner error={board.error} />
@@ -936,11 +968,13 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
     <header className="status-bar play-top">
       <div className="status-bar-title">
         <h1>Your board</h1>
-        <p className="muted">
-          Playing as {playerName}
-          {team !== null ? ` in ${team.name}` : ""}
-        </p>
-        <LiveIndicator status={live.live} />
+        <div className="status-line">
+          <p className="muted">
+            Playing as {playerName}
+            {team !== null ? ` in ${team.name}` : ""}
+          </p>
+          <LiveIndicator status={live.live} />
+        </div>
       </div>
       <DayStrip
         day={data.day}
@@ -976,7 +1010,7 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
           </p>
         ) : null}
         {finished ? (
-          <p className="today-event" role="status">
+          <p className="today-event" role="status" ref={overRef} tabIndex={-1}>
             <strong>The game is over.</strong> Your facilitator will show the results.
           </p>
         ) : null}
@@ -985,83 +1019,94 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   );
 
   return (
-    <SectionLayout items={items} active={section} top={top}>
+    <SectionLayout items={items} active={section} top={top} variant="tabs">
       {section === "board" ? (
         <>
           {data.retro !== undefined && data.retro !== null && !finished ? (
             <TeamRetro retro={data.retro} />
           ) : null}
+          {/* The notes of the day stand above the desk and the board, so the dice stay in view. */}
+          <div className="day-notes">
+            {finished || locked !== null ? null : (
+              <p className="day-instructions">{DAY_INSTRUCTIONS}</p>
+            )}
+            {todaysEvents.map((event) => (
+              <p key={event.id} className="today-event" role="status">
+                <strong>{event.title}.</strong> {event.description}
+              </p>
+            ))}
+          </div>
           <div className="play">
-            <aside className="desk" aria-label="Your desk">
-              {finished ? null : <p className="day-instructions">{DAY_INSTRUCTIONS}</p>}
-              {todaysEvents.map((event) => (
-                <p key={event.id} className="today-event" role="status">
-                  <strong>{event.title}.</strong> {event.description}
-                </p>
-              ))}
-
-              <section className="panel" aria-labelledby="dice-title">
-                <h2 id="dice-title">Dice</h2>
-                {data.rules_today.length > 0 && !finished ? (
-                  <ul className="day-rules" aria-label="Rules of today">
-                    {data.rules_today.map((rule, index) => (
-                      <li key={`${index}-${rule}`}>{rule}</li>
+            {/* After the last day there is nothing to roll or spend: the board alone. */}
+            {finished ? null : (
+              <aside className="desk" aria-label="Your desk">
+                <section className="panel" aria-labelledby="dice-title">
+                  <h2 id="dice-title">Dice</h2>
+                  {data.rules_today.length > 0 ? (
+                    <ul className="day-rules" aria-label="Rules of today">
+                      {data.rules_today.map((rule, index) => (
+                        <li key={`${index}-${rule}`}>{rule}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <ul className="dice-row">
+                    {WORK_STAGES.map((stage) => (
+                      <DieTray
+                        key={stage}
+                        stage={stage}
+                        die={data.dice.find((item) => item.stage === stage)}
+                        disabled={action.busy || data.day === 0 || locked !== null}
+                        noRoll={noRollReason(data, todaysEvents, stage)}
+                        onRoll={handleRoll}
+                      />
                     ))}
                   </ul>
-                ) : null}
-                <ul className="dice-row">
-                  {WORK_STAGES.map((stage) => (
-                    <DieTray
-                      key={stage}
-                      stage={stage}
-                      die={data.dice.find((item) => item.stage === stage)}
-                      disabled={action.busy || data.day === 0 || finished || locked !== null}
-                      noRoll={finished ? undefined : noRollReason(data, todaysEvents, stage)}
-                      onRoll={handleRoll}
-                    />
-                  ))}
-                </ul>
-                <RefactoringOffer
-                  board={data}
-                  busy={action.busy || locked !== null}
-                  onRefactor={handleRefactor}
-                />
-              </section>
+                  <RefactoringOffer
+                    board={data}
+                    busy={action.busy || locked !== null}
+                    onRefactor={handleRefactor}
+                  />
+                </section>
 
-              <SpendPanel
-                board={data}
-                selectedId={selectedId}
-                busy={action.busy}
-                finished={finished}
-                locked={locked}
-                onSpend={(card, source, points, help) =>
-                  void act(async () => {
-                    const result = await api.spend(teamId, {
-                      card_id: card.id,
-                      source_stage: source,
-                      points,
-                      request_id: newRequestId(),
-                      help,
-                    });
-                    return describeSpend(card, result);
-                  })
-                }
-              />
-              {finished || data.day === 0 ? null : (
-                <CloseDayBar
+                <SpendPanel
                   board={data}
+                  selectedId={selectedId}
                   busy={action.busy}
                   locked={locked}
-                  onCloseDay={handleCloseDay}
+                  onClear={() => setSelected(null)}
+                  onSpend={(card, source, points, help) =>
+                    void act(async () => {
+                      const result = await api.spend(teamId, {
+                        card_id: card.id,
+                        source_stage: source,
+                        points,
+                        request_id: newRequestId(),
+                        help,
+                      });
+                      return describeSpend(card, result);
+                    })
+                  }
                 />
-              )}
-            </aside>
+                {data.day === 0 ? null : (
+                  <CloseDayBar
+                    board={data}
+                    busy={action.busy}
+                    locked={locked}
+                    onCloseDay={handleCloseDay}
+                  />
+                )}
+              </aside>
+            )}
 
             <section className="board-area" aria-label="Team board">
               <BoardView
                 board={data}
                 onMove={finished ? undefined : handleMove}
-                onSelect={finished ? undefined : (card) => setSelectedId(card.id)}
+                onSelect={
+                  finished
+                    ? undefined
+                    : (card) => setSelected({ id: card.id, day: data.day, stage: card.stage })
+                }
                 selectedCardId={selectedId}
                 busy={action.busy || locked !== null}
               />
@@ -1130,7 +1175,7 @@ export function spendNeed(card: Card, board: Board): string {
     return `ID-${card.number} is blocked: ${stage} points unblock it; you have ${have}`;
   }
   if (left === 0) {
-    return `ID-${card.number} needs no more ${stage} points: move it on`;
+    return `ID-${card.number} needs no more ${stage} points`;
   }
   return `ID-${card.number} needs ${pluralize(left, `${stage} point`)}; you have ${have}`;
 }
@@ -1160,23 +1205,77 @@ export function SpendPanel({
   board,
   selectedId,
   busy,
-  finished = false,
   locked = null,
   onSpend,
+  onClear,
 }: {
   board: Board;
   selectedId: string | null;
   busy: boolean;
-  finished?: boolean;
   /** Why nobody can spend now (paused), or null. */
   locked?: string | null;
   onSpend: (card: Card, source: WorkStage, points: number, help: boolean) => void;
+  /** Puts the chosen card back: on a phone the panel then leaves the bottom of the screen. */
+  onClear?: () => void;
 }) {
   // The die the player picked, for the card she picked it for; a new card starts with its own
   // stage's die.
   const [picked, setPicked] = useState<{ cardId: string | null; stage: WorkStage } | null>(null);
   const [points, setPoints] = useState(1);
   const card = board.cards.find((item) => item.id === selectedId);
+  const slotRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const roomRef = useRef(0);
+  const cardId = card?.id ?? null;
+
+  // Below the laptop layout the panel of a chosen card leaves its place for the bottom of the
+  // window. Its place keeps the height, so the board under it does not jump...
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    if (slot === null) {
+      return undefined;
+    }
+    if (cardId !== null) {
+      slot.style.minHeight = `${roomRef.current}px`;
+      return undefined;
+    }
+    slot.style.minHeight = "";
+    const measure = () => {
+      roomRef.current = slot.offsetHeight;
+    };
+    measure();
+    // Also after a turn of the tablet or a new font size.
+    if (typeof ResizeObserver === "undefined") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [cardId]);
+
+  // ...and the page moves only when the panel would cover the card it is about.
+  useEffect(() => {
+    const panel = panelRef.current;
+    const chosenCard = document.querySelector(".card-selected");
+    if (cardId === null || panel === null || chosenCard === null) {
+      return;
+    }
+    if (getComputedStyle(panel).position === "fixed") {
+      const hidden =
+        chosenCard.getBoundingClientRect().bottom + 12 - (window.innerHeight - panel.offsetHeight);
+      if (hidden > 0) {
+        window.scrollBy({ top: hidden, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      }
+    }
+  }, [cardId]);
+
+  const close = () => {
+    // The panel's button disappears with it: "Work on it" of the same card takes the focus back.
+    const back = document.querySelector<HTMLElement>(".card-selected .card-actions button");
+    onClear?.();
+    back?.focus({ preventScroll: true });
+  };
+
   const withPoints = board.dice.filter((die) => die.points_left > 0);
   const pickedStage = picked !== null && picked.cardId === selectedId ? picked.stage : null;
   const own = card === undefined ? undefined : withPoints.find((die) => die.stage === card.stage);
@@ -1188,15 +1287,10 @@ export function SpendPanel({
   const inWorkStage = card !== undefined && isWorkStage(card.stage);
   const help = card !== undefined && chosen !== undefined && chosen.stage !== card.stage;
   const emergencyFirst = board.emergency_open && card !== undefined && !card.is_emergency;
-  // One step per day: a card that entered its stage today takes no points of it today.
-  const waitReason = card === undefined ? null : enteredTodayReason(card, board.day);
+  // A card finished today waits for the night; a finished one from before can move on.
+  const complete = card !== undefined && inWorkStage && !canTakePoints(card);
   const ready =
-    !finished &&
-    locked === null &&
-    inWorkStage &&
-    chosen !== undefined &&
-    !emergencyFirst &&
-    waitReason === null;
+    locked === null && inWorkStage && chosen !== undefined && !emergencyFirst && !complete;
   const canSpend = ready && !help;
   const canHelp = ready && help && amount >= HELP_MIN_POINTS && card?.is_blocked === false;
 
@@ -1214,16 +1308,14 @@ export function SpendPanel({
   };
 
   let hint = "";
-  if (finished) {
-    hint = "The game is over, so points can no longer be spent.";
-  } else if (locked !== null) {
+  if (locked !== null) {
     hint = `${locked}.`;
   } else if (card === undefined) {
     hint = "Press “Work on it” on a card in Analysis, Development or Testing.";
   } else if (!inWorkStage) {
     hint = "This card is not in a work stage. Pick another one.";
-  } else if (waitReason !== null) {
-    hint = `${waitReason}.`;
+  } else if (complete) {
+    hint = `${waitText(card, board.day, board.total_days) ?? "Move it to the next column"}. Pick another card.`;
   } else if (withPoints.length === 0) {
     hint = "Roll a die first, or all of today’s points are used.";
   } else if (emergencyFirst) {
@@ -1246,85 +1338,100 @@ export function SpendPanel({
   }
 
   return (
-    <section className="panel spend" aria-label="Spend points">
-      <h2>Spend points</h2>
-      <div className={`spend-target${card !== undefined ? ` stage-${card.stage}` : ""}`}>
-        <p className="spend-card">
-          {card !== undefined ? (
-            <>
-              <strong>ID-{card.number}</strong> {card.title}
-            </>
-          ) : (
-            <span className="muted">No card chosen</span>
-          )}
-        </p>
-        {/* Always in the page, so the change is read out when a card is chosen. */}
-        <p className="spend-need" aria-live="polite">
-          {card !== undefined && inWorkStage ? spendNeed(card, board) : ""}
-        </p>
-      </div>
-      <form onSubmit={handleSubmit}>
-        <div className="source-group" role="radiogroup" aria-label="Spend from die">
-          {WORK_STAGES.map((stage) => {
-            const left = board.dice.find((die) => die.stage === stage)?.points_left ?? 0;
-            const active = chosen?.stage === stage;
-            return (
-              <button
-                key={stage}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                aria-label={`${stageLabel(stage)}, ${left} points left`}
-                disabled={left === 0}
-                className={`source stage-${stage}${active ? " active" : ""}`}
-                onClick={() => setPicked({ cardId: selectedId, stage })}
-              >
-                <span>{stageLabel(stage)}</span>
-                <strong>{left}</strong>
-              </button>
-            );
-          })}
-        </div>
-        <div className="stepper">
-          <button
-            type="button"
-            className="secondary step"
-            aria-label="Fewer points"
-            disabled={amount <= 1}
-            onClick={() => setPoints(amount - 1)}
-          >
-            −
-          </button>
-          <output aria-label="Points to spend" aria-live="polite">
-            {amount}
-          </output>
-          <button
-            type="button"
-            className="secondary step"
-            aria-label="More points"
-            disabled={amount >= available}
-            onClick={() => setPoints(amount + 1)}
-          >
-            +
-          </button>
-          <button type="submit" className="spend-go" disabled={busy || !canSpend}>
-            Spend
-          </button>
-          {help ? (
-            <button
-              type="button"
-              className="spend-go spend-help"
-              disabled={busy || !canHelp}
-              onClick={() => send(true)}
-            >
-              Give as help
+    // On a phone the panel of a chosen card stays at the bottom of the screen (styles.css), so
+    // the player spends points without scrolling away from the board.
+    <div className="spend-slot" ref={slotRef}>
+      <section
+        ref={panelRef}
+        className={`panel spend${card !== undefined ? " spend-open" : ""}`}
+        aria-label="Spend points"
+      >
+        <div className="spend-head">
+          <h2>Spend points</h2>
+          {card !== undefined && onClear !== undefined ? (
+            <button type="button" className="secondary small spend-close" onClick={close}>
+              Close
             </button>
           ) : null}
         </div>
-      </form>
-      <p className="hint" aria-live="polite">
-        {hint}
-      </p>
-    </section>
+        <div className={`spend-target${card !== undefined ? ` stage-${card.stage}` : ""}`}>
+          <p className="spend-card">
+            {card !== undefined ? (
+              <>
+                <strong>ID-{card.number}</strong> {card.title}
+              </>
+            ) : (
+              <span className="muted">No card chosen</span>
+            )}
+          </p>
+          {/* Always in the page, so the change is read out when a card is chosen. */}
+          <p className="spend-need" aria-live="polite">
+            {card !== undefined && inWorkStage ? spendNeed(card, board) : ""}
+          </p>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="source-group" role="radiogroup" aria-label="Spend from die">
+            {WORK_STAGES.map((stage) => {
+              const left = board.dice.find((die) => die.stage === stage)?.points_left ?? 0;
+              const active = chosen?.stage === stage;
+              return (
+                <button
+                  key={stage}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  aria-label={`${stageLabel(stage)}, ${left} points left`}
+                  disabled={left === 0}
+                  className={`source stage-${stage}${active ? " active" : ""}`}
+                  onClick={() => setPicked({ cardId: selectedId, stage })}
+                >
+                  <span>{stageLabel(stage)}</span>
+                  <strong>{left}</strong>
+                </button>
+              );
+            })}
+          </div>
+          <div className="stepper">
+            <button
+              type="button"
+              className="secondary step"
+              aria-label="Fewer points"
+              disabled={amount <= 1}
+              onClick={() => setPoints(amount - 1)}
+            >
+              −
+            </button>
+            <output aria-label="Points to spend" aria-live="polite">
+              {amount}
+            </output>
+            <button
+              type="button"
+              className="secondary step"
+              aria-label="More points"
+              disabled={amount >= available}
+              onClick={() => setPoints(amount + 1)}
+            >
+              +
+            </button>
+            <button type="submit" className="spend-go" disabled={busy || !canSpend}>
+              Spend
+            </button>
+            {help ? (
+              <button
+                type="button"
+                className="spend-go spend-help"
+                disabled={busy || !canHelp}
+                onClick={() => send(true)}
+              >
+                Give as help
+              </button>
+            ) : null}
+          </div>
+        </form>
+        <p className="hint" aria-live="polite">
+          {hint}
+        </p>
+      </section>
+    </div>
   );
 }

@@ -742,13 +742,14 @@ def test_a_proposal_that_stays_outside_the_list_discards_the_draft(
         ("critical_bug", "emergency_card", [EMERGENCY_NUMBER]),
     ],
 )
-def test_any_library_event_can_be_proposed_on_day_one(
+def test_any_library_event_can_be_proposed_on_any_day(
     client: TestClient, db: Session, dice: list[int], use_llm, code: str, effect: str, cards: list
 ):
     game = new_game(client, db, emergency=True)
     dice.append(6)
     game.roll("analysis")
     game.spend(6, "analysis", 2)
+    game.next_day()
     game.move(6, "development")
     use_llm(tool_reply("submit_event", {**LIBRARY_EVENT, "library_code": code}))
 

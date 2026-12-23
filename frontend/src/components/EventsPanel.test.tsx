@@ -14,6 +14,7 @@ import type {
 import {
   EventsPanel,
   effectProblem,
+  isPlanned,
   eventBody,
   eventDaysText,
   proposalBody,
@@ -26,6 +27,7 @@ vi.mock("../services/api", () => ({
     eventLibrary: vi.fn(),
     assistantStatus: vi.fn(),
     createEvent: vi.fn(),
+    planEvent: vi.fn(),
     applyEvent: vi.fn(),
     dismissEvent: vi.fn(),
     eventEffect: vi.fn(),
@@ -170,7 +172,7 @@ function renderPanel({ aiFreeText = false }: { aiFreeText?: boolean } = {}) {
   return render(<EventsPanel sessionId="s1" teams={TEAMS} running aiFreeText={aiFreeText} />);
 }
 
-const EMPTY_LOG = "No event yet. The events you trigger appear here.";
+const EMPTY_LOG = "No event yet. The events that happened appear here.";
 
 function typeEvent(title: string, description: string) {
   fireEvent.change(screen.getByLabelText("Event title"), { target: { value: title } });
@@ -552,7 +554,7 @@ describe("EventsPanel", () => {
       }),
     );
     expect(api.reviewDraft).toHaveBeenCalledWith("s1", "d7", { approve: true });
-    expect(await screen.findByText("Triggered: the event is in the list below.")).toBeVisible();
+    expect(await screen.findByText("Done: the event is in the list below.")).toBeVisible();
     expect(onChange).toHaveBeenCalled();
   });
 
@@ -657,5 +659,116 @@ describe("EventsPanel", () => {
     expect(screen.queryByRole("button", { name: "Let the AI set the effect" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Propose an event" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add event" })).toBeEnabled();
+  });
+
+  // ------------------------------------------------------------------ planned events (0022)
+
+  const PLANNED: GameEvent = {
+    id: "p1",
+    day: 6,
+    title: "Investor visit",
+    description: "They want a demo.",
+    source: "manual",
+    status: "confirmed",
+    effect: "pull_cards",
+    effect_stage: null,
+    effect_amount: 1,
+    effect_points: null,
+    effect_text: "The most valuable backlog card enters Analysis",
+    applied_at: null,
+    team_ids: [],
+    team_days: {},
+    planned: true,
+    planned_day: 6,
+    waiting_team_ids: ["t1", "t2"],
+    skipped_teams: {},
+  };
+
+  it("plans a scenario event for a day that can still come", async () => {
+    vi.mocked(api.createEvent).mockResolvedValue(PLANNED);
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running totalDays={8} />);
+    await screen.findByText("Marketing push");
+
+    fireEvent.click(screen.getByRole("radio", { name: "On a day" }));
+    const day = screen.getByRole("combobox", { name: "Day of the event" });
+    // Rockets is on day 3 and Comets on day 5: the first day that can come is day 4.
+    expect(Array.from(day.querySelectorAll("option"), (option) => option.textContent)).toEqual([
+      "Day 4",
+      "Day 5",
+      "Day 6",
+      "Day 7",
+      "Day 8",
+    ]);
+    fireEvent.change(day, { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan for day 6: Marketing push" }));
+
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", {
+        library_code: "marketing_push",
+        planned: true,
+        planned_day: 6,
+      }),
+    );
+    expect(
+      await screen.findByText("Marketing push planned for day 6 of every team"),
+    ).toBeInTheDocument();
+  });
+
+  it("changes the day of a planned event, applies it now or removes it", async () => {
+    vi.mocked(api.listEvents).mockResolvedValue([PLANNED]);
+    vi.mocked(api.planEvent).mockResolvedValue({ ...PLANNED, planned_day: 7 });
+    vi.mocked(api.applyEvent).mockResolvedValue({ ...PLANNED, status: "applied" });
+    vi.mocked(api.dismissEvent).mockResolvedValue({ ...PLANNED, status: "dismissed" });
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running totalDays={8} />);
+
+    const day = await screen.findByRole("combobox", { name: "Day of Investor visit" });
+    expect(day).toHaveValue("6");
+    expect(screen.getByText("Waits for Rockets, Comets")).toBeInTheDocument();
+    fireEvent.change(day, { target: { value: "7" } });
+    await waitFor(() => expect(api.planEvent).toHaveBeenCalledWith("s1", "p1", 7));
+    fireEvent.change(day, { target: { value: "" } });
+    await waitFor(() => expect(api.planEvent).toHaveBeenLastCalledWith("s1", "p1", null));
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Investor visit now" }));
+    await waitFor(() => expect(api.applyEvent).toHaveBeenCalledWith("s1", "p1"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Investor visit" }));
+    await waitFor(() => expect(api.dismissEvent).toHaveBeenCalledWith("s1", "p1"));
+  });
+
+  it("plans in the lobby, where nothing can be applied yet", async () => {
+    vi.mocked(api.listEvents).mockResolvedValue([PLANNED]);
+    render(
+      <EventsPanel
+        sessionId="s1"
+        teams={TEAMS.map((team) => ({ ...team, current_day: 0, finished: false }))}
+        running={false}
+        lobby
+        totalDays={3}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Plan for day 1: Marketing push" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Now" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "On a day" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Day of the event" })).toHaveValue("1");
+    expect(screen.queryByRole("button", { name: /now$/ })).not.toBeInTheDocument();
+  });
+
+  it("tells which team a planned event could not hit, and why", async () => {
+    const skipped: GameEvent = {
+      ...PLANNED,
+      waiting_team_ids: [],
+      skipped_teams: { t1: "Rockets already has the emergency card" },
+    };
+    vi.mocked(api.listEvents).mockResolvedValue([skipped]);
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running />);
+
+    expect(isPlanned(skipped)).toBe(false);
+    expect(
+      await screen.findByText("Skipped: Rockets already has the emergency card"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("did not happen")).toBeInTheDocument();
   });
 });

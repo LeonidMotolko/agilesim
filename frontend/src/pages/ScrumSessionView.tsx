@@ -151,15 +151,17 @@ export function ScrumSessionView({
     <header className="session-head status-bar">
       <div className="status-bar-title">
         <h1>{game.name}</h1>
-        <p className="session-chips" aria-live="polite">
-          <span className={`status status-${state.status}`}>{state.status}</span>
-          <span className="chip">LegoScrum</span>
-          {state.paused ? <span className="chip chip-paused">Paused</span> : null}
-        </p>
-        <LiveIndicator status={live} />
+        <div className="status-line">
+          <p className="session-chips" aria-live="polite">
+            <span className={`status status-${state.status}`}>{state.status}</span>
+            <span className="chip">LegoScrum</span>
+            {state.paused ? <span className="chip chip-paused">Paused</span> : null}
+          </p>
+          <LiveIndicator status={live} />
+        </div>
       </div>
       <ScrumPhaseBar state={state} />
-      <div className="join-ticket">
+      <div className={`join-ticket${lobby ? "" : " join-ticket-small"}`}>
         <span>Join code</span>
         <code className="join-code">{game.join_code}</code>
       </div>

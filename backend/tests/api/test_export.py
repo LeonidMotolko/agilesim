@@ -66,11 +66,11 @@ def test_the_xlsx_has_a_sheet_per_team_in_the_logging_table_layout(
     by_card = {row["A"]: row for row in cards}
     assert set(by_card) == {f"ID-{n}" for n in range(1, 7)}
     six = by_card["ID-6"]
-    # One step a day: the day each state was entered (team days), Done on day 3, its value,
-    # Lead and Cycle Time 2.
+    # One stage a day: the day each state was entered (team days; a stage is ready when its last
+    # day closes), Done on day 4, its value, Lead and Cycle Time 3.
     states = [six.get(column) for column in "CDEFGHI"]
-    assert states == ["1", "1", "1", "2", "2", "3", "3"]
-    assert [six.get(column) for column in "JKL"] == ["60", "2", "2"]
+    assert states == ["1", "1", "2", "2", "3", "3", "4"]
+    assert [six.get(column) for column in "JKL"] == ["60", "3", "3"]
     never_pulled = by_card["ID-1"]  # stays in the backlog: a row with empty state cells
     assert set(never_pulled) == {"A", "B"}
     assert total["A"] == "Total"
@@ -104,9 +104,9 @@ def test_the_csv_has_a_row_per_logged_movement(client: TestClient, game: Game, d
         ("Testing ready", "Done"),
     ]
     assert six[-1]["by"] == "Anna"
-    assert six[-2]["by"] == "Anna"  # crossing the last square made the card ready
+    assert six[-2]["by"] == "Anna"  # the captain closed the day: the card is ready
     assert six[-1]["request_id"]
-    assert six[-1]["day"] == "3"
+    assert six[-1]["day"] == "4"
     assert six[-1]["manual"] == "no"
     assert six[0]["from"] == "Backlog"  # pulled onto the start board
     assert all(row["team"] == "Alpha" for row in rows)

@@ -19,6 +19,7 @@
   --outline: #131735;
   --hard-shadow: #131735;
   --dot: #cdd4e8;
+  --shade: rgb(19 23 53 / 0.18);
 
   --backlog: #7b8199;
   --analysis: #2a62f0;
@@ -36,11 +37,13 @@
   --radius-m: 12px;
   --radius-l: 18px;
 
-  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --font-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   --ease-out: cubic-bezier(0.2, 0.9, 0.3, 1);
-  --column-height: clamp(440px, 74vh, 780px);
+  /* the height of the sticky top bar; sticky things below it start here */
+  --topbar: 4rem;
+  --gutter: clamp(0.75rem, 2.5vw, 2rem);
 
   color-scheme: light dark;
 }
@@ -58,6 +61,7 @@
     --outline: #5a6498;
     --hard-shadow: #05060f;
     --dot: #1c2142;
+    --shade: rgb(0 0 0 / 0.55);
 
     --backlog: #9aa1bd;
     --analysis: #6c97ff;
@@ -76,6 +80,37 @@
   box-sizing: border-box;
 }
 
+/* The top bar (and the stage tabs of a narrow board) stay on screen: what the keyboard reaches
+   stops below them, and above the points panel of a tablet or a phone (WCAG 2.4.11). */
+html {
+  scroll-padding-top: calc(var(--topbar) + 1rem);
+}
+
+@media (max-width: 57rem) {
+  html:has(.play) {
+    scroll-padding-top: calc(var(--topbar) + 4.5rem);
+  }
+}
+
+@media (max-width: 74.99rem) {
+  html:has(.spend-open) {
+    scroll-padding-bottom: 12rem;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  html:has(.spend-open) {
+    scroll-padding-bottom: 20.5rem;
+  }
+}
+
+/* On a projector everything grows a step: the class reads it from the back of the room. */
+@media (min-width: 112rem) {
+  html {
+    font-size: 112.5%;
+  }
+}
+
 body {
   margin: 0;
   font-family: var(--font-body);
@@ -85,6 +120,14 @@ body {
   background-color: var(--paper);
   background-image: radial-gradient(var(--dot) 1.2px, transparent 1.2px);
   background-size: 24px 24px;
+  /* Names are typed by people: a long word breaks instead of pushing the page wider. */
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+}
+
+img,
+svg {
+  max-width: 100%;
 }
 
 h1,
@@ -146,6 +189,10 @@ code {
   border: 0;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .muted,
 .card-meta,
 .api-status,
@@ -163,11 +210,11 @@ code {
 
 .topbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1.5rem;
-  padding: 0.85rem clamp(1rem, 3vw, 2rem);
+  gap: 0.5rem 1rem;
+  min-height: var(--topbar);
+  padding: 0.5rem var(--gutter);
   background: color-mix(in srgb, var(--paper) 88%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
@@ -196,7 +243,31 @@ code {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.25rem;
+}
+
+/* A phone keeps the bar in one row: the mark alone, and smaller links. */
+@media (max-width: 34rem) {
+  .brand-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .topbar nav {
+    flex-wrap: nowrap;
+    gap: 0.1rem;
+    font-size: 0.88rem;
+  }
+
+  .topbar nav a,
+  .topbar nav .link-button {
+    padding: 0.45rem 0.6rem;
+    white-space: nowrap;
+  }
 }
 
 .topbar nav a,
@@ -221,9 +292,10 @@ code {
 .page {
   flex: 1;
   width: 100%;
-  max-width: 1360px;
+  max-width: 85rem;
+  min-width: 0;
   margin: 0 auto;
-  padding: clamp(1rem, 2.5vw, 2rem);
+  padding: var(--gutter);
 }
 
 .footer {
@@ -315,7 +387,8 @@ code {
   display: block;
   margin-bottom: 0.5rem;
   font-family: var(--font-display);
-  font-size: 0.82rem;
+  font-size: clamp(0.58rem, 2.4vw, 0.82rem);
+  white-space: nowrap;
 }
 
 .mini-ghost {
@@ -326,6 +399,7 @@ code {
 }
 
 .mini-card {
+  overflow-wrap: normal;
   position: absolute;
   top: 3.6rem;
   left: 1rem;
@@ -410,6 +484,7 @@ code {
 
 button,
 .button {
+  overflow-wrap: break-word;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -422,7 +497,9 @@ button,
   border: 2px solid var(--ink);
   border-radius: 999px;
   cursor: pointer;
+  text-align: center;
   text-decoration: none;
+  max-width: 100%;
   transition:
     transform 0.12s var(--ease-out),
     box-shadow 0.12s var(--ease-out),
@@ -473,6 +550,7 @@ button.link-button:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
+  min-width: 0;
   margin-bottom: 0.9rem;
 }
 
@@ -492,6 +570,19 @@ textarea {
   border: 2px solid var(--line);
   border-radius: var(--radius-m);
   transition: border-color 0.15s;
+  /* a select is as wide as its longest option; a long name must not widen the page */
+  min-width: 0;
+  max-width: 100%;
+}
+
+select {
+  text-overflow: ellipsis;
+}
+
+/* a field and a select side by side are equally high */
+select,
+.field > input {
+  min-height: 3rem;
 }
 
 input:not([type="checkbox"]):not([type="radio"]):hover,
@@ -522,10 +613,20 @@ input[aria-invalid="true"] {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  margin: 0.4rem 0;
+  min-width: 0;
+  min-height: 1.75rem;
+  margin: 0.25rem 0;
+}
+
+.choice input {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
 }
 
 fieldset {
+  min-width: 0;
   border: 2px solid var(--line);
   border-radius: var(--radius-m);
   margin: 0 0 0.9rem;
@@ -542,7 +643,13 @@ fieldset {
 
 .inline-form .field,
 .filters .field {
+  flex: 0 1 20rem;
   margin-bottom: 0;
+}
+
+/* a short value does not need the whole width */
+.panel > .field > :is(input, select) {
+  max-width: 28rem;
 }
 
 /* Metric settings of a new session: folded, because the defaults follow the business analysis */
@@ -572,19 +679,73 @@ fieldset {
   margin-bottom: 0.6rem;
 }
 
+/* the sessions of the facilitator: the list, and beside it (or above, on a phone) a new one */
+.sessions-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 1rem;
+  align-items: start;
+}
+
+.sessions-page h1 {
+  grid-column: 1 / -1;
+}
+
+.new-session-form {
+  align-items: end;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.75rem;
+}
+
+.new-session-form > .field:nth-child(-n + 2),
+.new-session-form > :not(.field) {
+  grid-column: 1 / -1;
+}
+
+.new-session-form .field {
+  margin-bottom: 0;
+}
+
+.new-session-form > button {
+  justify-self: start;
+}
+
+@media (min-width: 70rem) {
+  .sessions-page {
+    grid-template-columns: minmax(0, 1fr) 23rem;
+  }
+
+  .new-session {
+    grid-area: 2 / 2;
+  }
+
+  .session-list {
+    grid-area: 2 / 1;
+  }
+}
+
 .card-form {
   max-width: 440px;
-  margin: 2rem auto;
-  padding: 1.5rem;
+  margin: clamp(0.5rem, 4vw, 2rem) auto;
+  padding: clamp(1.1rem, 4vw, 1.5rem);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-l);
 }
 
+/* what follows the form (a link, folded help) keeps its distance from the button */
+.card-form > * + :is(p, details, form),
+.card-form form + *,
+.card-form form > details {
+  margin-top: 0.9rem;
+}
+
 /* ------------------------------------------------------------------ panels, banners, badges */
 
 .panel {
-  padding: 1.1rem 1.25rem;
+  min-width: 0;
+  padding: clamp(0.9rem, 2vw, 1.15rem) clamp(0.85rem, 2vw, 1.25rem);
   margin-bottom: 1rem;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -594,13 +755,7 @@ fieldset {
 .grid-two {
   display: grid;
   gap: 1rem;
-  grid-template-columns: 1fr;
-}
-
-@media (min-width: 900px) {
-  .grid-two {
-    grid-template-columns: 1fr 1fr;
-  }
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
 }
 
 .banner {
@@ -660,8 +815,17 @@ fieldset {
 
 .event-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+.event-head strong {
+  min-width: 0;
+}
+
+.event-head > :last-child:not(strong) {
+  flex: none;
 }
 
 .badge {
@@ -697,8 +861,16 @@ fieldset {
 
 /* ------------------------------------------------------------------ tables */
 
+/* A table wider than the screen scrolls in its own box; a shade at the edge says there is more. */
 .table-wrap {
   overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--surface) 30%, transparent) left / 2.5rem 100%,
+    linear-gradient(to left, var(--surface) 30%, transparent) right / 2.5rem 100%,
+    linear-gradient(to right, var(--shade), transparent) left / 0.8rem 100%,
+    linear-gradient(to left, var(--shade), transparent) right / 0.8rem 100%;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
 }
 
 table {
@@ -708,7 +880,9 @@ table {
 
 th,
 td {
-  padding: 0.65rem 0.75rem;
+  /* "anywhere" would let a column shrink to one letter */
+  overflow-wrap: break-word;
+  padding: 0.55rem 0.7rem;
   text-align: left;
   border-bottom: 1px solid var(--line);
 }
@@ -716,11 +890,46 @@ td {
 th {
   border-bottom: 2px solid var(--ink);
   font-family: var(--font-display);
+  line-height: 1.2;
+}
+
+thead th {
+  vertical-align: bottom;
+}
+
+th .link-button {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* a name is the one cell that may break anywhere, as long as it keeps room to be read */
+.table-wrap table:not(.cards-table) th[scope="row"],
+.session-list td:first-child {
+  overflow-wrap: anywhere;
+  min-width: 9.75rem;
+}
+
+td code,
+.nowrap-cell {
   white-space: nowrap;
+}
+
+/* the first column stays while the others scroll by */
+@media (max-width: 48rem) {
+  .table-wrap :is(th, td):first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    max-width: 11rem;
+    background: var(--surface);
+    box-shadow: 1px 0 0 var(--line);
+  }
 }
 
 /* The name of a row is a header for screen readers, not a second table head. */
 tbody th {
+  min-width: 8rem;
+  max-width: 22rem;
   border-bottom: 1px solid var(--line);
   white-space: normal;
 }
@@ -842,7 +1051,8 @@ tbody tr:hover {
 
 .join-code {
   font-family: var(--font-display);
-  font-size: 1.9rem;
+  font-size: clamp(1.4rem, 4vw, 1.9rem);
+  line-height: 1.2;
   font-weight: 800;
   letter-spacing: 0.18em;
 }
@@ -851,11 +1061,12 @@ tbody tr:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1rem 1.5rem;
+  gap: 0.75rem;
 }
 
 .control-bar .day-strip {
-  flex: 1 1 320px;
+  flex: 1 1 18rem;
+  min-width: 0;
 }
 
 .form-actions {
@@ -945,7 +1156,6 @@ tbody tr:hover {
 
 .timer-controls .hint {
   flex-basis: 100%;
-  min-height: 0;
   margin: 0;
 }
 
@@ -958,7 +1168,7 @@ tbody tr:hover {
   font-family: var(--font-display);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-wrap: balance;
   padding: 0.3rem 0.85rem;
   border: 1.5px solid var(--line);
   border-radius: 999px;
@@ -977,16 +1187,21 @@ tbody tr:hover {
 }
 
 .participant {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   align-items: center;
-  gap: 1rem;
+  gap: 0.1rem 1rem;
   padding: 0.3rem 0;
+}
+
+.participant > * {
+  min-width: 0;
 }
 
 /* the step bar of the facilitator (US-32): what to do now and the rule of the step */
 .step-bar {
-  flex-basis: 100%;
+  flex: 1 1 100%;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1011,7 +1226,10 @@ tbody tr:hover {
 
 .step-bar-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 15rem;
   gap: 0.2rem;
+  min-width: 0;
 }
 
 .step-title {
@@ -1023,9 +1241,9 @@ tbody tr:hover {
 }
 
 .step-help {
-  flex-basis: 100%;
+  flex: 1 1 100%;
   margin: 0;
-  max-width: 70ch;
+  padding-right: max(0rem, 100% - 70ch);
 }
 
 /* asked before a day closes with an open event or without the Round 2 WIP limits */
@@ -1058,21 +1276,24 @@ tbody tr:hover {
 
 .day-strip p {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0 0.75rem;
   margin: 0 0 0.45rem;
 }
 
 .day-strip strong {
+  white-space: nowrap;
   font-family: var(--font-display);
   font-size: 1.15rem;
 }
 
 .day-strip ol {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: clamp(2px, 0.4vw, 4px);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1096,35 +1317,114 @@ tbody tr:hover {
 
 /* ------------------------------------------------------------------ play page */
 
+/*
+ * The desk (dice, points, end of the day) and the board. Beside each other where the board then
+ * still shows all five columns; otherwise the desk lies above the board in a row. On a phone the
+ * points of a chosen card sit at the bottom of the screen (.spend-open).
+ */
 .play {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 1.25rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
   align-items: start;
 }
 
-.desk {
-  position: sticky;
-  top: 4.5rem;
-  display: grid;
-  gap: 1rem;
+.play:not(:has(.desk)) {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.desk h1 {
-  margin-bottom: 0.15rem;
+.day-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.day-notes > p {
+  margin: 0;
+  font-size: 0.94rem;
+}
+
+.day-notes > .day-instructions {
+  grid-column: 1 / -1;
+}
+
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: stretch;
 }
 
 .desk .panel {
   margin-bottom: 0;
 }
 
-@media (max-width: 1000px) {
+/* dice on the left, points and the end of the day on the right */
+@media (min-width: 40rem) {
+  .desk {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+  }
+
+  .desk > :first-child {
+    grid-row: span 2;
+  }
+}
+
+@media (min-width: 60rem) {
+  .desk {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto;
+  }
+
+  .desk > :first-child {
+    grid-row: auto;
+  }
+}
+
+@media (min-width: 75rem) {
   .play {
-    grid-template-columns: 1fr;
+    grid-template-columns: 19rem minmax(0, 1fr);
   }
 
   .desk {
-    position: static;
+    position: sticky;
+    top: calc(var(--topbar) + 0.75rem);
+    grid-template-columns: minmax(0, 1fr);
+    max-height: calc(100vh - var(--topbar) - 1.5rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  /* always at the bottom edge of the desk: it was looked for and not found (22 December) */
+  .desk > .close-day-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: 0.8rem;
+    box-shadow: 0 -10px 14px -6px var(--shade);
+  }
+
+  .close-day-bar h2 {
+    margin-bottom: 0.2rem;
+  }
+
+  .close-day-bar .hint {
+    margin: 0;
+  }
+
+  .close-day-bar .close-day {
+    margin-top: 0.5rem;
+    width: 100%;
+  }
+}
+
+/* A low laptop window cannot show the dice and the points together: the points go first while a
+   card is chosen, so they are next to the board wherever the page is scrolled to. */
+@media (min-width: 75rem) and (max-height: 60rem) {
+  .desk > .spend-slot:has(.spend-open) {
+    order: -1;
   }
 }
 
@@ -1155,16 +1455,16 @@ tbody tr:hover {
 .die-tray {
   display: grid;
   justify-items: center;
-  gap: 0.35rem;
-  min-height: 9.5rem;
+  gap: 0.3rem;
+  min-width: 0;
   align-content: start;
 }
 
 .die {
   display: grid;
   place-items: center;
-  width: 62px;
-  height: 62px;
+  width: 3.6rem;
+  height: 3.6rem;
   padding: 0;
   font-family: var(--font-display);
   font-size: 1.7rem;
@@ -1250,11 +1550,14 @@ tbody tr:hover {
 .die-name {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
 }
 
 .die-hint {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  text-align: center;
   color: var(--muted);
 }
 
@@ -1280,13 +1583,129 @@ tbody tr:hover {
 
 /* spend panel: always the same size, whatever is selected */
 
-.spend {
-  min-height: 0;
+.spend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.spend-head h2 {
+  margin: 0;
+}
+
+/* The card is easy to put back everywhere; only the phone's bottom panel needs the button. */
+.spend-close {
+  display: none;
+}
+
+/* Below the laptop layout the desk scrolls away above the board, so the points of the chosen card
+   stay at the bottom of the window, over its whole width: a low bar on a tablet, a taller panel on
+   a phone. The slot keeps the panel's place in the desk (PlayPage), so the board does not jump. */
+.spend-slot {
+  display: grid;
+}
+
+@media (max-width: 74.99rem) {
+  .spend-open {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    max-height: 72dvh;
+    overflow-y: auto;
+    border: 2px solid var(--outline);
+    border-width: 2px 0 0;
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    box-shadow: 0 -8px 28px var(--shade);
+    animation: sheet-up 0.22s var(--ease-out);
+  }
+
+  .spend-open .spend-close {
+    display: inline-flex;
+  }
+}
+
+@media (min-width: 48rem) and (max-width: 74.99rem) {
+  .spend-open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.6rem 1.25rem;
+    align-items: center;
+    padding: 0.7rem var(--gutter);
+  }
+
+  .spend-open .spend-head {
+    grid-area: 1 / 3;
+    margin: 0;
+  }
+
+  .spend-open .spend-head h2 {
+    display: none;
+  }
+
+  .spend-open .spend-target {
+    grid-area: 1 / 1 / auto / span 2;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .spend-open form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1.25rem;
+  }
+
+  .spend-open .source-group {
+    width: 19rem;
+    margin: 0;
+  }
+
+  .spend-open .hint {
+    grid-column: 2 / -1;
+    margin: 0;
+  }
+
+  /* the last cards can still be scrolled above the panel */
+  .play:has(.spend-open) {
+    padding-bottom: 10rem;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .play:has(.spend-open) {
+    padding-bottom: 21rem;
+  }
+
+  /* dice first, then the board, then the end of the day; the points come up with a card */
+  .desk,
+  .spend-slot {
+    display: contents;
+  }
+
+  .spend:not(.spend-open) {
+    display: none;
+  }
+
+  .desk > .close-day-bar {
+    order: 2;
+  }
+
+  .board-area {
+    order: 1;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(40%);
+  }
 }
 
 /* the chosen card and what it still needs; the edge takes the card's stage colour */
 .spend-target {
-  min-height: 4.6rem;
+  min-height: 3.4rem;
   margin-bottom: 0.6rem;
   padding: 0.2rem 0 0.2rem 0.7rem;
   border-left: 5px solid var(--stage, var(--line));
@@ -1308,7 +1727,7 @@ tbody tr:hover {
 
 .source-group {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 0.4rem;
   margin-bottom: 0.7rem;
 }
@@ -1316,8 +1735,8 @@ tbody tr:hover {
 .source {
   flex-direction: column;
   gap: 0;
-  padding: 0.4rem 0.2rem;
-  font-size: 0.85rem;
+  padding: 0.35rem 0.1rem;
+  font-size: 0.8rem;
   color: var(--ink);
   background: var(--surface-2);
   border: 2px solid var(--line);
@@ -1372,8 +1791,7 @@ tbody tr:hover {
 }
 
 .hint {
-  min-height: 3em;
-  margin: 0.6rem 0 0;
+  margin: 0.4rem 0 0.6rem;
   font-size: 0.88rem;
   color: var(--muted);
 }
@@ -1392,28 +1810,98 @@ tbody tr:hover {
   min-width: 0;
 }
 
+/*
+ * The layout of the board follows the width of its own frame, not of the window: the same board
+ * stands beside a desk, in the facilitator's section or alone on a phone.
+ *
+ * - narrow: one column at a time, moved with a finger or the stage tabs;
+ * - from 54rem: all five columns, each work stage with "In progress" above "Done";
+ * - from 92rem: "In progress" and "Done" beside each other.
+ */
+.board-frame {
+  container: board / inline-size;
+}
+
 .board {
+  position: relative;
   display: grid;
-  /* A work stage holds two columns (In progress, Done), so it gets twice the width. */
-  grid-template-columns:
-    minmax(184px, 1fr) repeat(3, minmax(330px, 2fr))
-    minmax(184px, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: min(86%, 20rem);
   gap: 0.75rem;
+  align-items: start;
   overflow-x: auto;
-  padding: 0 0.15rem 0.6rem;
+  overscroll-behavior-x: contain;
+  padding: 2px 4px 0.75rem 2px;
   scroll-snap-type: x proximity;
 }
 
 .column {
   display: flex;
   flex-direction: column;
-  height: var(--column-height);
   min-width: 0;
+  min-height: 12rem;
   background: color-mix(in srgb, var(--surface) 80%, transparent);
   border: 1px solid var(--line);
   border-top: 5px solid var(--stage);
   border-radius: var(--radius-l);
   scroll-snap-align: start;
+}
+
+.stage-tabs {
+  position: sticky;
+  top: var(--topbar);
+  z-index: 10;
+  display: flex;
+  gap: 0.35rem;
+  margin: 0 calc(-1 * var(--gutter)) 0.5rem;
+  padding: 0.5rem var(--gutter);
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--paper);
+}
+
+.panel .stage-tabs {
+  position: static;
+  margin-inline: 0;
+  padding-inline: 0;
+  background: none;
+}
+
+.stage-tab {
+  flex: none;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.86rem;
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.stage-tab[aria-pressed="true"] {
+  border-color: var(--stage);
+  box-shadow: inset 0 0 0 1px var(--stage);
+}
+
+.stage-tab b {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-strong);
+}
+
+@container board (min-width: 54rem) {
+  .stage-tabs {
+    display: none;
+  }
+
+  .board {
+    grid-auto-flow: row;
+    grid-template-columns:
+      minmax(0, 0.85fr) repeat(3, minmax(0, 1.1fr))
+      minmax(0, 0.85fr);
+    gap: clamp(0.5rem, 1cqi, 0.75rem);
+    align-items: stretch;
+    overflow: visible;
+    padding: 0;
+  }
 }
 
 .stage-backlog {
@@ -1441,12 +1929,13 @@ tbody tr:hover {
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
-  padding: 0.7rem 0.7rem 0.5rem;
+  padding: 0.6rem 0.7rem 0.4rem;
 }
 
 .column-head h3 {
   margin: 0;
   font-size: 1.05rem;
+  white-space: nowrap;
 }
 
 .column-count,
@@ -1457,12 +1946,20 @@ tbody tr:hover {
   font-family: var(--font-display);
   font-weight: 700;
   font-size: 0.9rem;
+  white-space: nowrap;
   color: var(--muted);
 }
 
+/* the little boxes repeat the number: a narrow column keeps the number alone */
 .wip-seg {
   display: inline-flex;
   gap: 2px;
+}
+
+@container board (min-width: 54rem) and (max-width: 66rem) {
+  .wip-seg {
+    display: none;
+  }
 }
 
 .wip-seg i {
@@ -1488,49 +1985,62 @@ tbody tr:hover {
 .column-body {
   position: relative;
   flex: 1;
-  min-height: 0;
   margin: 0;
-  padding: 0.25rem 0.55rem 0.8rem;
+  padding: 0.2rem 0.6rem 0.8rem;
   list-style: none;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.6rem;
 }
 
-/* the two columns of a work stage: In progress and Done (the API's "ready") */
+/* the two lists of a work stage: In progress and Done (the API's "ready") */
 .column-split {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto 1fr;
   flex: 1;
-  min-height: 0;
 }
 
 .subcolumn {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
 }
 
 .subcolumn + .subcolumn {
-  border-left: 1px dashed var(--line);
+  border-top: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--stage) 6%, transparent);
+  border-radius: 0 0 var(--radius-l) var(--radius-l);
 }
 
 .subcolumn-head {
   margin: 0;
-  padding: 0 0.6rem 0.35rem;
-  font-size: 0.8rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
+  padding: 0.35rem 0.7rem 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+  color: var(--muted-strong);
+}
+
+@container board (min-width: 92rem) {
+  .board {
+    grid-template-columns:
+      minmax(0, 1fr) repeat(3, minmax(0, 2fr))
+      minmax(0, 1fr);
+  }
+
+  .column-split {
+    grid-template: 1fr / minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .subcolumn + .subcolumn {
+    border-top: 0;
+    border-left: 1px dashed var(--line);
+    border-radius: 0 0 var(--radius-l) 0;
+  }
 }
 
 .column-empty {
-  margin: auto;
-  font-size: 0.88rem;
+  margin: 0.4rem auto;
+  font-size: 0.85rem;
   color: var(--muted);
   text-align: center;
 }
@@ -1540,10 +2050,11 @@ tbody tr:hover {
 .card {
   position: relative;
   flex: none;
-  padding: 0.65rem 0.6rem 0.7rem 0.7rem;
+  min-width: 0;
+  padding: 0.55rem 0.6rem 0.6rem 0.65rem;
   background: var(--surface);
   border: 2px solid var(--outline);
-  border-left: 7px solid var(--stage);
+  border-left: 6px solid var(--stage);
   border-radius: var(--radius-m);
   box-shadow: 3px 3px 0 var(--hard-shadow);
   transition:
@@ -1604,6 +2115,7 @@ tbody tr:hover {
 
 .card-head strong {
   font-family: var(--font-display);
+  white-space: nowrap;
 }
 
 .card-value {
@@ -1613,105 +2125,105 @@ tbody tr:hover {
 }
 
 .card-title {
-  min-height: 2.6em;
-  margin: 0.2rem 0 0.45rem;
+  margin: 0.1rem 0 0.4rem;
   font-size: 0.92rem;
   line-height: 1.3;
+  overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.squares {
-  display: grid;
-  gap: 3px;
-  margin: 0 0 0.4rem;
+/* the work of the stages after this one, as numbers in the colours of their stages */
+.later-work {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.05rem 0.7rem;
+  margin: 0;
   padding: 0;
   list-style: none;
+  font-size: 0.78rem;
+  color: var(--muted-strong);
 }
 
-.squares li {
-  display: grid;
-  grid-template-columns: 4.8rem minmax(0, 1fr);
-  align-items: center;
-  height: 16px;
-  overflow: hidden;
-  font-size: 0.72rem;
-  color: var(--muted);
+.later-work li {
+  white-space: nowrap;
 }
 
-.sq-boxes {
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  font-weight: 700;
-}
-
-.sq-boxes i {
-  flex: 0 1 8px;
-  min-width: 4px;
-  height: 8px;
+.later-work li::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.3rem;
   border-radius: 2px;
   background: var(--stage);
 }
 
-.sq-boxes .sq-more {
-  font-size: 0.68rem;
-  color: var(--muted);
-}
-
-.sq-boxes .sq-done {
-  color: var(--ok);
+.later-work b {
+  color: var(--ink);
 }
 
 .card-badges {
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem;
-  min-height: 1.5rem;
-  margin: 0;
+  margin: 0.35rem 0 0;
+}
+
+/* pulling at a card that has to wait must not mark the text of the whole board */
+.play .card {
+  user-select: none;
 }
 
 .card-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+/* on a ticket the one thing to do next takes the whole width */
+.card .card-actions button {
+  flex: 1 1 100%;
   min-height: 2.1rem;
-  margin-top: 0.4rem;
 }
 
 .card-actions button {
-  padding: 0.3rem 0.6rem;
-  font-size: 0.8rem;
-  border-radius: 10px;
-  line-height: 1.15;
-  text-align: left;
-  white-space: normal;
-  max-width: 100%;
+  padding: 0.4rem 1rem;
+  font-size: 0.92rem;
 }
 
-.card-actions .move {
+.card .card-actions button {
+  padding: 0.35rem 0.6rem;
+  font-size: 0.84rem;
+  line-height: 1.15;
+  border-radius: 10px;
+}
+
+/* a finger needs more room than a mouse */
+@media (pointer: coarse) {
+  .card .card-actions button {
+    min-height: 2.6rem;
+  }
+}
+
+.card .card-actions .move {
   color: #fff;
   background: var(--stage);
   border-color: var(--stage);
 }
 
-.card-actions .move.stage-testing {
+.card .card-actions .move.stage-testing {
   color: #1c1200;
 }
 
-.card-actions .move.stage-done {
+.card .card-actions .move.stage-done {
   color: #04130d;
 }
 
-/* a card that entered its column today: no points of that stage and no move until tomorrow */
-.badge-entered {
-  color: var(--ink);
-  border-color: var(--testing);
-  border-style: dashed;
-}
-
+/* why a card finished today does not move yet */
 .card-wait {
   margin: 0.3rem 0 0;
   font-size: 0.78rem;
@@ -1733,7 +2245,7 @@ tbody tr:hover {
 
 .card-selected-tag {
   display: block;
-  margin: -0.65rem -0.6rem 0.5rem -0.7rem;
+  margin: -0.55rem -0.6rem 0.4rem -0.65rem;
   padding: 0.12rem 0.7rem;
   font-family: var(--font-display);
   font-size: 0.78rem;
@@ -1747,23 +2259,21 @@ tbody tr:hover {
   color: #1c1200;
 }
 
-/* how much work the card still has in its stage: "Development 3 left of 5" and a bar */
+/* how much work the card still has in its stage: "Development 3 left of 5" and its squares */
 .card-progress {
-  margin: 0 0 0.45rem;
+  margin: 0 0 0.35rem;
 }
 
 .card-progress-text {
-  display: flex;
-  align-items: baseline;
-  gap: 0.3rem;
-  margin: 0 0 0.25rem;
-  font-size: 0.8rem;
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.35;
   color: var(--ink);
 }
 
 .card-progress-text strong {
   font-family: var(--font-display);
-  font-size: 1.15rem;
+  font-size: 1.12rem;
   line-height: 1;
 }
 
@@ -1777,19 +2287,23 @@ tbody tr:hover {
   color: var(--muted);
 }
 
-.card-progress-bar {
-  display: block;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--line);
+.work-squares {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 0.15rem;
 }
 
-.card-progress-bar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
+.work-squares i {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1.5px solid var(--line);
+  border-radius: 3px;
+}
+
+.work-squares i.on {
   background: var(--stage);
+  border-color: var(--stage);
 }
 
 .card-urgent {
@@ -1838,7 +2352,10 @@ tbody tr:hover {
 }
 
 .toast .toast-close {
-  padding: 0 0.35rem;
+  flex: none;
+  min-width: 1.9rem;
+  min-height: 1.9rem;
+  padding: 0;
   font-size: 1.2rem;
   line-height: 1.2;
   color: var(--muted);
@@ -1862,7 +2379,8 @@ tbody tr:hover {
 
 /* dark surfaces: the light stage colours need dark text on the move buttons and the cap */
 @media (prefers-color-scheme: dark) {
-  .card-actions .move,
+  .card .card-actions .move,
+  .card .card-actions .move.stage-testing,
   .card-selected-tag,
   .stage-testing .card-selected-tag {
     color: #0e1124;
@@ -1872,12 +2390,15 @@ tbody tr:hover {
 /* ------------------------------------------------------------------ small screens and motion */
 
 @media (max-width: 600px) {
-  .board {
-    grid-template-columns: repeat(5, 230px);
-  }
-
   .hero h1 {
     font-size: 2.4rem;
+  }
+
+  /* the phone's bottom edge belongs to the points of the chosen card */
+  .toasts {
+    top: calc(var(--topbar) + 0.5rem);
+    right: 4vw;
+    bottom: auto;
   }
 }
 
@@ -1903,12 +2424,12 @@ tbody tr:hover {
 .assistant-grid {
   display: grid;
   gap: 1.25rem;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
-@media (min-width: 900px) {
+@media (min-width: 72rem) {
   .assistant-grid {
-    grid-template-columns: 3fr 2fr;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
 
@@ -1927,6 +2448,8 @@ tbody tr:hover {
 }
 
 .assistant textarea {
+  field-sizing: content;
+  max-height: 24rem;
   resize: vertical;
   min-height: 3.2rem;
 }
@@ -1992,7 +2515,7 @@ tbody tr:hover {
   margin-top: 0.5rem;
 }
 
-.assistant-block {
+.assistant-block:not(:last-child) {
   margin-bottom: 1rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--line);
@@ -2048,13 +2571,13 @@ tbody tr:hover {
 
 /* the confidence question on the player's page (US-25) */
 .survey-scale {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 2.8rem));
   gap: 0.5rem;
 }
 
 .survey-scale button {
-  width: 2.8rem;
+  width: 100%;
   height: 2.8rem;
   padding: 0;
   font-family: var(--font-display);
@@ -2103,6 +2626,7 @@ tbody tr:hover {
 }
 
 .feedback-newest {
+  white-space: nowrap;
   padding: 0 0.55rem;
   font-family: var(--font-body);
   font-size: 0.78rem;
@@ -2154,6 +2678,7 @@ tbody tr:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
+  min-width: 0;
 }
 
 /* a select whose keyboard choice is saved with Enter or the button beside it (CommitSelect) */
@@ -2162,6 +2687,8 @@ tbody tr:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .commit-select-save {
@@ -2214,7 +2741,7 @@ button.danger {
 
 .phase-steps {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(6.4rem, 1fr));
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -2320,7 +2847,7 @@ button.danger {
 .team-plans {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
 }
 
 .team-plan {
@@ -2334,9 +2861,22 @@ button.danger {
   margin-bottom: 0.2rem;
 }
 
+/* long items take the row and send their button or badge below */
+.sprint-items li > :first-child,
+.review-head > :first-child {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+.sprint-items li > :last-child:not(:first-child),
+.review-head > :last-child {
+  flex: none;
+}
+
 .sprint-items li,
 .review-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
@@ -2363,9 +2903,19 @@ button.danger {
   font-weight: 600;
 }
 
-.plan-form select,
-.review-actions input {
+.plan-form select {
   flex: 1 1 10rem;
+}
+
+.review-actions textarea {
+  flex: 1 1 100%;
+  field-sizing: content;
+  max-height: 14rem;
+  resize: vertical;
+}
+
+.velocity-table td:last-child {
+  min-width: 16rem;
 }
 
 .velocity-chart {
@@ -2376,7 +2926,7 @@ button.danger {
 
 .velocity-bar {
   display: grid;
-  grid-template-columns: minmax(8rem, 12rem) 1fr 4rem;
+  grid-template-columns: minmax(5rem, 12rem) minmax(0, 1fr) 4rem;
   align-items: center;
   gap: 0.6rem;
   font-size: 0.85rem;
@@ -2551,6 +3101,7 @@ button.danger {
 /* the facilitator's teams panel */
 .team-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem;
 }
 
@@ -2558,8 +3109,13 @@ button.danger {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
+  gap: 0.4rem 0.6rem;
+}
+
+.team-name {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
 }
 
 .team-row-head .chip {
@@ -2570,15 +3126,60 @@ button.danger {
   margin: 0;
 }
 
+.team-row > button {
+  justify-self: start;
+}
+
+/* On a wide panel a team is one row: name and votes, the captain, closing the day. */
+.teams-panel,
+.retro-panel {
+  container: teams / inline-size;
+}
+
+@container teams (min-width: 46rem) {
+  .team-row {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 8.5rem;
+    gap: 0.15rem 1.25rem;
+  }
+
+  .team-row > .team-row-head,
+  .team-row > .card-meta {
+    grid-column: 1;
+  }
+
+  .team-row > .team-row-actions {
+    grid-area: 1 / 2 / span 2;
+    align-self: center;
+  }
+
+  .team-row > button {
+    grid-area: 1 / 3 / span 2;
+    align-self: center;
+    justify-self: end;
+  }
+
+  .retro-panel .team-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .retro-panel .team-row > .team-row-head {
+    align-self: center;
+  }
+
+  .retro-panel .team-row > button {
+    grid-column: 2;
+  }
+
+  .team-row > .close-check {
+    grid-column: 1 / -1;
+  }
+}
+
 .team-row-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-}
-
-.team-row > button {
-  justify-self: start;
 }
 
 .chip-done {
@@ -2596,13 +3197,17 @@ button.danger {
   vertical-align: middle;
 }
 
+.cards-table td:nth-child(2) {
+  min-width: 11rem;
+  overflow-wrap: anywhere;
+}
+
 .cards-table .badge {
   margin-left: 0.4rem;
 }
 
 .row-actions {
   display: inline-flex;
-  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
@@ -2616,23 +3221,17 @@ button.danger {
 
 .card-fields {
   display: grid;
-  grid-template-columns: minmax(12rem, 2fr) repeat(4, minmax(6.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
   gap: 0 0.7rem;
   align-items: end;
 }
 
-.card-fields input {
-  width: 100%;
+.card-title-field {
+  grid-column: 1 / -1;
 }
 
-@media (max-width: 760px) {
-  .card-fields {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .card-title-field {
-    grid-column: 1 / -1;
-  }
+.card-fields input {
+  width: 100%;
 }
 
 .card-generator-open {
@@ -2694,29 +3293,75 @@ button.danger {
   border-color: var(--ink);
 }
 
-/* the events panel: the scenario's library and the AI's proposal */
+/* the events panel: for whom and when, the plan, the scenario's library and the AI's proposal */
+.event-target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 0.75rem;
+  margin: 0.8rem 0;
+}
+
+.event-target fieldset {
+  margin: 0;
+  padding: 0.5rem 0.8rem 0.7rem;
+  border: 1px solid var(--line);
+}
+
+.when-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 1.1rem;
+}
+
+.when-options select,
+.event-day select {
+  padding: 0.3rem 0.6rem;
+}
+
+.when-picker .hint {
+  margin-top: 0.3rem;
+}
+
+.events-panel h3 {
+  margin-top: 1.6rem;
+}
+
+.plain-list .event-planned {
+  padding-left: 0.8rem;
+  border-left: 4px dashed var(--testing);
+}
+
+.event-planned p,
+.event p {
+  margin-bottom: 0.3rem;
+}
+
 .event-library h3 {
   margin-bottom: 0.3rem;
 }
 
-.event-library .event-head {
-  align-items: center;
+.event-library ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 0 1.75rem;
+}
+
+.event-library .plain-list li,
+.event-library .plain-list li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.event-head button {
+  padding: 0.35rem 0.9rem;
+}
+
+.event-form {
+  max-width: 46rem;
 }
 
 .event-proposal input {
   max-width: 100%;
-}
-
-/* Hints of these panels sit in a flow of short lines: no reserved space for a later message. */
-.captain .hint,
-.cards-editor .hint,
-.card-form-box .hint,
-.card-generator .hint,
-.events-panel > .hint,
-.event-proposal .hint,
-.days-setting .hint,
-section[aria-labelledby="add-card-title"] > .hint {
-  min-height: 0;
 }
 
 /* ------------------------------------------------------------------ session sections (13 December)
@@ -2726,12 +3371,13 @@ section[aria-labelledby="add-card-title"] > .hint {
  * chunky thing in it: something there waits for you.
  */
 
-.page:has(.sections) {
-  max-width: 1680px;
+.page-wide {
+  max-width: 118rem;
 }
 
 .sections {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
@@ -2739,8 +3385,8 @@ section[aria-labelledby="add-card-title"] > .hint {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem 1.5rem;
-  padding: 0.9rem 1.1rem;
+  gap: 0.6rem 1.25rem;
+  padding: 0.8rem clamp(0.85rem, 2vw, 1.1rem);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-l);
@@ -2751,14 +3397,35 @@ section[aria-labelledby="add-card-title"] > .hint {
   margin-bottom: 0;
 }
 
+/* On a phone the timer and the join code share one row. */
+@media (max-width: 40rem) {
+  .status-bar .join-ticket {
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.25rem 0.8rem;
+    box-shadow: 2px 2px 0 var(--hard-shadow);
+  }
+
+  .status-bar .join-code {
+    font-size: 1.2rem;
+    letter-spacing: 0.1em;
+  }
+
+  .status-bar .join-ticket span,
+  .status-bar .game-timer {
+    font-size: 0.85rem;
+  }
+}
+
 .status-bar-title {
-  flex: 1 1 260px;
+  flex: 1 1 16rem;
   min-width: 0;
 }
 
 .status-bar-title h1 {
-  margin-bottom: 0.3rem;
-  font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+  margin-bottom: 0.25rem;
+  font-size: clamp(1.3rem, 2.4vw, 1.9rem);
 }
 
 .status-bar-title p {
@@ -2770,14 +3437,10 @@ section[aria-labelledby="add-card-title"] > .hint {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  margin-top: 0.25rem;
+  margin: 0;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--muted);
-}
-
-.status-bar-title .live-indicator {
-  margin-top: 0.25rem;
 }
 
 .live-dot {
@@ -2793,7 +3456,7 @@ section[aria-labelledby="add-card-title"] > .hint {
 }
 
 .status-bar .day-strip {
-  flex: 1 1 260px;
+  flex: 1 1 10rem;
   max-width: 440px;
 }
 
@@ -2827,14 +3490,18 @@ section[aria-labelledby="add-card-title"] > .hint {
 
 .sections-body {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 1.25rem;
+  grid-template-columns: 12.5rem minmax(0, 1fr);
+  gap: 1rem;
   align-items: start;
 }
 
 .sections-nav {
   position: sticky;
-  top: 4.75rem;
+  top: calc(var(--topbar) + 0.75rem);
+  min-width: 0;
+  max-height: calc(100vh - var(--topbar) - 1.5rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .sections-toggle {
@@ -2894,18 +3561,41 @@ section[aria-labelledby="add-card-title"] > .hint {
   min-width: 0;
 }
 
+/* the chips and the live mark share one line under the title */
+.status-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.8rem;
+}
+
+.join-ticket-small {
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.9rem;
+  box-shadow: 3px 3px 0 var(--hard-shadow);
+}
+
+.join-ticket-small .join-code {
+  font-size: 1.35rem;
+  letter-spacing: 0.12em;
+}
+
 .sections-main > .panel:last-child {
   margin-bottom: 0;
 }
 
 /* the sidebar folds into a "Sections" menu on narrow screens */
-@media (max-width: 900px) {
+@media (max-width: 60rem) {
   .sections-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sections-nav {
     position: static;
+    max-height: none;
+    overflow: visible;
   }
 
   .sections-toggle {
@@ -2942,6 +3632,63 @@ section[aria-labelledby="add-card-title"] > .hint {
   }
 }
 
+/* the player's sections: a row of tabs above the section, so the board gets the whole width */
+.sections-tabs {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sections-tabs .sections-nav {
+  position: static;
+  max-height: none;
+  overflow: visible;
+}
+
+.sections-tabs .sections-toggle {
+  display: none;
+}
+
+.sections-tabs .sections-nav[data-open] .sections-list {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sections-tabs .sections-list li {
+  flex: none;
+}
+
+.sections-tabs .sections-link {
+  padding: 0.45rem 0.9rem;
+}
+
+@media (max-width: 30rem) {
+  .sections-tabs .sections-nav[data-open] .sections-list {
+    justify-content: space-between;
+    gap: 0;
+  }
+
+  .sections-tabs .sections-link {
+    gap: 0.3rem;
+    padding: 0.5rem 0.45rem;
+    font-size: 0.92rem;
+  }
+
+  /* five tabs fit when "New", "Vote" and "Close" are a dot; the link's name still says it */
+  .sections-tabs .nav-badge-word {
+    min-width: 0;
+    width: 0.65rem;
+    height: 0.65rem;
+    padding: 0;
+    overflow: hidden;
+    text-indent: 2rem;
+    background: var(--testing);
+    border-width: 1.5px;
+    box-shadow: none;
+  }
+}
+
 /* inside the sections */
 .overview .control-bar {
   margin-bottom: 0.4rem;
@@ -2953,7 +3700,7 @@ section[aria-labelledby="add-card-title"] > .hint {
 
 .settings-list {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: fit-content(16rem) minmax(0, 1fr);
   gap: 0.35rem 1rem;
   margin: 0.4rem 0 1rem;
 }
@@ -2975,10 +3722,6 @@ section[aria-labelledby="add-card-title"] > .hint {
 
 .rules-list li + li {
   margin-top: 0.35rem;
-}
-
-.desk .day-instructions {
-  margin: 0;
 }
 
 /* the player's vote once it is cast (13 December): the form folds away behind it */
@@ -3057,4 +3800,79 @@ button.small {
 .retro-panel form,
 .close-day-bar .close-day {
   margin-top: 0.8rem;
+}
+
+/* ------------------------------------------------------------------ administration */
+
+.admin-template,
+.admin-event {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+.admin-template label {
+  display: grid;
+  gap: 0.25rem;
+  font-weight: 650;
+}
+
+.admin-template td input {
+  width: 100%;
+  min-width: 6rem;
+}
+
+.admin-event + .admin-event {
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+/* ------------------------------------------------------------------ a phone on its side */
+
+@media (max-height: 30rem) and (max-width: 60rem) {
+  .topbar {
+    position: static;
+    min-height: 0;
+    padding-block: 0.3rem;
+  }
+
+  .stage-tabs {
+    top: 0;
+  }
+
+  .status-bar {
+    padding-block: 0.4rem;
+  }
+
+  .status-bar-title h1 {
+    font-size: 1.1rem;
+  }
+
+  .spend-open {
+    padding-block: 0.4rem;
+  }
+}
+
+/* the narrowest phones (or a phone with large text): the three links still fit in one row */
+@media (max-width: 21.99rem) {
+  .topbar {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+  }
+
+  .mini-card {
+    padding: 0.35rem;
+    font-size: 0.62rem;
+  }
+
+  .topbar nav {
+    gap: 0;
+  }
+
+  .topbar nav a,
+  .topbar nav .link-button {
+    padding: 0.35rem 0.5rem;
+    font-size: 0.85rem;
+  }
 }

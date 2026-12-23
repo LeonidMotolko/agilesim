@@ -268,6 +268,9 @@ class SessionTools:
                     "effect": EventService.out_of(event, template).effect_text,
                     # Events apply at once when triggered; only one still waiting can be applied.
                     "can_apply": event.status in (EventStatus.PROPOSED, EventStatus.CONFIRMED),
+                    # Planned for later: hits each team when its planned day begins.
+                    "planned": event.planned,
+                    "planned_day": event.planned_day,
                 }
                 for event, template in self._events.list_for_session(game.id)
             ],

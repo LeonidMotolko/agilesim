@@ -37,17 +37,21 @@ LegoScrum (Scrum) is playable in a simplified form (phase 2, see below).
   other teams go on, and she is told on every section which team is in one. The WIP limits never
   go on by themselves.
 - **Rules checked by the server.** One roll per stage and day; points go to cards of their own
-  stage; help to another stage is a separate action at half value. One step a day: a card that
-  entered a column today (moved, pulled, or put there by an event) takes no points of that column
-  and does not move again until the team's next day; the cards placed at the start of day 1 are
-  exempt. Each stage shows "In progress" and "Done" (the API's `ready`) columns. The emergency
+  stage; help to another stage is a separate action at half value. One stage a day
+  (the supervisor's feedback of 23 December): a card takes points from the moment it is in a
+  column; when its last square is crossed out it stays "In progress" until the team's day closes,
+  the next day it is under "Done" (the API's `ready`), and the team moves it to the next column
+  and works on it there at once. Closing the last day releases the cards finished in Testing to
+  Done, because no next day follows. The emergency
   card of the Critical bug enters Analysis as ready, takes all dice once it can take points, and
   an unresolved emergency costs a penalty set per session (default 0). The refactoring bonus can
   be capped at 6 per session.
 - **Events as a library, WIP limits any time.** The scenario's events (Marketing push, Integration
   error, Testing pile-up, Technical debt, Critical bug) are no longer tied to days: the
   facilitator triggers any of them, or an own event, for the teams she chooses, and it applies at
-  once to each team's current day. Nothing waits for her. She switches the WIP limits on and off
+  once to each team's current day. Or she plans it for a day, before or during the game, and can
+  change the day later: it hits each team by itself when that team begins the day (0022).
+  Nothing waits for her. She switches the WIP limits on and off
   on any day; Round 2 of a team starts on its day when the limits were first switched on (one
   round if never).
 - **Facilitator controls.** Step bar, pause (it freezes the game timer), advisory timer of the

@@ -211,3 +211,17 @@ def test_revision_0021_can_be_undone(engine: Engine, database_url: str) -> None:
     assert "refused_actions" in sa.inspect(engine).get_table_names()
     with engine.connect() as connection:
         assert len(connection.scalars(deferred).all()) == 2
+
+
+def test_revision_0022_can_be_undone(engine: Engine, database_url: str) -> None:
+    planned = {"planned", "planned_day", "for_all_teams"}
+
+    migrate.downgrade("0021", url=database_url)
+
+    assert columns(engine, "game_events").isdisjoint(planned)
+    assert "skipped_reason" not in columns(engine, "game_event_teams")
+
+    migrate.upgrade("head", url=database_url)
+
+    assert planned <= set(columns(engine, "game_events"))
+    assert "skipped_reason" in columns(engine, "game_event_teams")

@@ -654,7 +654,7 @@ export function CardsEditor({
 
 /**
  * "Add a card" during the game: the card appears at once on the boards of the chosen teams
- * (all by default), in the backlog or in Analysis (where it counts as entered today).
+ * (all by default), in the backlog or in Analysis (where the team can work on it at once).
  */
 export function AddCardForm({ sessionId, teams }: { sessionId: string; teams: TeamState[] }) {
   const action = useAction();
@@ -717,7 +717,7 @@ export function AddCardForm({ sessionId, teams }: { sessionId: string; teams: Te
           </select>
           <p className="hint" id="game-card-column-hint">
             {column === "analysis"
-              ? "In Analysis it counts as entered today: the team works on it from its next day."
+              ? "In Analysis the team can work on it at once."
               : "In the backlog the team pulls it when it wants."}
           </p>
         </div>

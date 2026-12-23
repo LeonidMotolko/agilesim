@@ -1362,5 +1362,25 @@ CREATE TRIGGER participants_vote_team_version AFTER UPDATE OF captain_vote_id ON
 
 UPDATE alembic_version SET version_num='0021' WHERE alembic_version.version_num = '0020';
 
+-- Running upgrade 0021 -> 0022
+
+ALTER TABLE game_events ADD COLUMN planned BOOLEAN DEFAULT false NOT NULL;
+
+ALTER TABLE game_events ADD COLUMN planned_day SMALLINT;
+
+ALTER TABLE game_events ADD COLUMN for_all_teams BOOLEAN DEFAULT false NOT NULL;
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_planned_day_range CHECK (planned_day BETWEEN 1 AND 30);
+
+ALTER TABLE game_events ADD CONSTRAINT ck_game_events_planned_day_of_planned CHECK (planned OR planned_day IS NULL);
+
+ALTER TABLE game_event_teams ADD COLUMN skipped_reason VARCHAR(200);
+
+ALTER TABLE game_event_teams ADD CONSTRAINT ck_game_event_teams_hit_or_skipped CHECK (day IS NULL OR skipped_reason IS NULL);
+
+GRANT UPDATE (skipped_reason) ON game_event_teams TO app_write;
+
+UPDATE alembic_version SET version_num='0022' WHERE alembic_version.version_num = '0021';
+
 COMMIT;
 

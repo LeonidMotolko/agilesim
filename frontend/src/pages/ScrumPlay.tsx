@@ -128,11 +128,13 @@ export function ScrumPlay({
     <header className="status-bar play-top">
       <div className="status-bar-title">
         <h1>Your sprint</h1>
-        <p className="muted">
-          Playing as {playerName}
-          {team !== undefined ? ` in ${team.team_name}` : ""}
-        </p>
-        <LiveIndicator status={live.live} />
+        <div className="status-line">
+          <p className="muted">
+            Playing as {playerName}
+            {team !== undefined ? ` in ${team.team_name}` : ""}
+          </p>
+          <LiveIndicator status={live.live} />
+        </div>
       </div>
       <ScrumPhaseBar state={state} />
       <div className="status-bar-alerts" aria-live="polite">
@@ -146,7 +148,7 @@ export function ScrumPlay({
   );
 
   return (
-    <SectionLayout items={items} active={section} top={top}>
+    <SectionLayout items={items} active={section} top={top} variant="tabs">
       {section === "sprint" ? (
         <>
           <section className="panel" aria-labelledby="my-sprint-title">

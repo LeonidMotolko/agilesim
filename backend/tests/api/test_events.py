@@ -240,8 +240,8 @@ def test_integration_error_blocks_the_best_card_in_development(game: Game, dice:
     dice.extend([6, 5])
     game.roll("analysis")
     game.spend(9, "analysis", 2)
-    assert game.move(9, "development").status_code == 200
     go_to_day(game, 3)
+    assert game.move(9, "development").status_code == 200
 
     applied = game.trigger("integration_error")
 
@@ -262,8 +262,8 @@ def test_three_development_points_remove_the_block_and_do_not_advance_the_card(
     dice.extend([6, 6, 5])
     game.roll("analysis")
     game.spend(9, "analysis", 2)
-    game.move(9, "development")
     go_to_day(game, 3)
+    game.move(9, "development")
     game.trigger("integration_error")
     game.roll("analysis")  # day 3: 6
     game.roll("development")  # day 3: 5

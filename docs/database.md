@@ -120,7 +120,7 @@ Slow password hashes (Argon2, bcrypt) are for low-entropy secrets that people ch
   LegoScrum since 0014) and, since 0016, a new version row for every template edit, so this check
   rests on the API alone.
 
-## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017, 0018, 0019, 0020 and 0021)
+## Functions, triggers and views (migrations 0002, 0005, 0007, 0013, 0014, 0015, 0017, 0018, 0019, 0020, 0021 and 0022)
 
 | Object | What it does |
 | --- | --- |
@@ -245,6 +245,7 @@ hand. Each migration has `upgrade()` and `downgrade()`, and the tests run both.
 | `0019` | Live notifications (live stress test of 13 December: polling reached team mates after 6.8 s p50): `notify_live_change()` and the triggers `teams_live_notify`, `game_sessions_live_notify`, which announce every committed `state_version` change on the channel `agilesim_live` for the event streams of the API |
 | `0020` | Team retrospectives (supervisor's feedback of 22 December, US-22, UC-01 step 8a): `team_retrospectives` with a partial unique index (one open per team), `game_sessions.retro_after_day` and `retro_minutes`, trigger `team_retrospectives_team_version`. Existing sessions keep `retro_after_day` NULL, so a running game does not stop unexpectedly |
 | `0021` | Refused actions (UC-02 step 4a, K4): `refused_actions`, INSERT and SELECT only. Live notifications carry the new version and are sent once per commit; a captain vote bumps the team instead of the session, so it no longer reloads every page of the class |
+| `0022` | Events planned for a day (feedback of 23 December): `game_events.planned`, `planned_day`, `for_all_teams`; `game_event_teams.skipped_reason`. The new day rule of the same date (a card finished today becomes ready when the day closes) needs no schema change |
 
 ```bash
 cd backend
@@ -550,16 +551,20 @@ An event in one session: from the scenario's library, written by the facilitator
 | `effect_stage` | varchar(32) | CHECK `analysis`, `development` or `testing`: the stage of a block, a skipped roll or a roll modifier; required for `skip_roll` and `roll_modifier` (CHECK) (0015) |
 | `effect_amount` | smallint | CHECK 1 to 5: number of cards to block (the API allows 1 to 3) or to pull (0015) |
 | `effect_points` | smallint | CHECK -6 to 6: points that unblock each blocked card (the API allows 1 to 6) or the change of every roll of the stage on the event's day (the API allows -3 to +3, not 0) (0015) |
+| `planned` | boolean | NN, default false: the facilitator created the event for later; it hits each of its teams when the team begins `planned_day` (0022). A dropped plan is set back to false |
+| `planned_day` | smallint | CHECK 1 to 30, only with `planned` (CHECK); NULL: the day is not decided yet (0022) |
+| `for_all_teams` | boolean | NN, default false: a planned event for every team, also one added to the lobby afterwards; otherwise it hits the teams named in `game_event_teams` (0022) |
 
 ### `game_event_teams`
-A team an event hits, and the team's day when it hit (0017). Rows are only added; only `day` changes, once, when an event that waited is applied.
+A team an event hits, and the team's day when it hit (0017). Rows are only added; only `day` or `skipped_reason` changes, once, when an event that waited is applied or cannot happen.
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `event_id` | uuid | PK part; composite FK to `game_events (id, session_id)`, cascade |
 | `team_id` | uuid | PK part; composite FK to `teams (id, session_id)`, cascade |
 | `session_id` | uuid | NN, makes both composite keys check the same session |
-| `day` | smallint | CHECK `>= 1`: the team's day when the event hit it; the dice rules of an own event (`skip_roll`, `roll_modifier`) and the refactoring of the technical-debt event hold on that day of that team. NULL: the event still waits. Indexed with `team_id` |
+| `day` | smallint | CHECK `>= 1`: the team's day when the event hit it; the dice rules of an own event (`skip_roll`, `roll_modifier`) and the refactoring of the technical-debt event hold on that day of that team. NULL: the event still waits, or was skipped. Indexed with `team_id` |
+| `skipped_reason` | varchar(200) | Why a planned event could not happen to the team on its day, for example a second emergency card; never together with `day` (CHECK) (0022) |
 
 ### `refused_actions`
 One row for every roll, spend, move, refactoring or closed day of a player that the rules refused (UC-02 step 4a, 0021), for the debrief ("which rule stopped us most?") and as evidence for K4. Nothing else changes when an action is refused, and `card_movements` stays a log of real moves. The application may only INSERT and SELECT. Export: `GET /sessions/{id}/refused.csv`.

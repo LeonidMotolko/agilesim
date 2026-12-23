@@ -5,6 +5,7 @@ number of days and the end of the game."""
 from dataclasses import replace
 
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -372,9 +373,7 @@ def test_cards_placed_at_the_start_count_as_entered_before_day_one(game: Game):
     assert all(card["entered_today"] is False for card in game.board()["cards"])
 
 
-def test_a_card_pulled_today_takes_no_points_of_its_stage_until_the_next_day(
-    game: Game, dice: list[int]
-):
+def test_a_card_pulled_today_can_be_worked_on_at_once(game: Game, dice: list[int]):
     pulled = game.move(1, "analysis")  # card 1 waited in the backlog
     dice.extend([6, 6])
     game.roll("analysis")
@@ -383,48 +382,70 @@ def test_a_card_pulled_today_takes_no_points_of_its_stage_until_the_next_day(
     own_points = game.spend(1, "analysis", 1)
     help_points = game.spend(1, "development", 2, help=True)
     flags = {card["number"]: card["entered_today"] for card in game.board()["cards"]}
+    moved_today = game.move(1, "development")
     game.next_day()
-    dice.append(6)
-    game.roll("analysis")
-    tomorrow = game.spend(1, "analysis", 1)
+    moved_tomorrow = game.move(1, "development")
 
     assert pulled.status_code == 200, pulled.text
     assert pulled.json()["card"]["entered_today"] is True
-    assert own_points.status_code == 422
-    assert own_points.json()["error"]["message"] == (
-        "ID-1 entered Analysis today: it can take Analysis points from day 2"
-    )
-    assert help_points.status_code == 422
+    assert own_points.status_code == 200, own_points.text
+    assert help_points.status_code == 200, help_points.text
     assert (flags[1], flags[6]) == (True, False)
-    assert tomorrow.status_code == 200, tomorrow.text
+    assert moved_today.status_code == 422
+    assert moved_tomorrow.status_code == 200, moved_tomorrow.text
 
 
 def test_a_card_moves_one_stage_a_day(game: Game, dice: list[int]):
     dice.append(6)
     game.roll("analysis")
     game.spend(6, "analysis", 2)
+    game.next_day()
+    assert game.move(6, "development").status_code == 200
+    dice.append(6)
+    game.roll("development")
+    worked = game.spend(6, "development", 3)
+
+    again = game.move(6, "testing")
+
+    assert worked.status_code == 200, worked.text
+    assert again.status_code == 422
+    assert again.json()["error"]["message"] == (
+        "ID-6 was finished in Development today: it can move on from day 3"
+    )
+
+
+def test_a_card_without_work_in_a_stage_waits_there_for_the_next_day(
+    client: TestClient, db: Session
+):
+    no_development = {6: {"testing": 2}}
+    game = new_game(client, db, squares=no_development)  # ready in Analysis from the start
     assert game.move(6, "development").status_code == 200
 
     again = game.move(6, "testing")
-    dice.append(6)
-    game.roll("development")
-    no_points = game.spend(6, "development", 3)
 
     assert again.status_code == 422
     assert again.json()["error"]["message"] == (
         "ID-6 entered Development today: it can move on from day 2"
     )
-    assert no_points.status_code == 422
-    assert "entered Development today" in no_points.json()["error"]["message"]
+    game.next_day()
+    assert game.move(6, "testing").status_code == 200
 
 
-def test_a_card_that_became_ready_today_still_moves_today(game: Game, dice: list[int]):
-    dice.append(6)
-    game.roll("analysis")
-    finished = game.spend(6, "analysis", 2)  # in progress -> ready: no new stage
+def test_the_log_names_the_captain_who_closed_the_day(
+    client: TestClient, db: Session, game: Game, dice: list[int]
+):
+    roll_all(game, dice)
+    game.spend(6, "analysis", 2)
+    assert game.close_day().status_code == 200
 
-    assert finished.json()["card"]["entered_today"] is False
-    assert game.move(6, "development").status_code == 200
+    row = db.execute(
+        sa.text(
+            "SELECT m.day, m.from_state, m.to_state, p.display_name, m.is_manual "
+            "FROM card_movements m JOIN participants p ON p.id = m.actor_participant_id "
+            "ORDER BY m.id DESC LIMIT 1"
+        )
+    ).one()
+    assert tuple(row) == (1, "in_progress", "ready", "Anna", False)
 
 
 def test_cards_pulled_by_an_event_count_as_entered_today(game: Game, dice: list[int]):
@@ -433,10 +454,9 @@ def test_cards_pulled_by_an_event_count_as_entered_today(game: Game, dice: list[
     )
     dice.append(6)
     game.roll("analysis")
-    refused = game.spend(1, "analysis", 1)
+    worked = game.spend(1, "analysis", 1)
 
     assert pushed.status_code == 201, pushed.text
     assert game.card(1)["stage"] == "analysis"
     assert game.card(1)["entered_today"] is True
-    assert refused.status_code == 422
-    assert "ID-1 entered Analysis today" in refused.json()["error"]["message"]
+    assert worked.status_code == 200, worked.text

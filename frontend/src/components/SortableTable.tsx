@@ -68,7 +68,11 @@ export function SortableTable<T>({
                 {column.sortValue ? (
                   <button type="button" className="link-button" onClick={() => toggle(column.key)}>
                     {column.header}
-                    {sort?.key === column.key ? (sort.direction === "asc" ? " ▲" : " ▼") : ""}
+                    {sort?.key === column.key
+                      ? sort.direction === "asc"
+                        ? "\u00a0▲"
+                        : "\u00a0▼"
+                      : ""}
                   </button>
                 ) : (
                   column.header

@@ -209,6 +209,7 @@ def test_the_end_of_the_game_is_shown_to_the_player(
     expect(page.locator(".session-head .status")).to_have_text("finished", timeout=SLOW)
     expect(player.get_by_text("The game is over.")).to_be_visible(timeout=SLOW)
     expect(player.get_by_role("button", name=re.compile(r"^Move to "))).to_have_count(0)
+    expect(player.get_by_role("complementary", name="Your desk")).to_have_count(0)
 
     # --- the final screen shows both rounds side by side (US-22) ---
     open_section(page, "Results")
@@ -274,17 +275,82 @@ def test_a_scenario_event_is_triggered_from_the_library(
     expect(page.get_by_role("button", name=f"Close day 1 for {team}")).to_be_visible()
 
     # --- Marketing push on day 1 (no fixed event days any more): cards are pulled into
-    # Analysis and count as entered today ---
+    # Analysis, and the team can work on them at once ---
+    cards = player.locator('section[aria-label="Analysis"] li.card')
+    expect(cards).to_have_count(5, timeout=SLOW)
     open_section(page, "Events")
     events = panel(page, "Events")
     events.get_by_role("button", name="Trigger Marketing push").click()
     log = events.get_by_role("list", name="Events so far")
     expect(log.get_by_text("Marketing push", exact=True)).to_be_visible()
-    entered = player.locator('section[aria-label="Analysis"] li.card').filter(
-        has_text="Entered today"
-    )
-    expect(entered.first).to_be_visible(timeout=SLOW)
-    expect(entered.first.get_by_role("button", name="Work on it")).to_be_disabled()
+    expect(cards.nth(5)).to_be_visible(timeout=SLOW)
+    expect(cards.nth(5).get_by_role("button", name="Work on it")).to_be_enabled()
+
+
+def test_a_card_finishes_overnight_and_a_planned_event_comes_with_the_new_day(
+    page: Page, facilitator: Account, new_player_page: Callable[[], Page]
+) -> None:
+    """Feedback of 23 December: a card finished today moves on tomorrow, and an event planned
+    in the lobby happens by itself on its day."""
+    team = unique("Rockets")
+    create_session(page, unique("Group"))
+    add_team(page, team)
+    code = join_code(page)
+
+    # --- the facilitator plans an event for day 2 before the game starts ---
+    open_section(page, "Events")
+    events = panel(page, "Events")
+    expect(events.get_by_role("radio", name="Now")).to_be_disabled()
+    events.get_by_label("Day of the event").select_option("2")
+    events.get_by_role("button", name="Plan for day 2: Testing pile-up").click()
+    planned = events.get_by_role("list", name="Planned events")
+    expect(planned.get_by_text("Testing pile-up", exact=True)).to_be_visible()
+
+    player = new_player_page()
+    join_game(player, code, team, "Ann")
+    open_section(page, "Overview")
+    page.get_by_role("button", name="Start the game").click()
+    analysis = player.locator('section[aria-label="Analysis"]')
+    expect(analysis.locator("li.card")).to_have_count(5, timeout=SLOW)
+
+    # --- a card with one square of Analysis work, so that any die finishes it ---
+    open_section(page, "Cards")
+    add = panel(page, "Add a card")
+    add.get_by_label("Card title").fill("Tiny fix")
+    add.get_by_label("Value ($)").fill("5")
+    add.get_by_label("Analysis work").fill("1")
+    add.get_by_label("Development work").fill("1")
+    add.get_by_label("Column").select_option("analysis")
+    add.get_by_role("button", name="Add the card").click()
+    card = analysis.locator("li.card").filter(has_text="Tiny fix")
+    expect(card).to_be_visible(timeout=SLOW)
+    player.get_by_role("button", name="Roll the Analysis die").click()
+    card.get_by_role("button", name="Work on it").click()
+    player.get_by_role("button", name="Spend", exact=True).click()
+
+    # --- finished: it stays in progress and cannot move today ---
+    in_progress = player.get_by_role("list", name="Analysis in progress cards")
+    waiting = in_progress.locator("li.card").filter(has_text="Tiny fix")
+    expect(waiting).to_contain_text("Finished today: moves on from day 2", timeout=SLOW)
+    expect(waiting.get_by_role("button")).to_have_count(0)
+    expect(player.get_by_text("Testing pile-up")).to_have_count(0)  # still a surprise
+
+    # --- the next day it is under Done, moves on and can be worked on at once ---
+    open_section(page, "Teams")
+    force_close_day(page, team, 1)
+    done = player.get_by_role("list", name="Analysis done cards")
+    ready = done.locator("li.card").filter(has_text="Tiny fix")
+    expect(ready).to_be_visible(timeout=SLOW)
+    ready.get_by_role("button", name="Move to Development").click()
+    moved = player.locator('section[aria-label="Development"] li.card').filter(has_text="Tiny fix")
+    expect(moved.get_by_role("button", name="Work on it")).to_be_enabled(timeout=SLOW)
+
+    # --- and the planned event has happened by itself ---
+    expect(player.get_by_text("Testing pile-up").first).to_be_visible(timeout=SLOW)
+    open_section(page, "Events")
+    log = panel(page, "Events").get_by_role("list", name="Events so far")
+    expect(log.get_by_text("Testing pile-up", exact=True)).to_be_visible(timeout=SLOW)
+    expect(log.get_by_text(f"{team} day 2")).to_be_visible()
 
 
 def test_a_card_added_during_the_game_appears_on_the_player_board(
@@ -315,12 +381,10 @@ def test_a_card_added_during_the_game_appears_on_the_player_board(
         add.get_by_text(re.compile(r"Chatbot for support is in Analysis of every team"))
     ).to_be_visible()
 
-    # --- the player sees it at once; it entered Analysis today, so it waits for day 2 ---
+    # --- the player sees it at once; the team can work on it today ---
     card = analysis.locator("li.card").filter(has_text="Chatbot for support")
     expect(card).to_be_visible(timeout=SLOW)
-    expect(card).to_contain_text("Entered today")
-    expect(card).to_contain_text("from day 2")
-    expect(card.get_by_role("button", name="Work on it")).to_be_disabled()
+    expect(card.get_by_role("button", name="Work on it")).to_be_enabled()
 
     # --- a second card goes to the backlog ---
     add.get_by_label("Card title").fill("Referral programme")
