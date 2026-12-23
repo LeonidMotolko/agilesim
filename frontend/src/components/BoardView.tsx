@@ -200,24 +200,45 @@ export function StageProgress({ card }: { card: Card }) {
   );
 }
 
+/** Points can still go to the card: work is left in its stage, or a block has to go. */
+export function canTakePoints(card: Card): boolean {
+  return isWorkStage(card.stage) && (card.is_blocked || (squaresOf(card, card.stage) ?? 0) > 0);
+}
+
 /**
- * Why a card that entered its column today cannot be worked on or moved (one step per day), in
- * the words of the server's refusal; null for any other card.
+ * The team can pull the card into the next column today: a backlog card, or a card in the Done
+ * list of its stage. A card finished today waits for the night.
  */
-export function enteredTodayReason(card: Card, day: number): string | null {
-  if (!card.entered_today || card.stage === "done") {
-    return null;
+export function canMoveOn(card: Card): boolean {
+  if (card.is_blocked) {
+    return false;
   }
   if (card.stage === "backlog") {
-    return `ID-${card.number} was added today: it can be pulled from day ${day + 1}`;
+    return true;
   }
-  const stage = stageLabel(card.stage);
-  return `ID-${card.number} entered ${stage} today: it can take ${stage} points and move from day ${day + 1}`;
+  return isWorkStage(card.stage) && card.state === "ready" && !card.entered_today;
+}
+
+/**
+ * When a card whose stage has no work left moves on (one stage a day), or null when it can move
+ * today or still has work. After the last day a card finished in Testing is released to Done.
+ */
+export function waitText(card: Card, day: number, totalDays: number): string | null {
+  if (!isWorkStage(card.stage) || canTakePoints(card) || canMoveOn(card)) {
+    return null;
+  }
+  if (day >= totalDays) {
+    return card.stage === "testing" ? "Goes to Done when the day closes" : "Finished today";
+  }
+  return card.entered_today && card.finished_today !== true
+    ? `No work here: moves on from day ${day + 1}`
+    : `Finished today: moves on from day ${day + 1}`;
 }
 
 function CardTile({
   card,
   day,
+  totalDays,
   onMove,
   onSelect,
   selected,
@@ -228,6 +249,7 @@ function CardTile({
 }: {
   card: Card;
   day: number;
+  totalDays: number;
   onMove?: MoveHandler;
   onSelect?: (card: Card) => void;
   selected: boolean;
@@ -238,11 +260,11 @@ function CardTile({
 }) {
   const target = nextStage(card.stage);
   const label = target === null ? null : stageLabel(target);
-  // One step per day: a card that entered its column today waits for the next day.
-  const waitReason = enteredTodayReason(card, day);
-  const reasonId = `entered-${card.id}`;
+  // One stage a day: a card finished today waits in progress until the day closes.
+  const waiting = waitText(card, day, totalDays);
+  const movable = target !== null && canMoveOn(card);
   // A card can be dragged only by a player, only forward, and not while a move is being sent.
-  const draggable = onMove !== undefined && target !== null && !busy && waitReason === null;
+  const draggable = onMove !== undefined && movable && !busy;
   const classes = ["card", `stage-${card.stage}`];
   if (selected) {
     classes.push("card-selected");
@@ -283,32 +305,20 @@ function CardTile({
       <p className="card-badges">
         {card.is_blocked ? <span className="badge badge-danger">Blocked</span> : null}
         {card.is_emergency ? <span className="badge badge-danger">Emergency</span> : null}
-        {waitReason !== null ? <span className="badge badge-entered">Entered today</span> : null}
       </p>
-      {onMove !== undefined && waitReason !== null ? (
-        <p className="card-wait" id={reasonId}>
-          {waitReason}
-        </p>
-      ) : null}
-      {onMove !== undefined ? (
+      {waiting !== null ? <p className="card-wait">{waiting}</p> : null}
+      {onMove !== undefined && (movable || (onSelect !== undefined && canTakePoints(card))) ? (
         <div className="card-actions">
-          {onSelect !== undefined && isWorkStage(card.stage) ? (
-            <button
-              type="button"
-              className="secondary"
-              disabled={waitReason !== null}
-              aria-describedby={waitReason !== null ? reasonId : undefined}
-              onClick={() => onSelect(card)}
-            >
+          {onSelect !== undefined && canTakePoints(card) ? (
+            <button type="button" className="secondary" onClick={() => onSelect(card)}>
               Work on it
             </button>
           ) : null}
-          {target !== null && label !== null ? (
+          {movable && target !== null && label !== null ? (
             <button
               type="button"
               className={`move stage-${target}`}
-              disabled={busy || waitReason !== null}
-              aria-describedby={waitReason !== null ? reasonId : undefined}
+              disabled={busy}
               onClick={() => onMove(card, target)}
             >
               Move to {label}
@@ -405,6 +415,7 @@ export function BoardView({
             key={card.id}
             card={card}
             day={board.day}
+            totalDays={board.total_days}
             onMove={move}
             onSelect={onSelect}
             selected={selectedCardId === card.id}

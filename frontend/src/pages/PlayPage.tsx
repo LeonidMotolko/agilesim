@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { BoardView, enteredTodayReason } from "../components/BoardView";
+import { BoardView, canTakePoints, waitText } from "../components/BoardView";
 import { DayStrip } from "../components/DayStrip";
 import { DieTray } from "../components/Dice";
 import { ErrorBanner } from "../components/ErrorBanner";
@@ -693,7 +693,14 @@ export function RulesHelp({ rejoinToken }: { rejoinToken: string | null }) {
           A die gives points to cards of its own stage: one point crosses out one square. Points of
           another stage are help: they count half, rounded down, and need at least 2 points.
         </li>
-        <li>A card that entered a column today takes no points there and moves on tomorrow.</li>
+        <li>
+          A card finishes one stage a day. When its last square is crossed out it stays in progress
+          until the day closes; the next day it is under Done, and you move it to the next column
+          and work on it there.
+        </li>
+        <li>
+          When your last day closes, the cards finished in Testing go to Done and earn their money.
+        </li>
         <li>A blocked card needs points of its own stage to be unblocked.</li>
         <li>While the emergency card is on the board, every die goes to it.</li>
         <li>
@@ -759,7 +766,6 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   const ofSession = sessionPart(live.version);
   const ofTeam = teamPart(live.version);
   const session = useAsync(loadSession, { pollMs, refreshKey: ofSession });
-  const events = useAsync(loadEvents, { pollMs, refreshKey: ofSession });
   const settings = session.data;
   const board = useAsync(loadBoard, {
     pollMs,
@@ -767,6 +773,11 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
     isCurrent: (loaded) =>
       hasTeamPart(loaded.version, ofTeam) &&
       (settings === null || boardSettings(settings) === boardSettings(loaded)),
+  });
+  // A planned event hits the team when its day begins, so a new day loads the events too.
+  const events = useAsync(loadEvents, {
+    pollMs,
+    refreshKey: `${ofSession ?? ""}|${board.data?.day ?? ""}`,
   });
   const feedback = useAsync(loadFeedback, {
     pollMs,
@@ -1130,7 +1141,7 @@ export function spendNeed(card: Card, board: Board): string {
     return `ID-${card.number} is blocked: ${stage} points unblock it; you have ${have}`;
   }
   if (left === 0) {
-    return `ID-${card.number} needs no more ${stage} points: move it on`;
+    return `ID-${card.number} needs no more ${stage} points`;
   }
   return `ID-${card.number} needs ${pluralize(left, `${stage} point`)}; you have ${have}`;
 }
@@ -1188,15 +1199,15 @@ export function SpendPanel({
   const inWorkStage = card !== undefined && isWorkStage(card.stage);
   const help = card !== undefined && chosen !== undefined && chosen.stage !== card.stage;
   const emergencyFirst = board.emergency_open && card !== undefined && !card.is_emergency;
-  // One step per day: a card that entered its stage today takes no points of it today.
-  const waitReason = card === undefined ? null : enteredTodayReason(card, board.day);
+  // A card finished today waits for the night; a finished one from before can move on.
+  const complete = card !== undefined && inWorkStage && !canTakePoints(card);
   const ready =
     !finished &&
     locked === null &&
     inWorkStage &&
     chosen !== undefined &&
     !emergencyFirst &&
-    waitReason === null;
+    !complete;
   const canSpend = ready && !help;
   const canHelp = ready && help && amount >= HELP_MIN_POINTS && card?.is_blocked === false;
 
@@ -1222,8 +1233,8 @@ export function SpendPanel({
     hint = "Press “Work on it” on a card in Analysis, Development or Testing.";
   } else if (!inWorkStage) {
     hint = "This card is not in a work stage. Pick another one.";
-  } else if (waitReason !== null) {
-    hint = `${waitReason}.`;
+  } else if (complete) {
+    hint = `${waitText(card, board.day, board.total_days) ?? "Move it to the next column"}. Pick another card.`;
   } else if (withPoints.length === 0) {
     hint = "Roll a die first, or all of today’s points are used.";
   } else if (emergencyFirst) {

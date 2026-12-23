@@ -240,8 +240,13 @@ describe("SpendPanel", () => {
     expect(screen.getByText("Game paused.")).toBeInTheDocument();
   });
 
-  it("gives no points to a card that entered its stage today, and says from when", () => {
-    const entered = card({ stage: "testing", entered_today: true });
+  it("gives no points to a card finished today, and says from when it moves on", () => {
+    const entered = card({
+      stage: "testing",
+      state: "in_progress",
+      squares_left: { testing: 0 },
+      finished_today: true,
+    });
     render(
       <SpendPanel
         board={boardWith({
@@ -257,14 +262,18 @@ describe("SpendPanel", () => {
 
     expect(screen.getByRole("button", { name: "Spend" })).toBeDisabled();
     expect(
-      screen.getByText(
-        "ID-104 entered Testing today: it can take Testing points and move from day 5.",
-      ),
+      screen.getByText("Finished today: moves on from day 5. Pick another card."),
     ).toBeInTheDocument();
   });
 
   it("sends every point to the open emergency card (US-13)", () => {
-    const urgent = card({ id: "c9", number: 999, is_emergency: true, stage: "analysis" });
+    const urgent = card({
+      id: "c9",
+      number: 999,
+      is_emergency: true,
+      stage: "analysis",
+      squares_left: { analysis: 1 },
+    });
     const board = boardWith({ emergency_open: true, cards: [card(), urgent] });
     const { rerender } = render(
       <SpendPanel board={board} selectedId="c1" busy={false} onSpend={vi.fn()} />,
@@ -340,7 +349,7 @@ describe("spendNeed", () => {
       "ID-104 needs 3 Testing points; you have 0",
     );
     expect(spendNeed(card({ squares_left: { development: 0 } }), board)).toBe(
-      "ID-104 needs no more Development points: move it on",
+      "ID-104 needs no more Development points",
     );
     expect(spendNeed(card({ is_blocked: true }), board)).toBe(
       "ID-104 is blocked: Development points unblock it; you have 7",
@@ -1038,7 +1047,7 @@ describe("PlayPage of the captain", () => {
           captain_name: "Anna",
           is_captain: true,
           close_day: { allowed: true, reasons: [] },
-          cards: [card({ stage: "analysis", entered_today: true })],
+          cards: [card({ stage: "analysis", entered_today: true, squares_left: { analysis: 2 } })],
         }),
       );
     vi.mocked(api.listTeams).mockReset().mockResolvedValue([team()]);
@@ -1162,7 +1171,7 @@ describe("PlayPage of the captain", () => {
     expect(vi.mocked(api.board).mock.calls.length).toBe(boards);
   });
 
-  it("votes with the player's choice and marks a card that entered today", async () => {
+  it("votes with the player's choice and works on a card pulled today", async () => {
     renderPlay("/play?view=team");
 
     fireEvent.click(await screen.findByRole("radio", { name: "Ben: 1 vote" }));
@@ -1171,13 +1180,9 @@ describe("PlayPage of the captain", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Board" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: "Dice" })).toHaveFocus());
-    expect(screen.getByText("Entered today")).toBeVisible();
-    const work = screen.getByRole("button", { name: "Work on it" });
-    expect(work).toBeDisabled();
-    expect(work).toHaveAccessibleDescription(
-      "ID-104 entered Analysis today: it can take Analysis points and move from day 4",
-    );
-    expect(screen.getByRole("button", { name: "Move to Development" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Work on it" })).toBeEnabled();
+    // It has work left in Analysis, so nothing offers to move it.
+    expect(screen.queryByRole("button", { name: "Move to Development" })).not.toBeInTheDocument();
   });
 
   it("marks new feedback until the player opens the Feedback section", async () => {

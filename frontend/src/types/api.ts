@@ -181,9 +181,14 @@ export interface Card {
   squares_total: Record<string, number>;
   /**
    * The card entered its stage today (moved, pulled or put there by an event after the day
-   * started): it gets no points of that stage today and cannot move again today.
+   * started): the team works on it at once, and it moves on tomorrow at the earliest.
    */
   entered_today: boolean;
+  /**
+   * No work is left in the card's stage: it stays in progress until the day closes, and is in
+   * the stage's Done list, ready to move on, the next day.
+   */
+  finished_today?: boolean;
 }
 
 export interface WipCounter {
@@ -364,6 +369,20 @@ export interface GameEvent {
   team_ids: string[];
   /** The team day the event hit, by team id (applied events; each team has its own pace). */
   team_days: Record<string, number>;
+  /** Created for later: it hits each team when the team's `planned_day` begins. */
+  planned?: boolean;
+  /** Null: the facilitator has not decided the day yet. */
+  planned_day?: number | null;
+  /** The teams a planned event will still hit. */
+  waiting_team_ids?: string[];
+  /** Why the event could not happen to a team on its day, by team id. */
+  skipped_teams?: Record<string, string>;
+}
+
+/** The fields that keep an event for later instead of applying it now. */
+export interface EventPlanFields {
+  planned?: boolean;
+  planned_day?: number | null;
 }
 
 /** An event card of the scenario that the facilitator can trigger on any day. */
@@ -380,7 +399,7 @@ export interface LibraryEvent {
 }
 
 /** Trigger a scenario event of the library for some teams (all teams still playing: omit). */
-export interface LibraryEventTrigger {
+export interface LibraryEventTrigger extends EventPlanFields {
   library_code: string;
   team_ids?: string[];
 }
@@ -392,7 +411,7 @@ export type CustomEffect = "none" | "block_top_card" | "skip_roll" | "roll_modif
  * An own event for today (POST /sessions/{id}/events). The server checks the parameters per
  * effect, fills the defaults and drops the parameters the effect does not use.
  */
-export interface EventCreate {
+export interface EventCreate extends EventPlanFields {
   title: string;
   description: string;
   effect: CustomEffect;

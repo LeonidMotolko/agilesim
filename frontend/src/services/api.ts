@@ -206,6 +206,9 @@ export const api = {
    */
   createEvent: (sessionId: string, body: EventCreate | LibraryEventTrigger) =>
     post<GameEvent>(`/sessions/${sessionId}/events`, body),
+  /** Set, change or clear (null) the day of a planned event. */
+  planEvent: (sessionId: string, eventId: string, plannedDay: number | null) =>
+    put<GameEvent>(`/sessions/${sessionId}/events/${eventId}/plan`, { planned_day: plannedDay }),
   applyEvent: (sessionId: string, eventId: string) =>
     post<GameEvent>(`/sessions/${sessionId}/events/${eventId}/apply`),
   dismissEvent: (sessionId: string, eventId: string) =>

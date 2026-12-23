@@ -288,8 +288,10 @@ const SECTION_LABELS: Record<FacilitatorSection, string> = {
 
 /** Events that wait for the facilitator's decision (an AI proposal not yet applied). */
 export function waitingEvents(events: GameEvent[]): number {
-  return events.filter((event) => event.status === "proposed" || event.status === "confirmed")
-    .length;
+  return events.filter(
+    (event) =>
+      event.planned !== true && (event.status === "proposed" || event.status === "confirmed"),
+  ).length;
 }
 
 function countBadge(count: number, label: (count: number) => string): SectionBadge | null {
@@ -554,6 +556,8 @@ function KanbanSession({
           sessionId={game.id}
           teams={teamList}
           running={running}
+          lobby={game.status === "lobby"}
+          totalDays={game.total_days}
           aiFreeText={game.ai_free_text}
           version={version}
           onChange={() => {
