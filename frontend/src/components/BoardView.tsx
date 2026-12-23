@@ -408,10 +408,9 @@ function StageTabs({
       return;
     }
     setActive(code);
-    root.scrollTo({
-      left: column.offsetLeft - root.offsetLeft,
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
-    });
+    // At once: a live update during a smooth scroll makes the browser snap back to the column
+    // it came from.
+    root.scrollTo({ left: column.offsetLeft - root.offsetLeft });
   };
 
   return (
