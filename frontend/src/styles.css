@@ -579,6 +579,13 @@ select {
   text-overflow: ellipsis;
 }
 
+:is(input, select, textarea):disabled {
+  color: var(--muted);
+  background: var(--surface-2);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
 /* a field and a select side by side are equally high */
 select,
 .field > input {
@@ -3325,6 +3332,10 @@ button.danger {
 
 .events-panel h3 {
   margin-top: 1.6rem;
+}
+
+.events-panel .event-ai h3 {
+  margin-top: 0.3rem;
 }
 
 .plain-list .event-planned {

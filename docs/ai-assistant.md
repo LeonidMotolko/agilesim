@@ -69,13 +69,14 @@ For the facilitator:
 2. **Ask.** Type a question in "Message to the assistant" and press Send, or press **Summary of
    the day**. Under each answer small labels show what the assistant looked at ("read team
    numbers: Rockets", "searched the rules"). Answers take 2 to 12 seconds.
-3. **Propose an event** (while the game runs, on any day). Choose the teams (all teams still
+3. **Propose an event** (in the lobby, to plan it, or while the game runs, on any day). Choose the teams (all teams still
    playing by default), optionally write a wish ("something about testing"; sent only with the
    opt-in; without it the AI also gets no team or session names, see the table above), press
    **Propose an event**. The assistant proposes one event of the library or an own event with
    an effect, with a title, a description to read aloud, what it does and the cards it would
-   affect on each board now. Edit the text if needed, then **Apply** it (the event is triggered
-   at once for the chosen teams, each on its current day) or **Drop** it. There is no event of
+   affect on each board now (none in the lobby: there are no boards yet, and the AI is told that
+   the game has not started). Edit the text if needed, then trigger it (at once for the
+   chosen teams, each on its current day), plan it for the day chosen above, or **Drop** it. There is no event of
    the day and no event waits: the teams keep playing meanwhile. The chat cannot trigger events.
 4. **Effect of an own event** (in the Events panel, "Add your own event"; needs the opt-in).
    Type the event in your words, press **Let the AI set the effect**. The form is filled with a
@@ -384,8 +385,8 @@ All under `/api/v1`, bearer token of a facilitator (the team feedback endpoint: 
 | --- | --- | --- |
 | `GET /assistant/status` | – | `{enabled, chat_model, fast_model, tools}` |
 | `POST /sessions/{id}/assistant/chat` | `{message, history: [{role, content}]}` | `{reply, tools_used: [{name, arguments, is_error}], created_events, model, input_tokens, output_tokens}` |
-| `POST /sessions/{id}/assistant/event-proposal` | `{hint, team_ids?}` (running game; `team_ids` omitted: every team still playing) | 201 `{kind: "library" or "own", library_code, title, description, effect, stage, amount, points, effect_text, team_ids, affected: [{team_id, team_name, cards}], reason, draft_id, model}`: a draft, nothing changes; trigger it with `POST /sessions/{id}/events` |
-| `POST /sessions/{id}/assistant/event-effect` | `{text}` (1 to 2,000 characters; needs the opt-in and a running game) | 200 `{title, description, effect, stage, amount, points, effect_text, reason, model}`: a proposal, nothing is created |
+| `POST /sessions/{id}/assistant/event-proposal` | `{hint, team_ids?}` (lobby or running game; `team_ids` omitted: every team still playing; no `affected` in the lobby) | 201 `{kind: "library" or "own", library_code, title, description, effect, stage, amount, points, effect_text, team_ids, affected: [{team_id, team_name, cards}], reason, draft_id, model}`: a draft, nothing changes; trigger it with `POST /sessions/{id}/events` |
+| `POST /sessions/{id}/assistant/event-effect` | `{text}` (1 to 2,000 characters; needs the opt-in; lobby or running game) | 200 `{title, description, effect, stage, amount, points, effect_text, reason, model}`: a proposal, nothing is created |
 | `POST /sessions/{id}/assistant/cards` | `{instruction, count}` (1 to 1,000 characters; 1 to 30 cards; Startup Flow, not finished) | 200 `{cards: [{title, value, work: {analysis, development, testing}}], source: "ai" or "template", fallback_reason, dropped, model}`: proposals, nothing is saved |
 | `POST /sessions/{id}/assistant/retro` | `{team_id}` | 201 `{draft_id, team_id, team_name, content: {summary, went_well, to_improve, experiments}, verified, unverified_numbers, model, source: "ai" or "template", fallback_reason}` |
 | `GET /sessions/{id}/assistant/drafts` | – | drafts of the session, newest first |
@@ -399,7 +400,7 @@ Errors use the common body `{"error": {"code", "message"}}`:
 | --- | --- |
 | 401 `unauthorized`, 403 `forbidden` | No token; a player; another facilitator's session |
 | 404 `not_found` | Session, team or draft not found (also a chosen team of another session) |
-| 409 `conflict` | Chat or event effect with the opt-in off ("Switch on 'Send my typed text to the AI' first"); event effect outside a running game ("Events can be added only while the game is running"); event proposal outside a running game, or no chosen team still playing; card proposals for a LegoScrum or finished session; retrospective before the start; draft already reviewed |
+| 409 `conflict` | Chat or event effect with the opt-in off ("Switch on 'Send my typed text to the AI' first"); event effect or event proposal after the game ("The game is over"); event proposal when no chosen team is still playing; card proposals for a LegoScrum or finished session; retrospective before the start; draft already reviewed |
 | 422 `validation_error` | Empty or too long message or instruction, a card count outside 1 to 30, bad body |
 | 422 `rule_violation` | The AI proposed an event outside the library and the catalogue (the draft was discarded); the AI could not turn the event text into an allowed effect after one repair ("… choose it in the form"); an edited retrospective with a number that does not match the data |
 | 429 `too_many_requests` | Rate limit of the facilitator (the message says how long to wait) or the daily budget of the server ("try tomorrow") |

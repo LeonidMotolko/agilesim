@@ -32,6 +32,7 @@ vi.mock("../services/api", () => ({
     dismissEvent: vi.fn(),
     eventEffect: vi.fn(),
     proposeEvent: vi.fn(),
+    updateSettings: vi.fn(),
     reviewDraft: vi.fn(),
   },
 }));
@@ -645,9 +646,7 @@ describe("EventsPanel", () => {
     typeEvent("Outage", "The server is down.");
 
     expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(
-      /switch on “Send my typed text to the AI” in the AI assistant panel/,
-    );
+    expect(button).toHaveAccessibleDescription(/switch on “Send my typed text to the AI” above/);
     expect(api.eventEffect).not.toHaveBeenCalled();
   });
 
@@ -754,6 +753,42 @@ describe("EventsPanel", () => {
     expect(screen.getByRole("radio", { name: "On a day" })).toBeChecked();
     expect(screen.getByRole("combobox", { name: "Day of the event" })).toHaveValue("1");
     expect(screen.queryByRole("button", { name: /now$/ })).not.toBeInTheDocument();
+  });
+
+  it("lets the AI propose an event in the lobby and plans it for every team (24 December)", async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.createEvent).mockResolvedValue(PLANNED);
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running={false} lobby totalDays={8} />);
+
+    fireEvent.change(await screen.findByRole("combobox", { name: "Day of the event" }), {
+      target: { value: "6" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Propose an event" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Plan for day 6: this proposal" }));
+
+    // No team list: a team that joins the lobby later gets the event as well.
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", {
+        library_code: "integration_error",
+        planned: true,
+        planned_day: 6,
+      }),
+    );
+  });
+
+  it("offers the AI opt-in where the wish is typed", async () => {
+    const onSessionChanged = vi.fn();
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.updateSettings).mockResolvedValue({} as never);
+    render(
+      <EventsPanel sessionId="s1" teams={TEAMS} running onSessionChanged={onSessionChanged} />,
+    );
+
+    expect(await screen.findByLabelText("Your wish (optional)")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send my typed text to the AI" }));
+
+    await waitFor(() => expect(onSessionChanged).toHaveBeenCalled());
+    expect(api.updateSettings).toHaveBeenCalledWith("s1", { ai_free_text: true });
   });
 
   it("tells which team a planned event could not hit, and why", async () => {

@@ -393,7 +393,8 @@ class AssistantService:
     # ------------------------------------------------------------------ event proposal
 
     def _target_teams(self, game: GameSession, team_ids: list[uuid.UUID] | None) -> list[Team]:
-        """The teams an event would hit: the chosen ones, or every team still playing."""
+        """The teams an event would hit: the chosen ones, or every team still playing. In the
+        lobby an event for all teams can be planned before the first team is there."""
         teams = self._teams.list_for_session(game.id)
         if team_ids:
             by_id = {team.id: team for team in teams}
@@ -405,7 +406,7 @@ class AssistantService:
                 raise ConflictError("The chosen teams have finished the game")
             return playing_teams(chosen)
         playing = playing_teams(teams)
-        if not playing:
+        if not playing and game.status is SessionStatus.RUNNING:
             raise ConflictError("No team is still playing")
         return playing
 
@@ -419,6 +420,8 @@ class AssistantService:
         There is no day schedule: the AI picks what fits the data. Its choice is checked against
         the library codes and ``check_effect``; anything else is repaired once and then discards
         the draft (422). The affected cards are computed by the system, not by the model.
+        In the lobby there are no boards yet, so the AI gets the library and the settings and
+        proposes an event to plan; no affected cards are named.
         Nothing changes in the game: the proposal is a draft; the facilitator triggers the
         event herself (POST /sessions/{id}/events with the proposal's fields) or drops it, and
         records her decision with ``review_draft``.
@@ -426,8 +429,9 @@ class AssistantService:
         game = self._owned(session_id, facilitator_id)
         if game.kind == "scrum":
             raise ConflictError("This is a LegoScrum session")
-        if game.status is not SessionStatus.RUNNING:
-            raise ConflictError("Events can be proposed only while the game is running")
+        lobby = game.status is SessionStatus.LOBBY
+        if not lobby and game.status is not SessionStatus.RUNNING:
+            raise ConflictError("The game is over")
         teams = self._target_teams(game, body.team_ids)
         library = {template.code: template for template in event_library(self._session, game)}
         client = self._ready(facilitator_id)
@@ -439,7 +443,9 @@ class AssistantService:
         labels = tools.team_labels()
         names = tools.label_names()
         library_affected = {
-            code: affected_cards(self._session, game, _library_params(template), teams)
+            code: []
+            if lobby
+            else affected_cards(self._session, game, _library_params(template), teams)
             for code, template in library.items()
         }
         facts = {
@@ -449,6 +455,7 @@ class AssistantService:
         hint = body.hint.strip() if game.ai_free_text else ""
         prompt = prompts.EVENT_PROPOSAL_TEMPLATE.format(
             days=game.total_days,
+            moment=prompts.EVENT_MOMENT_LOBBY if lobby else prompts.EVENT_MOMENT_RUNNING,
             teams=json.dumps(
                 {tools.team_label(team): team.current_day for team in teams}, ensure_ascii=False
             ),
@@ -535,6 +542,8 @@ class AssistantService:
         affected = (
             library_affected[library_code]
             if library_code is not None
+            else []
+            if lobby
             else affected_cards(self._session, game, params, teams)
         )
         own = kind == "own"
@@ -600,8 +609,8 @@ class AssistantService:
             raise ConflictError(FREE_TEXT_OFF)
         if game.kind == "scrum":
             raise ConflictError("This is a LegoScrum session")
-        if game.status is not SessionStatus.RUNNING:
-            raise ConflictError("Events can be added only while the game is running")
+        if game.status not in (SessionStatus.LOBBY, SessionStatus.RUNNING):
+            raise ConflictError("The game is over")
         client = self._ready(facilitator_id)
         prompt = prompts.EVENT_EFFECT_TEMPLATE.format(
             days=game.total_days,

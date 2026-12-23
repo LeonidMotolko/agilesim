@@ -369,7 +369,7 @@ function Retro({
 }
 
 /** The AI opt-in of the session (US-23 AC1): typed text goes to the AI only when it is on. */
-function FreeTextSwitch({
+export function FreeTextSwitch({
   sessionId,
   checked,
   onChanged,

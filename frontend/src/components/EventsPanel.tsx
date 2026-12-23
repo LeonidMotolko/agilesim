@@ -15,7 +15,7 @@ import type {
   TeamState,
   WorkStage,
 } from "../types/api";
-import { assistantErrorText } from "./AssistantPanel";
+import { FreeTextSwitch, assistantErrorText } from "./AssistantPanel";
 import { ErrorBanner } from "./ErrorBanner";
 import { FormField } from "./FormField";
 import { LoadingState } from "./LoadingState";
@@ -566,7 +566,7 @@ function OwnEventForm({
           <p className="hint" id="event-ai-hint">
             {aiFreeText
               ? "The AI reads your title and text and picks an allowed effect; you can change every field before adding the event."
-              : "To let the AI set the effect, switch on “Send my typed text to the AI” in the AI assistant panel."}
+              : "To let the AI set the effect, switch on “Send my typed text to the AI” above."}
           </p>
           {ai.busy ? <LoadingState label="The AI is choosing the effect…" /> : null}
           {ai.error !== null ? (
@@ -675,10 +675,12 @@ export function proposalBody(
   title: string,
   description: string,
   when: WhenChoice = NOW,
+  forAll = false,
 ): EventCreate | LibraryEventTrigger {
   const plan = planFieldsOf(when);
+  const target = forAll ? {} : { team_ids: proposal.team_ids };
   if (proposal.kind === "library" && proposal.library_code !== null) {
-    return { library_code: proposal.library_code, team_ids: proposal.team_ids, ...plan };
+    return { library_code: proposal.library_code, ...target, ...plan };
   }
   return {
     title: title.trim(),
@@ -688,7 +690,7 @@ export function proposalBody(
     amount: proposal.amount,
     points: proposal.points,
     from_ai: true,
-    team_ids: proposal.team_ids,
+    ...target,
     ...plan,
   };
 }
@@ -703,15 +705,21 @@ function EventProposalBox({
   sessionId,
   teams,
   when,
+  lobby,
   hintAllowed,
+  onOptIn,
   onTriggered,
 }: {
   sessionId: string;
   /** The teams the event would hit (null: every team playing). */
   teams: TeamChoice;
   when: WhenChoice;
+  /** Before the start there are no boards: the proposal is an event to plan. */
+  lobby: boolean;
   /** The AI opt-in: the typed wish may go to the AI. */
   hintAllowed: boolean;
+  /** The opt-in was switched here; the session has to be loaded again. */
+  onOptIn: () => void;
   onTriggered: (event: GameEvent) => void;
 }) {
   const [hint, setHint] = useState("");
@@ -719,6 +727,8 @@ function EventProposalBox({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [outcome, setOutcome] = useState<"triggered" | "dropped" | null>(null);
+  // "All teams" stays "all": a team that joins the lobby later gets the planned event too.
+  const [forAll, setForAll] = useState(true);
   const action = useAction();
   const own = proposal?.kind === "own";
   const open = proposal !== null && outcome === null;
@@ -731,6 +741,7 @@ function EventProposalBox({
     );
     if (result !== undefined) {
       setProposal(result);
+      setForAll(teams === null);
       setTitle(result.title);
       setDescription(result.description);
       setOutcome(null);
@@ -744,7 +755,7 @@ function EventProposalBox({
     const created = await action.run(async () => {
       const event = await api.createEvent(
         sessionId,
-        proposalBody(proposal, title, description, when),
+        proposalBody(proposal, title, description, when, lobby && forAll),
       );
       // The event is in the game now; recording the decision on the draft is only bookkeeping
       // (US-24 measures), so a failure there must not report the trigger as failed.
@@ -781,8 +792,9 @@ function EventProposalBox({
     <div className="event-ai event-proposal">
       <h3>Let the AI propose an event</h3>
       <p className="hint">
-        The AI picks a scenario event or an own event that fits the chosen teams now. Nothing
-        happens until you trigger it.
+        {lobby
+          ? "The AI picks a scenario event or writes one of its own for the day you chose above. Nothing happens until you plan it."
+          : "The AI picks a scenario event or writes one of its own that fits the chosen teams now. Nothing happens until you trigger or plan it."}
       </p>
       <label htmlFor="proposal-hint">Your wish (optional)</label>
       <input
@@ -791,12 +803,11 @@ function EventProposalBox({
         value={hint}
         disabled={!hintAllowed}
         onChange={(change) => setHint(change.target.value)}
-        placeholder={
-          hintAllowed
-            ? "For example: something about testing"
-            : "Needs “Send my typed text to the AI”"
-        }
+        placeholder="For example: something about testing"
       />
+      {hintAllowed ? null : (
+        <FreeTextSwitch sessionId={sessionId} checked={false} onChanged={onOptIn} />
+      )}
       <button
         type="button"
         className="secondary"
@@ -911,6 +922,7 @@ export function EventsPanel({
   aiFreeText = false,
   version,
   onChange,
+  onSessionChanged,
 }: {
   sessionId: string;
   /** The teams of the session, for the team picker and the days in the log. */
@@ -925,6 +937,8 @@ export function EventsPanel({
   version?: string | null;
   /** Called after an event is triggered, applied, dismissed or added (the step bar reloads). */
   onChange?: () => void;
+  /** Called after the AI opt-in was switched on here (the session has to be loaded again). */
+  onSessionChanged?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.listEvents(sessionId, signal), [sessionId]);
   const loadLibrary = useCallback(
@@ -1074,19 +1088,21 @@ export function EventsPanel({
           onTrigger={(item) => void trigger(item)}
         />
       ) : null}
-      {running && assistant.data?.enabled === true ? (
+      {canAdd && assistant.data?.enabled === true ? (
         <EventProposalBox
           sessionId={sessionId}
           teams={choice}
           when={when}
+          lobby={lobby}
           hintAllowed={aiFreeText}
+          onOptIn={() => onSessionChanged?.()}
           onTriggered={created}
         />
       ) : null}
       {canAdd ? (
         <OwnEventForm
           sessionId={sessionId}
-          aiEnabled={running && assistant.data?.enabled === true}
+          aiEnabled={assistant.data?.enabled === true}
           aiFreeText={aiFreeText}
           teams={choice}
           when={when}

@@ -568,6 +568,7 @@ function KanbanSession({
             teams.reload();
             void events.reload();
           }}
+          onSessionChanged={reloadSession}
         />
       ) : null}
 
