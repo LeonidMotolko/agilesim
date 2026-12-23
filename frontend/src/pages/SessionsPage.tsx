@@ -146,6 +146,10 @@ export function SessionsPage() {
     }
   };
 
+  // The same rule as on the Retrospective section of a session.
+  const noRetroByItself =
+    retroDay.trim() !== "" && days.trim() !== "" && Number(retroDay) >= Number(days);
+
   const rows = filterRows(
     (sessions.data ?? []).filter((row) => status === "all" || row.status === status),
     query,
@@ -233,6 +237,12 @@ export function SessionsPage() {
               Simplified LegoScrum: you are the Product Owner. Each sprint has planning (3 min),
               sprinting (8), review (5) and a retrospective (4); the last sprint (of 3 or more) is
               longer. The teams build on an online whiteboard.
+            </p>
+          ) : null}
+          {template === "startup_flow" && noRetroByItself ? (
+            <p className="hint">
+              With {days} days no retrospective starts by itself after day {retroDay}: the last day
+              ends the game. Choose an earlier day, or start it by hand.
             </p>
           ) : null}
           {template === "startup_flow" ? (

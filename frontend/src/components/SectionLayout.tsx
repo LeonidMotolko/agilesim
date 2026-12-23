@@ -134,7 +134,10 @@ export function SectionLayout<T extends string>({
                 >
                   <span className="sections-label">{item.label}</span>
                   {item.badge !== undefined && item.badge !== null ? (
-                    <span className="nav-badge" aria-hidden="true">
+                    <span
+                      className={`nav-badge${/^\d+$/.test(item.badge.text) ? "" : " nav-badge-word"}`}
+                      aria-hidden="true"
+                    >
                       {item.badge.text}
                     </span>
                   ) : null}

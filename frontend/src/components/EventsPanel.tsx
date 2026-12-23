@@ -20,7 +20,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { FormField } from "./FormField";
 import { LoadingState } from "./LoadingState";
 import { TeamPicker, teamChoiceProblem, teamIdsOf, type TeamChoice } from "./TeamPicker";
-import { WhenPicker, daysToCome, planFieldsOf, type WhenChoice } from "./WhenPicker";
+import { WhenPicker, daysToCome, planFieldsOf, type WhenChoice, planVerb } from "./WhenPicker";
 
 // Same ranges as backend/agilesim/rules/events.py.
 export const BLOCK_CARDS_MAX = 3;
@@ -241,7 +241,7 @@ function SkippedTeams({ event, teams }: { event: GameEvent; teams: TeamState[] }
   );
 }
 
-/** One planned event: its day can be changed, and it can be applied now or dropped. */
+/** One planned event: its day can be changed, and it can be applied now or removed. */
 function PlannedEvent({
   event,
   teams,
@@ -310,10 +310,10 @@ function PlannedEvent({
           type="button"
           className="secondary"
           disabled={busy}
-          aria-label={`Drop ${event.title}`}
+          aria-label={`Remove ${event.title}`}
           onClick={() => onDrop(event)}
         >
-          Drop
+          Remove
         </button>
       </div>
     </li>
@@ -389,13 +389,13 @@ function EventLibrary({
   library,
   canTrigger,
   busy,
-  planning,
+  plan,
   onTrigger,
 }: {
   library: LibraryEvent[];
   canTrigger: boolean;
-  /** The event is kept for later instead of applied now. */
-  planning: boolean;
+  /** The words for planning ("Plan for day 3"), or null when the event applies now. */
+  plan: string | null;
   busy: boolean;
   onTrigger: (item: LibraryEvent) => void;
 }) {
@@ -413,10 +413,10 @@ function EventLibrary({
                   type="button"
                   className="secondary"
                   disabled={busy}
-                  aria-label={`${planning ? "Plan" : "Trigger"} ${item.title}`}
+                  aria-label={plan === null ? `Trigger ${item.title}` : `${plan}: ${item.title}`}
                   onClick={() => onTrigger(item)}
                 >
-                  {planning ? "Plan" : "Trigger"}
+                  {plan ?? "Trigger"}
                 </button>
               ) : null}
             </div>
@@ -663,7 +663,7 @@ function OwnEventForm({
       <ErrorBanner error={problem ?? null} />
       <ErrorBanner error={create.error} />
       <button type="submit" disabled={create.busy || ai.busy}>
-        {when.timing === "now" ? "Add event" : "Plan event"}
+        {when.timing === "now" ? "Add event" : `${planVerb(when)}: this event`}
       </button>
     </form>
   );
@@ -863,7 +863,9 @@ function EventProposalBox({
                 }
                 onClick={() => void trigger()}
               >
-                {when.timing === "now" ? "Trigger the proposed event" : "Plan the proposed event"}
+                {when.timing === "now"
+                  ? "Trigger the proposed event"
+                  : `${planVerb(when)}: this proposal`}
               </button>
               <button
                 type="button"
@@ -1003,7 +1005,9 @@ export function EventsPanel({
       <p className="hint">
         {lobby
           ? "Plan the events of the game before it starts; you can change the plan while the teams play."
-          : "Choose the teams and the moment, then trigger a scenario event or add your own."}
+          : running
+            ? "Choose the teams and the moment, then trigger a scenario event or add your own."
+            : "The game is over. This is what happened to the teams."}
       </p>
       {canAdd ? (
         <div className="event-target">
@@ -1065,7 +1069,7 @@ export function EventsPanel({
         <EventLibrary
           library={library.data}
           canTrigger={canAdd}
-          planning={when.timing !== "now"}
+          plan={when.timing === "now" ? null : planVerb(when)}
           busy={action.busy}
           onTrigger={(item) => void trigger(item)}
         />

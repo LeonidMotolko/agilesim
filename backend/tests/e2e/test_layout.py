@@ -13,6 +13,7 @@ from tests.e2e.conftest import (
     Account,
     add_team,
     create_session,
+    force_close_day,
     join_code,
     join_game,
     open_section,
@@ -22,7 +23,12 @@ from tests.e2e.test_accessibility import FACILITATOR_SECTIONS, PLAYER_SECTIONS
 
 SIZES = ((320, 568), (390, 844), (768, 1024), (1280, 720), (1920, 1080))
 PHONE: ViewportSize = {"width": 390, "height": 844}
+TABLET: ViewportSize = {"width": 768, "height": 1024}
+SMALL_LAPTOP: ViewportSize = {"width": 1024, "height": 768}
 LAPTOP: ViewportSize = {"width": 1280, "height": 720}
+
+TOP = "(e) => e.getBoundingClientRect().top"
+BOTTOM = "(e) => e.getBoundingClientRect().bottom"
 
 
 def assert_no_sideways_scroll(page: Page, where: str) -> None:
@@ -71,13 +77,47 @@ def test_no_page_scrolls_sideways_and_the_board_fits(
         == 0
     )
 
+    # --- choosing a card does not move the board under the finger ---
+    player.get_by_role("button", name="Roll the Analysis die").click()
+    work = card.get_by_role("button", name="Work on it")
+    spend = player.get_by_role("button", name="Spend", exact=True)
+    stages = player.get_by_role("group", name="Show a column")
+    for size in (TABLET, SMALL_LAPTOP):
+        player.set_viewport_size(size)
+        if size is TABLET:
+            stages.get_by_role("button", name="Analysis").click()
+        card.evaluate("(e) => scrollBy(0, e.getBoundingClientRect().top - 200)")
+        expect(work).to_be_in_viewport(ratio=1)
+        before = card.evaluate(TOP)
+        # A press at the place itself: Playwright's click may scroll the page on its own.
+        box = work.bounding_box()
+        assert box is not None
+        player.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        expect(spend).to_be_in_viewport(ratio=1)
+        # It moves up only when the points would cover it, and then stops just above them.
+        moved = before - card.evaluate(TOP)
+        panel = player.get_by_role("region", name="Spend points").bounding_box()
+        assert panel is not None
+        assert abs(moved) <= 4 or card.evaluate(BOTTOM) >= panel["y"] - 40, f"jumped {moved} px"
+        player.get_by_role("button", name="Close", exact=True).click()
+        expect(work).to_be_focused()
+
     # --- on a phone one column fills the board, and the points come to the chosen card ---
     player.set_viewport_size(PHONE)
-    player.get_by_role("button", name="Roll the Analysis die").click()
-    player.get_by_role("group", name="Show a column").get_by_role("button", name="Analysis").click()
+    stages.get_by_role("button", name="Analysis").click()
     expect(card).to_be_in_viewport()
-    card.get_by_role("button", name="Work on it").click()
-    spend = player.get_by_role("button", name="Spend", exact=True)
+    work.click()
     expect(spend).to_be_in_viewport(ratio=1)
-    player.get_by_role("button", name="Close", exact=True).click()
+    expect(work).to_be_in_viewport(ratio=1)
+    panel = player.get_by_role("region", name="Spend points").bounding_box()
+    assert panel is not None
+    player.wait_for_function(
+        "(y) => document.querySelector('.card-selected').getBoundingClientRect().bottom <= y + 1",
+        arg=panel["y"],
+    )
+
+    # --- the next day the card is put back and the panel is gone ---
+    open_section(page, "Teams")
+    force_close_day(page, team, 1)
+    expect(player.get_by_text("Day 2 of 8")).to_be_visible(timeout=SLOW)
     expect(spend).to_be_hidden()

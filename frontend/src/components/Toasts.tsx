@@ -21,7 +21,8 @@ interface ToastApi {
   notify: (message: string, kind?: ToastKind) => void;
 }
 
-const MAX_TOASTS = 4;
+// Two at most: more of them cover the board on a laptop and the stage tabs on a phone.
+const MAX_TOASTS = 2;
 const INFO_MS = 4000;
 
 // Without a provider (in small component tests) notifying does nothing.

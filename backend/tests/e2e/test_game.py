@@ -209,6 +209,7 @@ def test_the_end_of_the_game_is_shown_to_the_player(
     expect(page.locator(".session-head .status")).to_have_text("finished", timeout=SLOW)
     expect(player.get_by_text("The game is over.")).to_be_visible(timeout=SLOW)
     expect(player.get_by_role("button", name=re.compile(r"^Move to "))).to_have_count(0)
+    expect(player.get_by_role("complementary", name="Your desk")).to_have_count(0)
 
     # --- the final screen shows both rounds side by side (US-22) ---
     open_section(page, "Results")
@@ -301,7 +302,7 @@ def test_a_card_finishes_overnight_and_a_planned_event_comes_with_the_new_day(
     events = panel(page, "Events")
     expect(events.get_by_role("radio", name="Now")).to_be_disabled()
     events.get_by_label("Day of the event").select_option("2")
-    events.get_by_role("button", name="Plan Testing pile-up").click()
+    events.get_by_role("button", name="Plan for day 2: Testing pile-up").click()
     planned = events.get_by_role("list", name="Planned events")
     expect(planned.get_by_text("Testing pile-up", exact=True)).to_be_visible()
 

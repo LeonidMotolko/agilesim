@@ -389,21 +389,6 @@ describe("eventsOfTeamDay", () => {
   });
 });
 
-describe("SpendPanel after the game", () => {
-  const board = boardWith({
-    day: 8,
-    wip_limits_enabled: true,
-    dice: [{ stage: "development", day: 8, value: 5, points: 5, points_left: 3 }],
-  });
-
-  it("explains why points can no longer be spent and disables the button", () => {
-    render(<SpendPanel board={board} selectedId="c1" busy={false} finished onSpend={vi.fn()} />);
-
-    expect(screen.getByText(/the game is over/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Spend" })).toBeDisabled();
-  });
-});
-
 describe("RefactoringOffer", () => {
   const day6 = boardWith({
     day: 6,

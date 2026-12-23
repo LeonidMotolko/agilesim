@@ -21,6 +21,11 @@ export function planFieldsOf(when: WhenChoice): EventPlanFields {
   }
 }
 
+/** The word on the button that adds the event: it says the day the choice above stands on. */
+export function planVerb(when: WhenChoice): string {
+  return when.timing === "day" ? `Plan for day ${when.day}` : "Plan for later";
+}
+
 /** The days that can still come for at least one of the teams: after the day of the slowest. */
 export function daysToCome(currentDays: number[], totalDays: number): number[] {
   const first = (currentDays.length > 0 ? Math.min(...currentDays) : 0) + 1;

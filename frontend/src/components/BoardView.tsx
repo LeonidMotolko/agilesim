@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import { STAGES, WORK_STAGES, nextStage, stageLabel, stateLabel } from "../constants";
+import { prefersReducedMotion } from "../utils/motion";
 import type { Board, Card, WipCounter } from "../types/api";
 
 /** Moves a card; may resolve to false when the move failed (then focus stays where it is). */
@@ -33,12 +34,6 @@ const DRAG_TYPE = "application/x-agilesim-card";
 
 function isWorkStage(code: string): boolean {
   return WORK_STAGES.some((stage) => stage === code);
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    : false;
 }
 
 /**
@@ -376,9 +371,35 @@ function StageTabs({
         setActive(shown.dataset.stage);
       }
     };
+    // The keyboard reaches a button of the next column: that column comes into view, whole.
+    const reveal = (event: FocusEvent) => {
+      const target = event.target as HTMLElement;
+      const column = target.closest<HTMLElement>("[data-stage]");
+      if (
+        column !== null &&
+        root.scrollWidth > root.clientWidth + 2 &&
+        target.matches(":focus-visible")
+      ) {
+        root.scrollTo({ left: column.offsetLeft - root.offsetLeft });
+      }
+    };
     root.addEventListener("scroll", follow, { passive: true });
-    return () => root.removeEventListener("scroll", follow);
+    root.addEventListener("focusin", reveal);
+    return () => {
+      root.removeEventListener("scroll", follow);
+      root.removeEventListener("focusin", reveal);
+    };
   }, [boardRef]);
+
+  // The row of tabs is wider than a phone too: the tab of the shown column stays in sight.
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = tabsRef.current;
+    const tab = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (row !== null && tab !== null && tab !== undefined) {
+      row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+    }
+  }, [active]);
 
   const show = (code: string) => {
     const root = boardRef.current;
@@ -394,7 +415,7 @@ function StageTabs({
   };
 
   return (
-    <div className="stage-tabs" role="group" aria-label="Show a column">
+    <div className="stage-tabs" ref={tabsRef} role="group" aria-label="Show a column">
       {STAGES.map((stage) => (
         <button
           key={stage.code}

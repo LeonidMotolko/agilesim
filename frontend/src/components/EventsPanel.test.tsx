@@ -700,7 +700,7 @@ describe("EventsPanel", () => {
       "Day 8",
     ]);
     fireEvent.change(day, { target: { value: "6" } });
-    fireEvent.click(screen.getByRole("button", { name: "Plan Marketing push" }));
+    fireEvent.click(screen.getByRole("button", { name: "Plan for day 6: Marketing push" }));
 
     await waitFor(() =>
       expect(api.createEvent).toHaveBeenCalledWith("s1", {
@@ -714,7 +714,7 @@ describe("EventsPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("changes the day of a planned event, applies it now or drops it", async () => {
+  it("changes the day of a planned event, applies it now or removes it", async () => {
     vi.mocked(api.listEvents).mockResolvedValue([PLANNED]);
     vi.mocked(api.planEvent).mockResolvedValue({ ...PLANNED, planned_day: 7 });
     vi.mocked(api.applyEvent).mockResolvedValue({ ...PLANNED, status: "applied" });
@@ -731,7 +731,7 @@ describe("EventsPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Apply Investor visit now" }));
     await waitFor(() => expect(api.applyEvent).toHaveBeenCalledWith("s1", "p1"));
-    fireEvent.click(screen.getByRole("button", { name: "Drop Investor visit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Investor visit" }));
     await waitFor(() => expect(api.dismissEvent).toHaveBeenCalledWith("s1", "p1"));
   });
 
@@ -747,7 +747,9 @@ describe("EventsPanel", () => {
       />,
     );
 
-    expect(await screen.findByRole("button", { name: "Plan Marketing push" })).toBeEnabled();
+    expect(
+      await screen.findByRole("button", { name: "Plan for day 1: Marketing push" }),
+    ).toBeEnabled();
     expect(screen.getByRole("radio", { name: "Now" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "On a day" })).toBeChecked();
     expect(screen.getByRole("combobox", { name: "Day of the event" })).toHaveValue("1");

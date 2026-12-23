@@ -80,6 +80,30 @@
   box-sizing: border-box;
 }
 
+/* The top bar (and the stage tabs of a narrow board) stay on screen: what the keyboard reaches
+   stops below them, and above the points panel of a tablet or a phone (WCAG 2.4.11). */
+html {
+  scroll-padding-top: calc(var(--topbar) + 1rem);
+}
+
+@media (max-width: 57rem) {
+  html:has(.play) {
+    scroll-padding-top: calc(var(--topbar) + 4.5rem);
+  }
+}
+
+@media (max-width: 74.99rem) {
+  html:has(.spend-open) {
+    scroll-padding-bottom: 12rem;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  html:has(.spend-open) {
+    scroll-padding-bottom: 20.5rem;
+  }
+}
+
 /* On a projector everything grows a step: the class reads it from the back of the room. */
 @media (min-width: 112rem) {
   html {
@@ -555,6 +579,12 @@ select {
   text-overflow: ellipsis;
 }
 
+/* a field and a select side by side are equally high */
+select,
+.field > input {
+  min-height: 3rem;
+}
+
 input:not([type="checkbox"]):not([type="radio"]):hover,
 select:hover,
 textarea:hover {
@@ -662,6 +692,7 @@ fieldset {
 }
 
 .new-session-form {
+  align-items: end;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: 0.75rem;
@@ -864,6 +895,11 @@ th {
 
 thead th {
   vertical-align: bottom;
+}
+
+th .link-button {
+  justify-content: flex-start;
+  text-align: left;
 }
 
 /* a name is the one cell that may break anywhere, as long as it keeps room to be read */
@@ -1293,6 +1329,10 @@ tbody tr:hover {
   align-items: start;
 }
 
+.play:not(:has(.desk)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .day-notes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
@@ -1356,12 +1396,34 @@ tbody tr:hover {
     overflow-y: auto;
     scrollbar-width: thin;
   }
+
+  /* always at the bottom edge of the desk: it was looked for and not found (22 December) */
+  .desk > .close-day-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: 0.8rem;
+    box-shadow: 0 -10px 14px -6px var(--shade);
+  }
+
+  .close-day-bar h2 {
+    margin-bottom: 0.2rem;
+  }
+
+  .close-day-bar .hint {
+    margin: 0;
+  }
+
+  .close-day-bar .close-day {
+    margin-top: 0.5rem;
+    width: 100%;
+  }
 }
 
 /* A low laptop window cannot show the dice and the points together: the points go first while a
    card is chosen, so they are next to the board wherever the page is scrolled to. */
 @media (min-width: 75rem) and (max-height: 60rem) {
-  .desk > .spend-open {
+  .desk > .spend-slot:has(.spend-open) {
     order: -1;
   }
 }
@@ -1539,16 +1601,21 @@ tbody tr:hover {
 }
 
 /* Below the laptop layout the desk scrolls away above the board, so the points of the chosen card
-   stay at the bottom of the window: over the whole width on a phone, as a box on a tablet. */
+   stay at the bottom of the window, over its whole width: a low bar on a tablet, a taller panel on
+   a phone. The slot keeps the panel's place in the desk (PlayPage), so the board does not jump. */
+.spend-slot {
+  display: grid;
+}
+
 @media (max-width: 74.99rem) {
   .spend-open {
     position: fixed;
-    inset: auto max(1rem, 50vw - 15rem) 0;
+    inset: auto 0 0;
     z-index: 30;
     max-height: 72dvh;
     overflow-y: auto;
     border: 2px solid var(--outline);
-    border-bottom: 0;
+    border-width: 2px 0 0;
     border-radius: var(--radius-l) var(--radius-l) 0 0;
     box-shadow: 0 -8px 28px var(--shade);
     animation: sheet-up 0.22s var(--ease-out);
@@ -1557,28 +1624,67 @@ tbody tr:hover {
   .spend-open .spend-close {
     display: inline-flex;
   }
+}
+
+@media (min-width: 48rem) and (max-width: 74.99rem) {
+  .spend-open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.6rem 1.25rem;
+    align-items: center;
+    padding: 0.7rem var(--gutter);
+  }
+
+  .spend-open .spend-head {
+    grid-area: 1 / 3;
+    margin: 0;
+  }
+
+  .spend-open .spend-head h2 {
+    display: none;
+  }
+
+  .spend-open .spend-target {
+    grid-area: 1 / 1 / auto / span 2;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .spend-open form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1.25rem;
+  }
+
+  .spend-open .source-group {
+    width: 19rem;
+    margin: 0;
+  }
+
+  .spend-open .hint {
+    grid-column: 2 / -1;
+    margin: 0;
+  }
 
   /* the last cards can still be scrolled above the panel */
   .play:has(.spend-open) {
-    padding-bottom: 21rem;
-  }
-
-  .desk:has(> .spend-open) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-bottom: 10rem;
   }
 }
 
 @media (max-width: 47.99rem) {
-  .spend-open {
-    inset: auto 0 0;
+  .play:has(.spend-open) {
+    padding-bottom: 21rem;
   }
 
   /* dice first, then the board, then the end of the day; the points come up with a card */
-  .desk {
+  .desk,
+  .spend-slot {
     display: contents;
   }
 
-  .desk > .spend:not(.spend-open) {
+  .spend:not(.spend-open) {
     display: none;
   }
 
@@ -1621,7 +1727,7 @@ tbody tr:hover {
 
 .source-group {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 0.4rem;
   margin-bottom: 0.7rem;
 }
@@ -1726,7 +1832,7 @@ tbody tr:hover {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding: 2px 4px 0.75rem 2px;
-  scroll-snap-type: x mandatory;
+  scroll-snap-type: x proximity;
 }
 
 .column {
@@ -2064,6 +2170,11 @@ tbody tr:hover {
   flex-wrap: wrap;
   gap: 0.3rem;
   margin: 0.35rem 0 0;
+}
+
+/* pulling at a card that has to wait must not mark the text of the whole board */
+.play .card {
+  user-select: none;
 }
 
 .card-actions {
@@ -3212,6 +3323,10 @@ button.danger {
   margin-top: 0.3rem;
 }
 
+.events-panel h3 {
+  margin-top: 1.6rem;
+}
+
 .plain-list .event-planned {
   padding-left: 0.8rem;
   border-left: 4px dashed var(--testing);
@@ -3555,8 +3670,22 @@ button.danger {
   }
 
   .sections-tabs .sections-link {
-    padding: 0.5rem 0.55rem;
+    gap: 0.3rem;
+    padding: 0.5rem 0.45rem;
     font-size: 0.92rem;
+  }
+
+  /* five tabs fit when "New", "Vote" and "Close" are a dot; the link's name still says it */
+  .sections-tabs .nav-badge-word {
+    min-width: 0;
+    width: 0.65rem;
+    height: 0.65rem;
+    padding: 0;
+    overflow: hidden;
+    text-indent: 2rem;
+    background: var(--testing);
+    border-width: 1.5px;
+    box-shadow: none;
   }
 }
 
@@ -3720,11 +3849,8 @@ button.small {
     font-size: 1.1rem;
   }
 
-  /* beside the board, not over the middle of it */
   .spend-open {
-    inset: auto 0.5rem 0 auto;
-    width: 21rem;
-    max-height: 92dvh;
+    padding-block: 0.4rem;
   }
 }
 
