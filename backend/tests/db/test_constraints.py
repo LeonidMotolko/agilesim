@@ -598,6 +598,13 @@ INVALID_STATEMENTS = [
     # Game timer and published feedback (0018)
     ("ck_game_sessions_timer_minutes_range", "UPDATE game_sessions SET timer_minutes = 241"),
     ("ck_ai_drafts_team_day_range", "UPDATE ai_drafts SET team_day = 31"),
+    # Planned events (0022)
+    ("ck_game_events_planned_day_range", "UPDATE game_events SET planned = true, planned_day = 0"),
+    ("ck_game_events_planned_day_of_planned", "UPDATE game_events SET planned_day = 3"),
+    (
+        "ck_game_event_teams_hit_or_skipped",
+        "UPDATE game_event_teams SET day = 2, skipped_reason = 'x'",
+    ),
     # Refused actions (0021)
     ("ck_refused_actions_day_non_negative", "UPDATE refused_actions SET day = -1"),
     ("ck_refused_actions_action_valid", "UPDATE refused_actions SET action = 'x'"),

@@ -22,21 +22,22 @@ def rounds(client: TestClient, game: Game) -> list[dict]:
 
 
 def play_first_days(game: Game, dice: list[int]) -> None:
-    """One step a day: card 6 reaches Done on day 3 (value 60), card 5 waits ready in
-    Development, card 4 ready in Analysis: 14 points spent. The team ends on day 3."""
+    """One stage a day: card 6 reaches Done on day 4 (value 60), card 5 waits ready in
+    Development, card 4 ready in Analysis: 14 points spent. The team is on day 4."""
     roll_all(game, dice)
     for number in (6, 5, 4):
         game.spend(number, "analysis", 2)
+    assert game.close_day().status_code == 200
     for number in (6, 5):
         game.move(number, "development")
-    assert game.close_day().status_code == 200
     roll_all(game, dice)
     for number in (6, 5):
         game.spend(number, "development", 3)
-    game.move(6, "testing")
     assert game.close_day().status_code == 200
+    game.move(6, "testing")
     roll_all(game, dice)
     game.spend(6, "testing", 2)
+    assert game.close_day().status_code == 200
     assert game.move(6, "done").status_code == 200
 
 
@@ -55,7 +56,6 @@ def test_retrospective_one_shows_done_stuck_money_and_points(
     client: TestClient, game: Game, dice: list[int]
 ):
     play_first_days(game, dice)
-    game.next_day()
     game.next_day()  # day 5
     assert game.wip_limits().status_code == 200  # Round 2 of the team starts on day 5
 
@@ -76,14 +76,13 @@ def test_the_final_screen_shows_both_rounds_side_by_side(
     client: TestClient, game: Game, dice: list[int]
 ):
     play_first_days(game, dice)
-    game.next_day()
     game.next_day()  # day 5
     game.wip_limits()
     assert game.move(5, "testing").status_code == 200
-    game.next_day()  # day 6
     dice.append(2)
     game.roll("testing")
     game.spend(5, "testing", 2)
+    game.next_day()  # day 6
     assert game.move(5, "done").status_code == 200  # card 5 is finished in Round 2
     for _ in range(3):
         game.next_day()  # day 8 closed: the game is over

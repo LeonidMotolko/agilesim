@@ -38,22 +38,26 @@ def add_and_apply(game: Game, title: str = "Own event", **effect: Any) -> dict:
 
 
 def to_development(game: Game, dice: list[int], numbers: tuple[int, ...] = (6, 5)) -> None:
-    """Day 1: an Analysis roll of 6 finishes the Analysis of the cards; they enter Development."""
+    """Day 1: an Analysis roll of 6 finishes the Analysis of the cards; day 2: they enter
+    Development."""
     dice.append(6)
     assert game.roll("analysis").status_code == 200
     for number in numbers:
         assert game.spend(number, "analysis", 2).status_code == 200
+    assert game.close_day(force=True, headers=game.facilitator).status_code == 200
+    for number in numbers:
         assert game.move(number, "development").status_code == 200
 
 
 def to_testing(game: Game, dice: list[int]) -> None:
-    """Cards 6 and 5 enter Development on day 1 and Testing on day 2 (one step a day)."""
+    """Cards 6 and 5 enter Development on day 2 and Testing on day 3 (one step a day)."""
     to_development(game, dice)
-    game.next_day()  # day 2
     dice.append(6)
     assert game.roll("development").status_code == 200
     for number in (6, 5):
         assert game.spend(number, "development", 3).status_code == 200
+    game.next_day()  # day 3
+    for number in (6, 5):
         assert game.move(number, "testing").status_code == 200
 
 
@@ -274,7 +278,6 @@ def test_a_block_in_testing_is_removed_only_by_testing_points(
 ):
     game = new_game(client, db)
     to_testing(game, dice)
-    game.next_day()  # day 3: the cards entered Testing yesterday
 
     event = add_and_apply(
         game, "Test server down", effect="block_top_card", stage="testing", points=2
@@ -322,7 +325,6 @@ def test_a_block_hits_the_most_valuable_cards_of_every_team(
 
     assert blocked(alpha) == [5, 6]
     assert blocked(beta) == [5, 6]
-    alpha.next_day()  # day 2 of both teams: the cards entered Development yesterday
     dice.append(4)
     beta.roll("development")
     freed = beta.spend(6, "development", 1)  # one point frees a card of this event
@@ -336,10 +338,10 @@ def test_a_block_takes_ready_cards_too_but_not_blocked_ones(
     """BA US-12: the most valuable card in Development, whether in progress or ready."""
     game = new_game(client, db)
     to_development(game, dice)
-    game.next_day()  # day 2
     dice.append(3)
     game.roll("development")
-    game.spend(6, "development", 3)  # card 6 is ready in Development
+    game.spend(6, "development", 3)
+    game.next_day()  # day 3: card 6 is ready in Development
 
     add_and_apply(game, "Outage", effect="block_top_card")
     assert game.card(6)["state"] == "ready"
@@ -362,10 +364,10 @@ def test_a_block_skips_cards_that_left_the_stage_or_are_blocked_already(
     to_development(game, dice, (6, 5, 4))
     add_and_apply(game, "Outage", effect="block_top_card")
     assert blocked(game) == [6]
-    game.next_day()  # day 2
     dice.append(3)
     assert game.roll("development").status_code == 200
     assert game.spend(5, "development", 3).status_code == 200
+    game.next_day()  # day 3
     assert game.move(5, "testing").status_code == 200
 
     add_and_apply(game, "Bigger outage", effect="block_top_card", amount=3)

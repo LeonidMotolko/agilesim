@@ -59,7 +59,8 @@ def test_a_start_card_takes_points_of_its_column_on_day_one(start_game: Game, di
     spent = start_game.spend(7, "testing", 2)
 
     assert spent.status_code == 200, spent.text
-    assert spent.json()["card"]["state"] == "ready"
+    assert spent.json()["card"]["finished_today"] is True
+    start_game.next_day()
     assert start_game.move(7, "done").status_code == 200
 
 
@@ -89,11 +90,10 @@ def test_the_start_board_is_logged_as_moves_of_the_game_on_day_one(db: Session, 
 
 
 def test_lead_time_of_a_start_card_counts_from_day_one(start_game: Game, dice: list[int]):
-    start_game.next_day()
-    start_game.dismiss_events()  # day 2
     dice.append(6)
     start_game.roll("testing")
     start_game.spend(7, "testing", 2)
+    start_game.next_day()  # day 2
 
     done = start_game.move(7, "done")
 
@@ -152,17 +152,16 @@ def test_all_dice_go_to_the_emergency_card_once_it_can_take_points(
     # for the next day, and the team works on its other cards meanwhile.
     on_arrival = game.spend(9, "analysis", 2)
     moving_today = game.move(EMERGENCY_NUMBER, "development")
-    game.next_day()  # day 8: it moves on, and entered Development today
+    game.next_day()  # day 8: it moves on and takes Development points, so every die goes to it
     roll_all(game, dice)
+    still_free = game.spend(8, "analysis", 2)  # it still waits in Analysis
     moved = game.move(EMERGENCY_NUMBER, "development")
-    still_free = game.spend(8, "analysis", 2)
-    game.next_day()  # day 9: now it can take Development points, so every die goes to it
-    roll_all(game, dice)
     refused = game.spend(7, "analysis", 2)
     helped = game.spend(EMERGENCY_NUMBER, "analysis", 2, help=True)
     worked = game.spend(EMERGENCY_NUMBER, "development", 2)
+    freed = game.spend(7, "analysis", 2)  # its Development work is finished today
+    game.next_day()  # day 9
     to_testing = game.move(EMERGENCY_NUMBER, "testing")
-    freed = game.spend(7, "analysis", 2)  # it entered Testing today: 4 Analysis points left
 
     assert on_arrival.status_code == 200, on_arrival.text
     assert moving_today.status_code == 422
@@ -175,31 +174,31 @@ def test_all_dice_go_to_the_emergency_card_once_it_can_take_points(
     assert refused.json()["error"]["message"] == "All dice go to the emergency card"
     assert helped.status_code == 200, helped.text
     assert helped.json()["card"]["squares_left"]["development"] == 2
-    assert worked.json()["card"]["state"] == "ready"
+    assert worked.json()["card"]["finished_today"] is True
     assert to_testing.status_code == 200, to_testing.text
     assert freed.status_code == 200, freed.text
-    game.next_day()  # day 10
     dice.append(6)
     game.roll("testing")
     assert game.spend(EMERGENCY_NUMBER, "testing", 2).status_code == 200
+    game.next_day()  # day 10
     assert game.move(EMERGENCY_NUMBER, "done").status_code == 200
     assert game.board()["emergency_open"] is False
 
 
 def fix_the_emergency(game: Game, dice: list[int]) -> None:
-    """From the day the bug arrived: Development the next day, Testing the day after, then
-    Done (one step a day)."""
+    """From the day the bug arrived: Development the next day, Testing the day after, Done the
+    day after that (one step a day)."""
     close_days(game, 1)
     assert game.move(EMERGENCY_NUMBER, "development").status_code == 200
-    close_days(game, 1)
     dice.append(6)
     game.roll("development")
     game.spend(EMERGENCY_NUMBER, "development", 3)
-    assert game.move(EMERGENCY_NUMBER, "testing").status_code == 200
     close_days(game, 1)
+    assert game.move(EMERGENCY_NUMBER, "testing").status_code == 200
     dice.append(6)
     game.roll("testing")
     game.spend(EMERGENCY_NUMBER, "testing", 2)
+    close_days(game, 1)
     assert game.move(EMERGENCY_NUMBER, "done").status_code == 200
 
 
@@ -215,8 +214,8 @@ def test_an_emergency_left_open_after_the_last_day_costs_the_penalty(
     alpha, beta = two_teams(
         client, db, emergency=True, settings={"emergency_penalty": 100, "total_days": 10}
     )
-    play_card_six_to_done(alpha, dice)  # Alpha earns 60 and is on day 3
-    close_days(alpha, 4)  # Alpha: day 7
+    play_card_six_to_done(alpha, dice)  # Alpha earns 60 and is on day 4
+    close_days(alpha, 3)  # Alpha: day 7
     close_days(beta, 6)  # Beta: day 7
     assert alpha.trigger("critical_bug").status_code == 201  # both teams
     fix_the_emergency(beta, dice)  # Beta fixes the bug by day 10, Alpha leaves it open

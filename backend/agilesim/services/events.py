@@ -4,7 +4,13 @@ The scenario's event cards (Marketing push, Integration error, Testing pile-up, 
 Critical bug) are no longer tied to a day: the facilitator triggers any of them, or an event of
 her own with an enforced effect, and it applies at once to the current day of every chosen team
 (``game_event_teams`` records the team and its day). agilesim.rules.events describes and checks
-the effects. Events proposed before 0017 that still wait can be applied or dismissed.
+the effects.
+
+She can also plan an event for later (0022), in the lobby too: with a day it hits every one of its
+teams by itself when that team's day begins (``run_due``, called when a day opens), without a day
+it waits until she sets one or applies it. Every team plays at its own pace, so a planned event
+hits the teams at different moments, but on the same day of their game. Players see a planned
+event only once it has hit their team.
 """
 
 import uuid
@@ -64,6 +70,26 @@ def event_params(event: GameEvent, template: ScenarioEvent | None) -> EffectPara
     return None
 
 
+def _day_can_come(team: Team, day: int) -> bool:
+    """The team has not begun this day yet, so an event planned for it still hits."""
+    return team.finished_at is None and team.current_day < day
+
+
+def _open_teams(event: GameEvent, targets: list[GameEventTeam], teams: list[Team]) -> list[Team]:
+    """The teams still playing that a planned event has neither hit nor skipped."""
+    if not event.planned or event.status is EventStatus.DISMISSED:
+        return []
+    named = {target.team_id for target in targets}
+    settled = {t.team_id for t in targets if t.day is not None or t.skipped_reason is not None}
+    return [
+        team
+        for team in teams
+        if team.finished_at is None
+        and team.id not in settled
+        and (event.for_all_teams or team.id in named)
+    ]
+
+
 class EventService:
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -79,13 +105,24 @@ class EventService:
         game = self._game(session_id)
         if role == ROLE_FACILITATOR:
             self._require_owner(game, caller_id)
+            team_id = None
         else:
             participant = self._participants.get(caller_id)
             if participant is None or participant.session_id != game.id:
                 raise ForbiddenError("You are not a player of this session")
+            team_id = participant.team_id
         rows = self._events.list_for_session(game.id)
         targets = self._events.targets(event.id for event, _ in rows)
-        return [self._out(event, template, targets[event.id]) for event, template in rows]
+        if role != ROLE_FACILITATOR:
+            return [
+                self._out(event, template, targets[event.id])
+                for event, template in rows
+                # What the facilitator plans stays a surprise until it hits the player's team.
+                if not event.planned
+                or any(t.team_id == team_id and t.day is not None for t in targets[event.id])
+            ]
+        teams = self._teams.list_for_session(game.id)
+        return [self._out(event, template, targets[event.id], teams) for event, template in rows]
 
     def library(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> list[LibraryEventOut]:
         """The scenario's event cards of the session (its private copy), usable on any day."""
@@ -118,10 +155,14 @@ class EventService:
         self, session_id: uuid.UUID, facilitator_id: uuid.UUID, body: EventCreate
     ) -> EventOut:
         """Trigger a library event or an event of her own now: it applies at once to the current
-        day of every chosen team (default: every team still playing)."""
-        game = self._owned_running(session_id, facilitator_id)
-        teams = self._chosen_teams(game, body.team_ids)
-        first_day = min(team.current_day for team in teams)
+        day of every chosen team (default: every team still playing). A ``planned`` event is
+        only stored: it hits each team when the team's ``planned_day`` begins."""
+        game = self._owned_running(session_id, facilitator_id, lobby=body.planned)
+        teams = self._teams_to_plan(game, body) if body.planned else []
+        if not body.planned:
+            teams = self._chosen_teams(game, body.team_ids)
+        first_day = body.planned_day or min((t.current_day for t in teams), default=1)
+        first_day = max(first_day, 1)
         template: ScenarioEvent | None = None
         if body.library_code is not None:
             template = self._events.library_event(game.scenario_id, body.library_code)
@@ -155,14 +196,114 @@ class EventService:
                 effect_amount=params.amount,
                 effect_points=params.points,
             )
+        if body.planned:
+            return self._keep_for_later(event, template, teams, facilitator_id, body)
         return self._apply_now(game, event, template, teams, facilitator_id)
+
+    def _teams_to_plan(self, game: GameSession, body: EventCreate) -> list[Team]:
+        """The teams a planned event names, or every team of the session; refused when its day
+        can come for none of them."""
+        teams = self._teams.list_for_session(game.id)
+        if body.team_ids is not None:
+            teams = self._chosen_teams(game, body.team_ids)
+        self._check_day(game, teams, body.planned_day)
+        return teams
+
+    @staticmethod
+    def _check_day(game: GameSession, teams: list[Team], day: int | None) -> None:
+        if day is None:
+            return
+        if day > game.total_days:
+            raise RuleViolationError(f"The game has {game.total_days} days")
+        if teams and not any(_day_can_come(team, day) for team in teams):
+            raise RuleViolationError(
+                f"Day {day} has already begun for these teams: choose a later day, or trigger "
+                "the event now"
+            )
+
+    def _keep_for_later(
+        self,
+        event: GameEvent,
+        template: ScenarioEvent | None,
+        teams: list[Team],
+        facilitator_id: uuid.UUID,
+        body: EventCreate,
+    ) -> EventOut:
+        event.planned = True
+        event.planned_day = body.planned_day
+        event.for_all_teams = body.team_ids is None
+        event.status = EventStatus.CONFIRMED
+        event.confirmed_by = facilitator_id
+        event.confirmed_at = datetime.now(UTC)
+        if body.team_ids is not None:
+            for team in teams:
+                self._events.add_target(event, team.id)
+        self._session.commit()
+        return self._out(event, template, self._events.targets([event.id])[event.id], teams)
+
+    def plan(
+        self,
+        session_id: uuid.UUID,
+        event_id: uuid.UUID,
+        facilitator_id: uuid.UUID,
+        planned_day: int | None,
+    ) -> EventOut:
+        """Set, change or clear the day of a planned event; a team it has hit stays hit."""
+        game = self._owned_running(session_id, facilitator_id, lobby=True)
+        event, template = self._waiting_plan(game, event_id)
+        targets = self._events.targets([event.id])[event.id]
+        teams = self._teams.list_for_session(game.id)
+        waiting = _open_teams(event, targets, teams)
+        if not waiting and teams:
+            raise ConflictError("The event has already hit all its teams")
+        self._check_day(game, waiting, planned_day)
+        event.planned_day = planned_day
+        if event.status is EventStatus.CONFIRMED and planned_day is not None:
+            event.day = planned_day
+        self._session.commit()
+        return self._out(event, template, targets, teams)
+
+    def run_due(self, game: GameSession, team: Team) -> None:
+        """Apply the events planned for the day the team has just begun.
+
+        Called inside the transaction that opens the day (the caller holds the locks and
+        commits). An event that cannot happen to the team is skipped with the reason: a plan
+        must never stop a team from closing its day."""
+        for event, template in self._events.due(game.id, team.id, team.current_day):
+            params = event_params(event, template)
+            reason = self._impossible(game, params, [team])
+            target = next(
+                (t for t in self._events.targets([event.id])[event.id] if t.team_id == team.id),
+                None,
+            ) or self._events.add_target(event, team.id)
+            if reason is not None:
+                target.skipped_reason = reason[:200]
+                self._session.flush()
+                continue
+            if params is not None:
+                self._run_effect(game, params, [team], game.facilitator_id)
+            target.day = team.current_day
+            if event.status is not EventStatus.APPLIED:
+                event.status = EventStatus.APPLIED
+                event.applied_at = datetime.now(UTC)
+                event.day = team.current_day
+            self._session.flush()
 
     def apply(
         self, session_id: uuid.UUID, event_id: uuid.UUID, facilitator_id: uuid.UUID
     ) -> EventOut:
-        """Apply an event that still waits (proposed before 0017): it hits its teams, or every
-        team still playing, on each team's current day."""
+        """Apply an event that still waits (a planned one, or one proposed before 0017): it hits
+        its teams, or every team still playing, on each team's current day."""
         game = self._owned_running(session_id, facilitator_id)
+        found = self._events.get(game.id, event_id)
+        if found is not None and found[0].planned:
+            event, template = self._waiting_plan(game, event_id)
+            targets = self._events.targets([event.id])[event.id]
+            teams = _open_teams(event, targets, self._teams.list_for_session(game.id))
+            if not teams:
+                raise ConflictError("The event has already hit all its teams")
+            self._check_possible(game, event_params(event, template), teams)
+            return self._apply_now(game, event, template, teams, facilitator_id)
         event, template = self._pending_event(game, event_id)
         named = self._events.targets([event.id])[event.id]
         playing = [
@@ -179,9 +320,18 @@ class EventService:
     def dismiss(
         self, session_id: uuid.UUID, event_id: uuid.UUID, facilitator_id: uuid.UUID
     ) -> EventOut:
-        game = self._owned_running(session_id, facilitator_id)
-        event, template = self._pending_event(game, event_id)
-        event.status = EventStatus.DISMISSED
+        """Drop an event that waits. A planned event that has already hit some teams stays in
+        the list for them and hits no other team."""
+        game = self._owned_running(session_id, facilitator_id, lobby=True)
+        found = self._events.get(game.id, event_id)
+        if found is not None and found[0].planned:
+            event, template = self._waiting_plan(game, event_id)
+            event.planned = False
+            event.planned_day = None
+        else:
+            event, template = self._pending_event(game, event_id)
+        if event.status is not EventStatus.APPLIED:
+            event.status = EventStatus.DISMISSED
         self._session.commit()
         return self._out(event, template, self._events.targets([event.id])[event.id])
 
@@ -207,7 +357,8 @@ class EventService:
                 else:
                     target.day = team.current_day
             now = datetime.now(UTC)
-            event.day = min(team.current_day for team in teams)
+            if event.status is not EventStatus.APPLIED:  # else: it hit other teams before
+                event.day = min(team.current_day for team in teams)
             event.status = EventStatus.APPLIED
             event.confirmed_by = facilitator_id
             event.confirmed_at = now
@@ -224,15 +375,24 @@ class EventService:
         self, game: GameSession, params: EffectParams | None, teams: list[Team]
     ) -> None:
         """Refuse an effect that cannot happen, before anything is written."""
+        reason = self._impossible(game, params, teams)
+        if reason is not None:
+            raise RuleViolationError(reason)
+
+    def _impossible(
+        self, game: GameSession, params: EffectParams | None, teams: list[Team]
+    ) -> str | None:
+        """Why the effect cannot happen to these teams, or None when it can."""
         if params is None or params.effect is not EventEffect.EMERGENCY_CARD:
-            return
+            return None
         emergency = self._repo.emergency_scenario_card(game.scenario_id)
         if emergency is None:
-            raise RuleViolationError("The scenario has no emergency card")
+            return "The scenario has no emergency card"
         having = [t.name for t in teams if self._repo.has_scenario_card(t.id, emergency.id)]
         if having:
             verb = "has" if len(having) == 1 else "have"
-            raise RuleViolationError(f"{', '.join(having)} already {verb} the emergency card")
+            return f"{', '.join(having)} already {verb} the emergency card"
+        return None
 
     def _chosen_teams(self, game: GameSession, team_ids: list[uuid.UUID] | None) -> list[Team]:
         """The teams an event hits: the chosen ones, or every team still playing."""
@@ -414,7 +574,10 @@ class EventService:
         if game.facilitator_id != facilitator_id:
             raise ForbiddenError("This session belongs to another facilitator")
 
-    def _owned_running(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> GameSession:
+    def _owned_running(
+        self, session_id: uuid.UUID, facilitator_id: uuid.UUID, *, lobby: bool = False
+    ) -> GameSession:
+        """The session, locked; it runs, or (``lobby``: planning) has not started yet."""
         # Locked like closing a team's day: an event never hits a team while its day is being
         # closed, so it lands on the day the team is on (m5).
         game = self._games.get_for_update(session_id)
@@ -423,9 +586,23 @@ class EventService:
         if game.kind == "scrum":
             raise ConflictError("This is a LegoScrum session")
         self._require_owner(game, facilitator_id)
+        if lobby and game.status is SessionStatus.LOBBY:
+            return game
         if game.status is not SessionStatus.RUNNING:
             raise ConflictError("The game is not running")
         return game
+
+    def _waiting_plan(
+        self, game: GameSession, event_id: uuid.UUID
+    ) -> tuple[GameEvent, ScenarioEvent | None]:
+        """A planned event the facilitator can still change."""
+        found = self._events.get(game.id, event_id)
+        if found is None:
+            raise NotFoundError("Event not found")
+        event, _ = found
+        if not event.planned or event.status is EventStatus.DISMISSED:
+            raise ConflictError("The event is not planned for later")
+        return found
 
     def _pending_event(
         self, game: GameSession, event_id: uuid.UUID
@@ -449,8 +626,12 @@ class EventService:
 
     @staticmethod
     def _out(
-        event: GameEvent, template: ScenarioEvent | None, targets: list[GameEventTeam]
+        event: GameEvent,
+        template: ScenarioEvent | None,
+        targets: list[GameEventTeam],
+        teams: list[Team] | None = None,
     ) -> EventOut:
+        """``teams``: all teams of the session, for the facilitator's view of a planned event."""
         params = event_params(event, template)
         return EventOut(
             id=event.id,
@@ -470,5 +651,17 @@ class EventService:
             team_ids=[target.team_id for target in targets],
             team_days={
                 str(target.team_id): target.day for target in targets if target.day is not None
+            },
+            planned=event.planned,
+            planned_day=event.planned_day,
+            waiting_team_ids=[
+                team.id
+                for team in _open_teams(event, targets, teams or [])
+                if event.planned_day is None or _day_can_come(team, event.planned_day)
+            ],
+            skipped_teams={
+                str(target.team_id): target.skipped_reason
+                for target in targets
+                if target.skipped_reason is not None
             },
         )

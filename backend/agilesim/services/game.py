@@ -2,8 +2,12 @@
 
 Every team plays at its own pace (0017): a team has its own day, and its captain closes it once
 every die of the day is rolled and at least one point is spent. The facilitator can close a
-team's day too, past those conditions with ``force``. A card that entered a stage today waits
-for the team's next day before it takes that stage's points or moves on (one step a day).
+team's day too, past those conditions with ``force``.
+
+A card makes one step a day. It takes points in its stage from the moment it is there; when its
+last square is crossed out it stays "in progress" until the day closes, the night puts it into
+the stage's Done list (``_finish_day``), and from the next day the team can pull it into the next
+stage and work on it there at once.
 """
 
 import logging
@@ -86,7 +90,7 @@ from agilesim.schemas.game import (
     WipCounter,
 )
 from agilesim.services.board import Layout, TeamToday, build_layout, log_move
-from agilesim.services.events import event_params
+from agilesim.services.events import EventService, event_params
 from agilesim.services.retro import RETRO_RUNNING, RetroService, roi
 from agilesim.services.teams import captaincy, refresh_captain
 
@@ -120,6 +124,13 @@ def roll_points(team: Team, stage_code: str, day: int, value: int, *, capped: bo
     if day < team.refactored_on_day:
         return value
     return min(value + 1, DICE_MAX) if capped else value + 1
+
+
+def _finished_today(card: Card, squares: dict[uuid.UUID, int]) -> bool:
+    """The card has no work left in its stage and waits there for the end of the day.
+
+    ``squares``: stage id -> work squares left on the card."""
+    return card.stage_state is CardColumnState.IN_PROGRESS and not squares.get(card.stage_id)
 
 
 def _rule_texts(rules: list[GameEvent]) -> list[str]:
@@ -169,6 +180,7 @@ class GameService:
         self._participants = ParticipantRepository(session)
         self._events = EventRepository(session)
         self._retros = RetroService(session)
+        self._planned = EventService(session)
 
     # ------------------------------------------------------------------ facilitator: game control
 
@@ -226,6 +238,9 @@ class GameService:
         if game.timer_minutes:
             # The game timer set in the lobby counts from the start (0018).
             game.timer_ends_at = now + timedelta(minutes=game.timer_minutes)
+        self._session.flush()
+        for team in teams:
+            self._planned.run_due(game, team)  # the events planned for day 1 in the lobby
         self._session.commit()
         return game
 
@@ -263,10 +278,12 @@ class GameService:
                 raise ForbiddenError("Only the captain of the team closes its day")
         if game.kind == "scrum":
             raise ConflictError("This is a LegoScrum session")
-        # The session first, then the team: closes of all teams run one by one (the session's
-        # highest day and the end of the game are worked out from every team), and a spend or
-        # roll of this team that is still running finishes before its day is checked.
+        # The session first, then the team's cards, then the team: closes of all teams run one by
+        # one (the session's highest day and the end of the game are worked out from every team),
+        # and a spend, move or roll of this team that is still running finishes before its day
+        # is checked. The players lock a card before the team too, so nobody waits in a circle.
         game = self._owned_game(game.id, game.facilitator_id, lock=True)
+        self._repo.lock_cards(team.id)
         locked = self._teams.get_for_update(team.id)
         if locked is None:  # cannot happen: teams are deleted only with their session
             raise NotFoundError("Team not found")
@@ -291,12 +308,20 @@ class GameService:
             reasons = " ".join(status.reasons)
             raise RuleViolationError(f"Day {team.current_day} cannot close yet. {reasons}")
         now = datetime.now(UTC)
-        if team.current_day >= game.total_days:
+        actor: dict[str, Any] = {
+            "actor_facilitator_id" if facilitator else "actor_participant_id": caller_id
+        }
+        last_day = team.current_day >= game.total_days
+        self._finish_day(team, layout, last_day=last_day, actor=actor)
+        if last_day:
             team.finished_at = now
         else:
             closed = team.current_day
             team.current_day += 1
             self._retros.start_after_day(team, game, closed)
+            self._session.flush()
+            # The events planned for the new day hit the team as its day begins (0022).
+            self._planned.run_due(game, team)
         self._session.flush()
         teams = self._teams.list_for_session(game.id)
         game.current_day = max(other.current_day for other in teams)
@@ -304,6 +329,31 @@ class GameService:
             self._finish(game, teams, now)
         self._session.commit()
         return self.board(team.id, caller_id, role)
+
+    def _finish_day(
+        self, team: Team, layout: Layout, *, last_day: bool, actor: dict[str, Any]
+    ) -> None:
+        """The night after a day: every card finished in its stage goes to the stage's Done list,
+        and the team can pull it on from the next day.
+
+        After the last day there is no next day, so the cards finished in the last work stage
+        are released: they reach Done and earn their money. A blocked card stays where it is.
+        The log rows name who closed the day (US-17)."""
+        squares = self._repo.squares_left_by_card(team.id)
+        for card, _ in self._repo.cards_with_scenario(team.id):
+            stage = layout.by_id[card.stage_id]
+            if stage.kind is not StageKind.WORK or card.is_blocked:
+                continue
+            if _finished_today(card, squares.get(card.id, {})):
+                self._log_move(card, team.current_day, stage, CardColumnState.READY, **actor)
+            following = layout.next_after(stage)
+            if (
+                last_day
+                and card.stage_state is CardColumnState.READY
+                and following is not None
+                and following.kind is StageKind.DONE
+            ):
+                self._log_move(card, team.current_day, following, None, **actor)
 
     def finish(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> GameSession:
         """End the game for every team now (the facilitator's decision, for example when the
@@ -539,15 +589,15 @@ class GameService:
     def _can_spend(self, team: Team, game: GameSession, layout: Layout, today: TeamToday) -> bool:
         """Whether any card can take a point of today's dice.
 
-        It cannot when every card in a work stage entered it today or has no work left there, or
-        when the dice that could help give less than 2 points: such a day would otherwise never
+        It cannot when every card in a work stage has no work left there, or when the dice that
+        could help give less than 2 points: such a day would otherwise never
         close without the facilitator."""
         points = {die.stage: die.points_left for die in self._dice_today(team, game, layout, today)}
         help_possible = max(points.values(), default=0) >= HELP_DIVISOR
         candidates: list[tuple[Card, ScenarioCard, ScenarioStage]] = []
         for card, scenario_card in today.cards:
             stage = layout.by_id[card.stage_id]
-            if stage.kind is not StageKind.WORK or card.id in today.entered:
+            if stage.kind is not StageKind.WORK:
                 continue
             if card.is_blocked or today.squares.get(card.id, {}).get(stage.id):
                 candidates.append((card, scenario_card, stage))
@@ -818,12 +868,7 @@ class GameService:
         source = ctx.layout.by_code[body.source_stage]
         # A refactoring or a closed day that just committed is seen from here on (m3).
         day = self._lock_team_day(ctx.team)
-        if self._repo.card_entered_on_day(ctx.team.id, card.id, day):
-            raise RuleViolationError(
-                f"ID-{scenario_card.number} entered {target.name} today: it can take "
-                f"{target.name} points from day {day + 1}"
-            )
-        if not scenario_card.is_emergency and self._emergency_takes_points(ctx, day):
+        if not scenario_card.is_emergency and self._emergency_takes_points(ctx):
             # The critical bug: the team throws every die at it until it is fixed (US-13).
             raise RuleViolationError("All dice go to the emergency card")
         roll = self._repo.get_roll(ctx.team.id, source.id, day)
@@ -861,17 +906,8 @@ class GameService:
                 actor_participant_id=ctx.participant.id,
                 request_id=body.request_id,
             )
+            # A finished card stays in progress today: closing the day makes it ready.
             self._repo.set_squares_left(card.id, target.id, left_here - crossed)
-            if left_here - crossed == 0:
-                # The player who crossed the last square made the card ready (US-17: every
-                # movement names who made it). A move inside the column: not an entry.
-                self._log_move(
-                    card,
-                    day,
-                    target,
-                    CardColumnState.READY,
-                    actor_participant_id=ctx.participant.id,
-                )
             self._session.commit()
         except IntegrityError as exc:
             self._session.rollback()
@@ -885,20 +921,16 @@ class GameService:
             points_left=points_left - body.points,
         )
 
-    def _emergency_takes_points(self, ctx: PlayContext, day: int) -> bool:
-        """The emergency card can take points today, so every die goes to it (US-13).
+    def _emergency_takes_points(self, ctx: PlayContext) -> bool:
+        """The emergency card can take points now, so every die goes to it (US-13).
 
-        While it cannot (it entered its stage today, or its stage has no work left and it waits
-        for the next day to move on), the team works on its other cards: otherwise no die could
-        be used at all on such a day."""
-        for card in self._repo.emergency_cards(ctx.team.id):
-            stage = ctx.layout.by_id[card.stage_id]
-            if not self._repo.squares_left(card.id).get(stage.id):
-                continue
-            if self._repo.card_entered_on_day(ctx.team.id, card.id, day):
-                continue
-            return True
-        return False
+        While it cannot (its stage has no work left and it waits for the next day to move on),
+        the team works on its other cards: otherwise no die could be used at all on such a
+        day."""
+        return any(
+            self._repo.squares_left(card.id).get(card.stage_id)
+            for card in self._repo.emergency_cards(ctx.team.id)
+        )
 
     # ------------------------------------------------------------------ players: moves
 
@@ -932,13 +964,21 @@ class GameService:
         # Two players moving different cards into the same column must not both pass the WIP
         # check: the team lock makes their counts and inserts run one after the other.
         day = self._lock_team_day(ctx.team)
-        if self._repo.card_entered_on_day(ctx.team.id, card.id, day):
+        squares = self._repo.squares_left(card.id)
+        next_stage = ctx.layout.next_after(current)
+        if _finished_today(card, squares):
+            raise RuleViolationError(
+                f"ID-{scenario_card.number} was finished in {current.name} today: it can move on "
+                f"from day {day + 1}"
+            )
+        if card.stage_state is CardColumnState.READY and self._repo.card_entered_on_day(
+            ctx.team.id, card.id, day
+        ):
+            # A card without work in this stage: one step a day all the same.
             raise RuleViolationError(
                 f"ID-{scenario_card.number} entered {current.name} today: it can move on from "
                 f"day {day + 1}"
             )
-        squares = self._repo.squares_left(card.id)
-        next_stage = ctx.layout.next_after(current)
         check_move(
             current=ctx.layout.info(current),
             target=ctx.layout.info(target),
@@ -1152,6 +1192,7 @@ class GameService:
             squares_left={layout.by_id[stage_id].code: left for stage_id, left in squares.items()},
             squares_total={layout.by_id[stage_id].code: work for stage_id, work in total.items()},
             entered_today=entered_today,
+            finished_today=_finished_today(card, squares),
         )
 
     def _dice_today(

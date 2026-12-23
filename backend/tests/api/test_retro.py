@@ -204,7 +204,7 @@ def test_the_team_waits_until_the_facilitator_ends_it(
     assert ended.status_code == 200, ended.text
     assert ended.json()["ended_at"] is not None
     assert game.board()["retro"] is None
-    assert game.move(6, "development").status_code == 200
+    assert game.spend(5, "analysis", 1).status_code == 200
     assert end(game).status_code == 409  # nothing to end any more
 
 
@@ -283,9 +283,9 @@ def test_a_day_on_which_no_card_can_take_a_point_can_close(
     game = new_game(client, db, squares=no_analysis)
     before_the_dice = game.board()["close_day"]["reasons"]
     roll_all(game, dice)
-    moved = game.move(6, "development")  # it takes Development points from day 2 on
 
     closed = game.close_day(expected_day=1)
+    moved = game.move(6, "development")  # now there is a card that can take points
 
     assert "Spend at least one point." in before_the_dice
     assert moved.status_code == 200, moved.text

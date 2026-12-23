@@ -567,6 +567,8 @@ class GameEvent(Base):
             name="effect_stage_given",
         ),
         sa.CheckConstraint("source <> 'template' OR effect IS NULL", name="template_has_no_effect"),
+        sa.CheckConstraint("planned_day BETWEEN 1 AND 30", name="planned_day_range"),
+        sa.CheckConstraint("planned OR planned_day IS NULL", name="planned_day_of_planned"),
         sa.Index("ix_game_events_session_id_day", "session_id", "day"),
     )
 
@@ -594,13 +596,20 @@ class GameEvent(Base):
     effect_stage: Mapped[str | None] = mapped_column(sa.String(32))
     effect_amount: Mapped[int | None] = mapped_column(sa.SmallInteger())
     effect_points: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    # An event created for later (0022): it hits each of its teams when the team's ``planned_day``
+    # begins (NULL: not decided yet). ``for_all_teams``: every team, also one added afterwards;
+    # otherwise the teams named in game_event_teams.
+    planned: Mapped[bool] = mapped_column(server_default=sa.false())
+    planned_day: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    for_all_teams: Mapped[bool] = mapped_column(server_default=sa.false())
 
 
 class GameEventTeam(Base):
     """A team an event hits, and the team's day when it hit (0017).
 
-    A proposed event (an AI draft) names its teams with ``day`` NULL; applying it sets the day
-    of each team. Rows are only added, and only ``day`` changes (once)."""
+    A proposed or planned event names its teams with ``day`` NULL; applying it sets the day of
+    each team. ``skipped_reason`` says why a planned event could not happen to the team on its
+    day (0022). Rows are only added; only ``day`` or ``skipped_reason`` changes (once)."""
 
     __tablename__ = "game_event_teams"
     __table_args__ = (
@@ -617,6 +626,7 @@ class GameEventTeam(Base):
             ondelete="CASCADE",
         ),
         sa.CheckConstraint("day >= 1", name="day_positive"),
+        sa.CheckConstraint("day IS NULL OR skipped_reason IS NULL", name="hit_or_skipped"),
         sa.Index("ix_game_event_teams_team_id_day", "team_id", "day"),
     )
 
@@ -626,6 +636,7 @@ class GameEventTeam(Base):
     # the same session without a trigger.
     session_id: Mapped[uuid.UUID] = mapped_column()
     day: Mapped[int | None] = mapped_column(sa.SmallInteger())
+    skipped_reason: Mapped[str | None] = mapped_column(sa.String(200))
 
 
 class SurveyResponse(Base):

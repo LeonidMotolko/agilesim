@@ -3,8 +3,9 @@
 One scripted Startup Flow game is played through the API for all eight days with the rules of
 0017: the dice are chosen, the facilitator triggers four library events on the days the scenario
 suggests them (this test scenario has no emergency card, so no critical bug), the WIP limits are
-switched on for Round 2, every card takes one step a day at most (a card that entered a column
-today waits), the captain closes every day, and six of the ten cards reach Done on four different
+switched on for Round 2, every card finishes one stage a day at most (a card finished today stays
+in progress until the day closes and moves on the next morning), the captain closes every day, and
+seven of the ten cards reach Done on four different
 days. Each test plays the game again, because every test runs in its own rolled-back transaction.
 
 - K1, logging completeness: every change of a card the game made is in ``card_movements`` once,
@@ -47,7 +48,7 @@ CARDS = 10  # cards 1..10 worth 10..100 (Analysis 2, Development 3, Testing 2 sq
 # the team on day 1 already, so the event pulls only card 4 (the "still in the backlog" rule).
 MARKETING_CARDS = [5, 4]
 # Faces of the Analysis, Development and Testing dice, day by day. Chosen so that the block of
-# day 3 is removed on day 3, the WIP limits of Round 2 keep ready cards waiting, one card waits a
+# day 3 is removed on day 3, the WIP limits of Round 2 keep ready cards waiting, some cards wait a
 # whole day in a ready state (Cycle Time shorter than Lead Time) and some point is spent every
 # day (the captain's close-day condition).
 FACES = (
@@ -70,15 +71,18 @@ TRIGGERS = {
 }
 WIP_ON_DAY = 5  # the facilitator switches the limits on when Round 2 starts (US-15)
 # What the script must produce, traced by hand through the rules (card: pulled day, Done day,
-# Lead Time, Cycle Time; 'difference' convention, 'active' Cycle Time). Card 5 is ready in
-# Development on day 5 and waits all of day 6 because Testing is full: Cycle Time 6, not 7.
+# Lead Time, Cycle Time; 'difference' convention, 'active' Cycle Time). Card 10 is ready in
+# Development when the integration error blocks it, and waits all of day 3; card 5 waits all of
+# day 6 and card 4 all of day 7, because Testing is full: a Cycle Time one shorter than the Lead
+# Time. Card 4 is finished in Testing on the last day and released when that day closes.
 EXPECTED_DONE = {
-    10: (1, 3, 2, 2),
-    9: (1, 3, 2, 2),
-    8: (1, 6, 5, 5),  # blocked by the integration error on day 3
+    10: (1, 5, 4, 3),
+    9: (1, 4, 3, 3),
+    8: (1, 5, 4, 4),
     7: (1, 7, 6, 6),
-    6: (1, 7, 6, 6),
+    6: (1, 8, 7, 7),
     5: (1, 8, 7, 6),
+    4: (2, 8, 6, 5),
 }
 
 
@@ -160,15 +164,12 @@ def decide_event(script: ScriptedGame, day: int) -> None:
 
 def spend_the_dice(script: ScriptedGame, day: int, left: dict[str, int]) -> None:
     """Points go to the cards of their own stage, the most valuable first, nearest to Done first;
-    a blocked Development card gets 3 Development points to remove the block, nothing more. A
-    card that entered its column today (pulled by the event) gets nothing today."""
+    a blocked Development card gets 3 Development points to remove the block, nothing more."""
     cards = by_number(script.game)
     for stage in reversed(WORK):
         in_stage = sorted((n for n in cards if cards[n]["stage"] == stage), reverse=True)
         for number in in_stage:
             card = cards[number]
-            if card["entered_today"]:
-                continue
             if card["is_blocked"]:
                 if stage == "development" and left[stage] >= BLOCK_POINTS:
                     body = spend(script, number, stage, BLOCK_POINTS)
@@ -181,10 +182,9 @@ def spend_the_dice(script: ScriptedGame, day: int, left: dict[str, int]) -> None
                 continue
             body = spend(script, number, stage, points)
             left[stage] -= points
-            expected_state = "ready" if points == squares else "in_progress"
-            assert body["card"]["state"] == expected_state
-            if expected_state == "ready":  # crossing the last square is a logged change
-                script.changes.append((number, stage, "ready", day))
+            # A finished card stays in progress until the captain closes the day.
+            assert body["card"]["state"] == "in_progress"
+            assert body["card"]["finished_today"] is (points == squares)
 
 
 def move_the_cards(script: ScriptedGame, day: int) -> None:
@@ -216,6 +216,21 @@ def move_the_cards(script: ScriptedGame, day: int) -> None:
         move(script, max(waiting), "analysis", day)
 
 
+def note_the_night(script: ScriptedGame, day: int) -> None:
+    """What closing the day must do: every finished card becomes ready in its stage; the last
+    day also releases the cards ready in Testing, because no next day follows."""
+    cards = by_number(script.game)
+    for number in sorted(cards):
+        card = cards[number]
+        if card["stage"] not in WORK or card["is_blocked"]:
+            continue
+        finished = card["squares_left"].get(card["stage"], 0) == 0
+        if finished and card["state"] == "in_progress":
+            script.changes.append((number, card["stage"], "ready", day))
+        if finished and card["stage"] == "testing" and day == len(FACES):
+            script.changes.append((number, "done", None, day))
+
+
 def scripted_game(client: TestClient, db: Session, dice: list[int]) -> ScriptedGame:
     db.execute(
         sa.update(ScenarioEvent)
@@ -239,8 +254,9 @@ def scripted_game(client: TestClient, db: Session, dice: list[int]) -> ScriptedG
             rolled = game.roll(stage)
             assert rolled.status_code == 200, rolled.text
             left[stage] = rolled.json()["points_left"]
-        spend_the_dice(script, day, left)
         move_the_cards(script, day)
+        spend_the_dice(script, day, left)
+        note_the_night(script, day)
         # Every die is rolled and points were spent: the captain (Anna) closes the day.
         closed = game.close_day(expected_day=day)
         assert closed.status_code == 200, closed.text
@@ -334,11 +350,11 @@ def test_k1_every_change_of_a_card_is_logged_once_in_the_order_of_play(
 
     log = movements(db, script)
 
-    # Start pulls, the event's pull, every last square crossed and every move: nothing missing,
+    # Start pulls, the event's pull, every finished stage and every move: nothing missing,
     # nothing twice, nothing the game did not do.
     assert [(m.card, m.to_stage, m.to_state, m.day) for m in log] == script.changes
     assert {m.day for m in log} == set(range(1, 9))  # every day of the game left a trace
-    assert script.blocked == [8]  # the blocked card is one of the measured Done cards
+    assert script.blocked == [10]  # the blocked card is one of the measured Done cards
 
 
 def test_k1_every_done_card_has_a_state_for_every_day_from_its_pull_to_done(
@@ -474,4 +490,4 @@ def test_k2_the_team_money_is_the_sum_of_the_done_card_values_only(
     assert response.status_code == 200
     [team] = response.json()
     assert team["money_earned"] == pytest.approx(sum(done_values))
-    assert team["money_earned"] == pytest.approx(sum(10 * n for n in EXPECTED_DONE))  # $450
+    assert team["money_earned"] == pytest.approx(sum(10 * n for n in EXPECTED_DONE))  # $490

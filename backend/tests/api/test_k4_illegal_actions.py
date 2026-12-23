@@ -129,8 +129,8 @@ def blocked_card_six(client: TestClient, db: Session, dice: list[int]) -> Game:
     game = new_game(client, db)
     rolled(game, dice, "analysis", 6)
     ok(game.spend(6, "analysis", 2))
-    ok(game.move(6, "development"))
     to_day(game, 3)
+    ok(game.move(6, "development"))
     ok(game.trigger("integration_error"), 201)
     assert game.card(6)["is_blocked"] is True
     return game
@@ -171,7 +171,8 @@ def move_into_a_full_column(client: TestClient, db: Session, dice: list[int]) ->
     rolled(game, dice, "development", 4)
     for number in (6, 5, 4):
         ok(game.spend(number, "analysis", 2))
-    ok(game.spend(3, "development", 4, help=True))  # 2 squares of help make card 3 ready
+    ok(game.spend(3, "development", 4, help=True))  # 2 squares of help finish card 3
+    to_day(game, 2)
     for number in (6, 5, 4):
         ok(game.move(number, "development"))
     to_day(game, 5)
@@ -339,17 +340,16 @@ def session_wide_next_day(client: TestClient, db: Session, dice: list[int]) -> A
     return lambda: client.post(url, headers=game.facilitator)
 
 
-def spend_on_a_card_that_entered_today(client: TestClient, db: Session, dice: list[int]) -> Act:
-    game = new_game(client, db)
-    ok(game.move(1, "analysis"))  # pulled today
-    rolled(game, dice, "analysis", 5)
-    return lambda: game.spend(1, "analysis", 1)
-
-
-def move_a_card_twice_a_day(client: TestClient, db: Session, dice: list[int]) -> Act:
+def move_a_card_finished_today(client: TestClient, db: Session, dice: list[int]) -> Act:
     game = new_game(client, db)
     rolled(game, dice, "analysis", 6)
     ok(game.spend(6, "analysis", 2))
+    return lambda: game.move(6, "development")
+
+
+def move_a_card_twice_a_day(client: TestClient, db: Session, dice: list[int]) -> Act:
+    # Card 6 has work in Testing only: it is ready in Analysis and in Development at once.
+    game = new_game(client, db, squares={6: {"testing": 2}})
     ok(game.move(6, "development"))
     return lambda: game.move(6, "testing")
 
@@ -829,10 +829,10 @@ ILLEGAL_ACTIONS = [
     ),
     Illegal("the-session-wide-next-day", session_wide_next_day, 410, "Each team now closes"),
     Illegal(
-        "spend-on-a-card-that-entered-today",
-        spend_on_a_card_that_entered_today,
+        "move-a-card-finished-today",
+        move_a_card_finished_today,
         422,
-        "ID-1 entered Analysis today: it can take Analysis points from day 2",
+        "ID-6 was finished in Analysis today: it can move on from day 2",
     ),
     Illegal(
         "move-a-card-twice-a-day",

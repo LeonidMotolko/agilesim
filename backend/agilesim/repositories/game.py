@@ -252,6 +252,12 @@ class GameRepository:
             )
         ).one_or_none()
 
+    def lock_cards(self, team_id: uuid.UUID) -> None:
+        """Hold every card of the team until the commit, in a fixed order (closing a day)."""
+        self._session.execute(
+            sa.select(Card.id).where(Card.team_id == team_id).order_by(Card.id).with_for_update()
+        )
+
     def lock_team(self, team_id: uuid.UUID) -> None:
         """Hold the team row until the commit, so a team's spends and moves run one by one.
 
@@ -341,13 +347,15 @@ class GameRepository:
     # ------------------------------------------------------------------ step of the game (US-32)
 
     def waiting_event_titles(self, session_id: uuid.UUID) -> list[str]:
-        """Events proposed by the AI that wait for the facilitator to apply or dismiss them."""
+        """Events proposed by the AI that wait for the facilitator to apply or dismiss them
+        (the events she planned herself wait for their day, not for her)."""
         return list(
             self._session.scalars(
                 sa.select(GameEvent.title)
                 .where(
                     GameEvent.session_id == session_id,
                     GameEvent.status.in_([EventStatus.PROPOSED, EventStatus.CONFIRMED]),
+                    GameEvent.planned.is_(False),
                 )
                 .order_by(GameEvent.day, GameEvent.title)
             )

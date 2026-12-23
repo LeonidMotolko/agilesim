@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, status
 
 from agilesim.api.deps import CurrentFacilitator, CurrentPrincipal, EventServiceDep
-from agilesim.schemas.game import EventCreate, EventOut, LibraryEventOut
+from agilesim.schemas.game import EventCreate, EventOut, EventPlan, LibraryEventOut
 
 router = APIRouter(tags=["events"])
 
@@ -35,7 +35,9 @@ def create_event(
     service: EventServiceDep,
 ) -> EventOut:
     """Trigger a library event (``library_code``) or an event of your own: it applies at once to
-    the current day of each chosen team (default: every team still playing)."""
+    the current day of each chosen team (default: every team still playing). With ``planned`` it
+    is kept for later and hits each team when that team's ``planned_day`` begins; this works in
+    the lobby too."""
     return service.trigger(session_id, facilitator.id, body)
 
 
@@ -46,9 +48,21 @@ def apply_event(
     facilitator: CurrentFacilitator,
     service: EventServiceDep,
 ) -> EventOut:
-    """Apply an event that still waits (proposed before the library): it hits its teams on each
-    team's current day."""
+    """Apply an event that still waits (a planned one, or one proposed before the library): it
+    hits its teams on each team's current day."""
     return service.apply(session_id, event_id, facilitator.id)
+
+
+@router.put("/sessions/{session_id}/events/{event_id}/plan")
+def plan_event(
+    session_id: uuid.UUID,
+    event_id: uuid.UUID,
+    body: EventPlan,
+    facilitator: CurrentFacilitator,
+    service: EventServiceDep,
+) -> EventOut:
+    """Set, change or clear the day on which a planned event hits its teams."""
+    return service.plan(session_id, event_id, facilitator.id, body.planned_day)
 
 
 @router.post("/sessions/{session_id}/events/{event_id}/dismiss")
@@ -58,5 +72,5 @@ def dismiss_event(
     facilitator: CurrentFacilitator,
     service: EventServiceDep,
 ) -> EventOut:
-    """Skip an event without any effect."""
+    """Drop an event that waits; a planned event hits no further team."""
     return service.dismiss(session_id, event_id, facilitator.id)

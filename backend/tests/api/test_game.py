@@ -433,15 +433,18 @@ def test_a_card_reports_the_squares_it_needs_next_to_the_squares_left(game: Game
         )
 
 
-def test_finishing_the_work_marks_the_card_ready(game: Game, dice: list[int]):
+def test_a_finished_card_stays_in_progress_until_the_day_closes(game: Game, dice: list[int]):
     dice.append(4)
     game.roll("analysis")
     body = game.spend(6, "analysis", 2).json()
     assert body["card"]["squares_left"]["analysis"] == 0
-    assert body["card"]["state"] == "ready"
+    assert (body["card"]["state"], body["card"]["finished_today"]) == ("in_progress", True)
     nothing_left = game.spend(6, "analysis", 1)
     assert nothing_left.status_code == 422
     assert "No work left in Analysis" in nothing_left.json()["error"]["message"]
+    game.next_day()
+    assert (game.card(6)["state"], game.card(6)["finished_today"]) == ("ready", False)
+    assert game.card(5)["state"] == "in_progress"  # not finished
 
 
 def test_help_from_another_stage_counts_half_rounded_down(game: Game, dice: list[int]):
@@ -547,39 +550,83 @@ def roll_all(game: Game, dice: list[int], value: int = 6) -> None:
 
 
 def play_card_six_to_done(game: Game, dice: list[int]) -> None:
-    """Card 6 takes one step a day: Development on day 1, Testing on day 2, Done on day 3."""
+    """Card 6 finishes one stage a day: Analysis on day 1, Development on day 2, Testing on
+    day 3; on day 4 it goes to Done."""
     roll_all(game, dice)
     assert game.spend(6, "analysis", 2).status_code == 200
-    assert game.move(6, "development").status_code == 200
     assert game.close_day().status_code == 200  # Anna, the only member, is the captain
     roll_all(game, dice)
+    assert game.move(6, "development").status_code == 200
     assert game.spend(6, "development", 3).status_code == 200
-    assert game.move(6, "testing").status_code == 200
     assert game.close_day().status_code == 200
     roll_all(game, dice)
+    assert game.move(6, "testing").status_code == 200
     assert game.spend(6, "testing", 2).status_code == 200
+    assert game.close_day().status_code == 200
     assert game.move(6, "done").status_code == 200
 
 
 def test_card_walks_through_the_board_one_stage_a_day(game: Game, dice: list[int]):
     roll_all(game, dice)
     game.spend(6, "analysis", 2)
+    today = game.move(6, "development")
+    assert today.status_code == 422
+    assert today.json()["error"]["message"] == (
+        "ID-6 was finished in Analysis today: it can move on from day 2"
+    )
+    assert game.close_day().status_code == 200
     moved = game.move(6, "development")
     assert moved.status_code == 200, moved.text
     assert moved.json()["card"]["stage"] == "development"
     assert moved.json()["card"]["state"] == "in_progress"
     assert moved.json()["card"]["entered_today"] is True
+    roll_all(game, dice)
+    assert game.spend(6, "development", 3).status_code == 200  # worked on where it just came
+    assert game.move(6, "testing").status_code == 422
     assert game.close_day().status_code == 200
     roll_all(game, dice)
-    game.spend(6, "development", 3)
     game.move(6, "testing")
-    assert game.close_day().status_code == 200
-    roll_all(game, dice)
     game.spend(6, "testing", 2)
+    assert game.move(6, "done").status_code == 422
+    assert game.close_day().status_code == 200
     done = game.move(6, "done")
     assert done.json()["card"]["stage"] == "done"
     assert done.json()["card"]["state"] is None
-    assert game.board()["day"] == 3
+    assert game.board()["day"] == 4
+
+
+def test_closing_the_last_day_releases_the_cards_finished_in_testing(
+    client: TestClient, db: Session, dice: list[int]
+):
+    """There is no next day on which the team could move them, so they reach Done that night;
+    a card finished in an earlier stage does not."""
+    start = {6: ("testing", "in_progress"), 5: ("development", "in_progress")}
+    game = new_game(client, db, cards=8, start_board=start, settings={"total_days": 1})
+    roll_all(game, dice)
+    game.spend(6, "testing", 2)
+    game.spend(5, "development", 3)
+
+    assert game.close_day().status_code == 200
+
+    assert (game.card(6)["stage"], game.card(5)["stage"]) == ("done", "development")
+    assert game.card(5)["state"] == "ready"
+    flow = client.get(f"/v1/teams/{game.team_id}/flow", headers=game.player).json()
+    six = next(card for card in flow if card["card_number"] == 6)
+    assert (six["pulled_day"], six["done_day"]) == (1, 1)
+
+
+def test_finishing_the_whole_game_early_releases_nothing(
+    client: TestClient, db: Session, dice: list[int]
+):
+    """The facilitator stops the game in the middle of a day: nobody closed it."""
+    game = new_game(client, db, cards=8, start_board={6: ("testing", "in_progress")})
+    roll_all(game, dice)
+    game.spend(6, "testing", 2)
+
+    ended = client.post(f"/v1/sessions/{game.session_id}/finish", headers=game.facilitator)
+
+    assert ended.status_code == 200, ended.text
+    assert (game.card(6)["stage"], game.card(6)["state"]) == ("testing", "in_progress")
 
 
 def test_move_is_refused_when_work_is_left_or_a_stage_is_skipped(game: Game):
@@ -609,6 +656,7 @@ def test_a_repeated_move_request_is_not_applied_twice(game: Game, dice: list[int
     dice.append(6)
     game.roll("analysis")
     game.spend(6, "analysis", 2)
+    game.next_day()
     request_id = str(uuid.uuid4())
     first = game.move(6, "development", request_id)
     second = game.move(6, "development", request_id)
@@ -660,12 +708,12 @@ def test_wip_limit_applies_once_switched_on(game: Game):
 
 
 def test_a_move_into_a_free_column_is_allowed_with_limits_on(game: Game, dice: list[int]):
-    for _ in range(4):
-        game.next_day()  # day 5
-    game.wip_limits()
     dice.append(6)
     game.roll("analysis")
     game.spend(6, "analysis", 2)
+    for _ in range(4):
+        game.next_day()  # day 5
+    game.wip_limits()
     moved = game.move(6, "development")  # Development is empty, its limit is 3
     assert moved.status_code == 200, moved.text
 
@@ -720,14 +768,14 @@ def test_results_and_flow_report_money_and_lead_time(
     assert row["team_name"] == "Alpha"
     assert row["done_cards"] == 1
     assert float(row["money_earned"]) == 60.0
-    assert float(row["avg_lead_time_days"]) == 2.0  # pulled on day 1, Done on day 3: 3 - 1
-    assert float(row["avg_cycle_time_days"]) == 2.0  # it never waited a whole day ready
+    assert float(row["avg_lead_time_days"]) == 3.0  # pulled on day 1, Done on day 4: 4 - 1
+    assert float(row["avg_cycle_time_days"]) == 3.0  # it never waited a whole day ready
     assert row["money_rank"] == 1
 
     flow = client.get(f"/v1/teams/{game.team_id}/flow", headers=game.player).json()
     done = next(c for c in flow if c["card_number"] == 6)
-    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 3, 2)
-    assert done["cycle_time_days"] == 2
+    assert (done["pulled_day"], done["done_day"], done["lead_time_days"]) == (1, 4, 3)
+    assert done["cycle_time_days"] == 3
     waiting = next(c for c in flow if c["card_number"] == 1)
     assert waiting["pulled_day"] is None
     assert waiting["lead_time_days"] is None

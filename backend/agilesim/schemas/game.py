@@ -41,7 +41,13 @@ class CardOut(BaseModel):
     entered_today: bool = Field(
         default=False,
         description="The card entered its stage today (a move, a pull, an event or a card added "
-        "into Analysis): no points of that stage and no move until the team's next day",
+        "into Analysis): it takes points at once and moves on from the team's next day at the "
+        "earliest",
+    )
+    finished_today: bool = Field(
+        default=False,
+        description="No work is left in the card's stage: it stays in progress until the team's "
+        "day closes, then it goes to the stage's Done list (state ready) and can move on",
     )
 
 
@@ -350,13 +356,35 @@ class EventCreate(BaseModel):
         description="The fields come from the AI's proposal, reviewed by the facilitator: the "
         "event is stored with the source ai",
     )
+    planned: bool = Field(
+        default=False,
+        description="Keep the event for later instead of applying it now: it hits each chosen "
+        "team when that team's planned_day begins, or when the facilitator applies it",
+    )
+    planned_day: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_GAME_DAYS,
+        description="The team day on which a planned event hits; null: decided later",
+    )
 
     @model_validator(mode="after")
     def _library_or_own(self) -> "EventCreate":
         if self.library_code is None and (self.title is None or self.description is None):
             msg = "Give a library_code, or the title and the description of your own event"
             raise ValueError(msg)
+        if self.planned_day is not None and not self.planned:
+            msg = "A day needs planned = true"
+            raise ValueError(msg)
         return self
+
+
+class EventPlan(BaseModel):
+    """The new day of a planned event."""
+
+    planned_day: int | None = Field(
+        ge=1, le=MAX_GAME_DAYS, description="The team day on which it hits; null: decided later"
+    )
 
 
 class LibraryEventOut(BaseModel):
@@ -396,4 +424,15 @@ class EventOut(BaseModel):
     team_days: dict[str, int] = Field(
         default_factory=dict,
         description="Team id -> the team's day when the event hit it (applied events only)",
+    )
+    planned: bool = Field(default=False, description="Created for later (0022)")
+    planned_day: int | None = Field(
+        default=None, description="The team day a planned event hits on; null: not decided yet"
+    )
+    waiting_team_ids: list[uuid.UUID] = Field(
+        default_factory=list, description="The teams a planned event will still hit"
+    )
+    skipped_teams: dict[str, str] = Field(
+        default_factory=dict,
+        description="Team id -> why the event could not happen to the team on its day",
     )

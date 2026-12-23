@@ -260,7 +260,7 @@ def test_a_card_added_during_the_game_appears_on_every_board_in_the_backlog(
     assert alpha.move(101, "analysis").status_code == 200  # it can be pulled at once
 
 
-def test_a_card_added_into_analysis_counts_as_entered_today_on_the_chosen_board(
+def test_a_card_added_into_analysis_can_be_worked_on_at_once_on_the_chosen_board(
     client: TestClient, db: Session, dice: list[int]
 ):
     alpha, beta = two_teams(client, db)
@@ -268,18 +268,13 @@ def test_a_card_added_into_analysis_counts_as_entered_today_on_the_chosen_board(
     added = add(alpha, {**CARD, "team_ids": [beta.team_id], "column": "analysis"})
     dice.append(6)
     beta.roll("analysis")
-    refused = beta.spend(101, "analysis", 1)
-    beta.next_day()
-    dice.append(6)
-    beta.roll("analysis")
-    tomorrow = beta.spend(101, "analysis", 1)
+    worked = beta.spend(101, "analysis", 1)
 
     assert added.status_code == 201, added.text
     assert all(card["number"] != 101 for card in alpha.board()["cards"])
-    assert refused.status_code == 422
-    assert "ID-101 entered Analysis today" in refused.json()["error"]["message"]
-    assert tomorrow.status_code == 200, tomorrow.text
-    assert tomorrow.json()["card"]["state"] == "ready"
+    assert worked.status_code == 200, worked.text
+    assert worked.json()["card"]["entered_today"] is True
+    assert worked.json()["card"]["finished_today"] is True
 
 
 def test_a_card_for_a_finished_team_or_an_unknown_team_is_refused(client: TestClient, db: Session):

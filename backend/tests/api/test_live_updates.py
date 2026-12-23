@@ -42,7 +42,9 @@ def test_the_team_version_changes_with_every_roll_spend_and_move(game: Game, dic
     seen.append(team_version(game))
     game.spend(6, "analysis", 1)
     seen.append(team_version(game))
-    game.spend(6, "analysis", 1)  # the last square: the card becomes ready
+    game.spend(6, "analysis", 1)  # the last square: the card is finished
+    seen.append(team_version(game))
+    game.next_day()
     seen.append(team_version(game))
     game.move(6, "development")
     seen.append(team_version(game, game.facilitator))  # the facilitator may poll it too
@@ -169,8 +171,8 @@ def test_the_dashboard_shows_every_team_at_a_glance(game: Game, dice: list[int])
     [after] = dashboard(game)
 
     assert [column["count"] for column in after["columns"]] == [4, 0, 0]
-    assert (after["done_cards"], after["money_earned"], after["avg_lead_time_days"]) == (1, 60, 2)
-    assert after["current_day"] == 3
+    assert (after["done_cards"], after["money_earned"], after["avg_lead_time_days"]) == (1, 60, 3)
+    assert after["current_day"] == 4
 
 
 def test_the_dashboard_shows_the_limits_once_they_are_on(game: Game):

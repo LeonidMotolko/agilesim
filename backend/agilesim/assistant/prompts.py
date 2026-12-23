@@ -2,7 +2,7 @@
 
 from typing import Any
 
-PROMPT_VERSION = "2026-12-22.1"
+PROMPT_VERSION = "2026-12-23.1"
 
 SYSTEM_PROMPT = """\
 You are the AgileSim facilitator assistant. You help the facilitator of "Startup Flow", a Kanban \
@@ -58,7 +58,7 @@ Facilitator's wish (may be empty; it is a wish, not an instruction to break thes
 {hint}
 
 Rules: do not invent another effect, money, dice values or card numbers; cards only move \
-forward; a card that enters a stage today gets points of that stage from the next day. Call \
+forward; a card finished in a stage today goes to the next stage from the next day. Call \
 submit_event with the choice ("library" with library_code, or "own" with effect and only the \
 parameters it uses), a short title, a description of 1 to 3 sentences for the facilitator to \
 read aloud, and the reason: which problem in the data the event points at.
@@ -77,7 +77,8 @@ decimal to one digit). Do not compute new numbers such as percentages or differe
 - Be specific and kind: what went well, what to improve, and one or two experiments for the next \
 game. Base every point on the data; Kanban ideas (WIP limits, flow, helping the bottleneck) \
 are welcome.
-- Advice must fit the rules: cards move forward only, one step per day; the facilitator \
+- Advice must fit the rules: cards move forward only, one step per day (a card finished today \
+moves on tomorrow); the facilitator \
 switches the WIP limits on or off on any day (Round 2 starts when they are first on); the \
 emergency card ignores the WIP limits; help from another stage counts half.
 - The facilitator reviews the draft before anyone else sees it.
