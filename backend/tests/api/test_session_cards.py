@@ -201,6 +201,41 @@ def test_the_emergency_card_cannot_be_removed(client: TestClient, db: Session):
     assert refused.status_code == 409
 
 
+def test_all_cards_are_removed_at_once_and_the_game_waits_for_new_ones(
+    client: TestClient, db: Session
+):
+    game = new_game(client, db, start=False, emergency=True)
+    template_cards = db.scalar(sa.select(sa.func.count()).select_from(ScenarioCard)) or 0
+
+    removed = client.delete(cards_url(game), headers=game.facilitator)
+    start = f"/v1/sessions/{game.session_id}/start"
+    refused = client.post(start, headers=game.facilitator)
+
+    assert removed.status_code == 204, removed.text
+    # Only the emergency card of the Critical bug event stays, and the template keeps its cards.
+    assert [card["is_emergency"] for card in card_list(game)] == [True]
+    db.expire_all()
+    left = db.scalar(sa.select(sa.func.count()).select_from(ScenarioCard))
+    assert left == template_cards - 6
+    assert refused.status_code == 422
+    assert "at least 5 backlog cards" in refused.json()["error"]["message"]
+    cards = [{**CARD, "title": f"New {number}"} for number in range(5)]
+    added = client.post(cards_url(game, "/bulk"), json={"cards": cards}, headers=game.facilitator)
+    assert [card["number"] for card in added.json()] == [101, 102, 103, 104, 105]
+    assert client.post(start, headers=game.facilitator).status_code == 200
+
+
+def test_all_cards_are_removed_only_in_the_lobby_and_by_the_facilitator(
+    client: TestClient, db: Session
+):
+    game = new_game(client, db)
+    other = register_facilitator(client, "other@x.com")
+
+    assert client.delete(cards_url(game), headers=game.facilitator).status_code == 409
+    assert client.delete(cards_url(game), headers=other).status_code == 403
+    assert len(card_list(game)) == 6
+
+
 def test_a_card_of_another_session_is_not_found(client: TestClient, lobby: Game):
     created = client.post("/v1/sessions", json={"name": "Group 2"}, headers=lobby.facilitator)
     foreign = client.get(

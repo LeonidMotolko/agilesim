@@ -156,9 +156,8 @@ def test_the_ai_proposes_cards_and_only_the_accepted_ones_are_saved(
     proposals = generator.get_by_role("list", name="Proposed cards")
     expect(proposals.get_by_role("listitem")).to_have_count(3, timeout=20_000)
 
-    proposals.get_by_role("button", name=re.compile(r"^Accept card 1, ")).click()
+    generator.get_by_role("button", name="Accept all").click()
     proposals.get_by_role("button", name=re.compile(r"^Drop card 2, ")).click()
-    proposals.get_by_role("button", name=re.compile(r"^Accept card 3, ")).click()
     generator.get_by_role("button", name="Add accepted cards (2)").click()
 
     expect(generator).to_have_count(0)

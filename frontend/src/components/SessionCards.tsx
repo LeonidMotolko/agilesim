@@ -7,6 +7,7 @@ import { api } from "../services/api";
 import type { CardBody, CardProposals, SessionCard, TeamState, WorkStage } from "../types/api";
 import { asApiError } from "../utils/errors";
 import { assistantErrorText } from "./AssistantPanel";
+import { ConfirmButton } from "./ConfirmButton";
 import { ErrorBanner } from "./ErrorBanner";
 import { LoadingState } from "./LoadingState";
 import { TeamPicker, teamChoiceProblem, teamIdsOf, type TeamChoice } from "./TeamPicker";
@@ -269,6 +270,8 @@ export function CardGenerator({
     setDecisions((current) => current.map((item, at) => (at === index ? decision : item)));
   };
 
+  const decideAll = (decision: Decision) => setDecisions((current) => current.map(() => decision));
+
   const addAccepted = async () => {
     const cards = accepted.slice(0, BULK_MAX);
     const result = await save.run(() => api.addCards(sessionId, cards));
@@ -394,22 +397,46 @@ export function CardGenerator({
               })}
             </ol>
           )}
-          <p className="hint" role="status">
-            {accepted.length} accepted, {dropped} dropped, {open} to decide.
-          </p>
           <ErrorBanner error={save.error} />
-          <button
-            type="button"
-            disabled={save.busy || accepted.length === 0}
-            onClick={() => void addAccepted()}
-          >
-            Add accepted cards ({accepted.length})
-          </button>
+          {/* In sight while the list scrolls by: 30 proposals are longer than any window. */}
+          <div className="proposal-bar">
+            <p className="hint" role="status">
+              {accepted.length} accepted, {dropped} dropped, {open} to decide.
+            </p>
+            <div className="card-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={save.busy || accepted.length === decisions.length}
+                onClick={() => decideAll("accepted")}
+              >
+                Accept all
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={save.busy || dropped === decisions.length}
+                onClick={() => decideAll("dropped")}
+              >
+                Drop all
+              </button>
+              <button
+                type="button"
+                disabled={save.busy || accepted.length === 0}
+                onClick={() => void addAccepted()}
+              >
+                Add accepted cards ({accepted.length})
+              </button>
+            </div>
+          </div>
         </>
       ) : null}
     </section>
   );
 }
+
+/** The game pulls this many cards into Analysis on day 1 (DAY_ONE_PULL on the server). */
+const CARDS_TO_START = 5;
 
 /** A session made before card editing (migration 0017) answers 409 to the card list. */
 function isOldSession(error: unknown): boolean {
@@ -501,6 +528,22 @@ export function CardsEditor({
     }
   };
 
+  const removeAll = async () => {
+    const done = await action.run(async () => {
+      await api.deleteAllCards(sessionId);
+      return true;
+    });
+    if (done === true) {
+      setEditing(null);
+      focusTarget.current = "heading";
+      setNotice("Removed all cards");
+      await cards.reload();
+    }
+  };
+
+  // The emergency card is no backlog card: it comes with the Critical bug event.
+  const backlogSize = list.filter((card) => !card.is_emergency).length;
+
   if (isOldSession(cards.error)) {
     return (
       <section className="panel" aria-labelledby="cards-title">
@@ -589,10 +632,28 @@ export function CardsEditor({
               ))}
             </tbody>
           </table>
+        </div>
+      ) : null}
+      {cards.data !== null ? (
+        <div className="cards-total">
           <p className="card-meta">
             {list.length} {list.length === 1 ? "card" : "cards"}
           </p>
+          {backlogSize > 0 ? (
+            <ConfirmButton
+              label="Remove all cards"
+              question={`Remove all ${backlogSize} cards of this session?`}
+              busy={action.busy}
+              onConfirm={() => void removeAll()}
+            />
+          ) : null}
         </div>
+      ) : null}
+      {cards.data !== null && backlogSize < CARDS_TO_START ? (
+        <p className="banner banner-warning" role="status">
+          The game needs at least {CARDS_TO_START} cards to start: write them below or let the AI
+          propose some.
+        </p>
       ) : null}
       {editing !== null ? (
         <CardEditForm

@@ -205,7 +205,10 @@ class GameService:
         playable = self._repo.playable_scenario_cards(game.scenario_id)
         in_backlog = [card for card in playable if card.start_stage_code is None]
         if len(in_backlog) < DAY_ONE_PULL:
-            raise RuleViolationError(f"The scenario needs at least {DAY_ONE_PULL} backlog cards")
+            raise RuleViolationError(
+                f"The game needs at least {DAY_ONE_PULL} backlog cards to start; "
+                f"now there are {len(in_backlog)}. Add some under Cards."
+            )
         work = self._repo.scenario_work(game.scenario_id)
         backlog = layout.by_code[STAGE_BACKLOG]
         analysis = layout.by_code[STAGE_ANALYSIS]

@@ -280,6 +280,7 @@ def test_a_scenario_event_is_triggered_from_the_library(
     expect(cards).to_have_count(5, timeout=SLOW)
     open_section(page, "Events")
     events = panel(page, "Events")
+    events.get_by_text("Ready-made events (5)").click()
     events.get_by_role("button", name="Trigger Marketing push").click()
     log = events.get_by_role("list", name="Events so far")
     expect(log.get_by_text("Marketing push", exact=True)).to_be_visible()
@@ -300,9 +301,9 @@ def test_a_card_finishes_overnight_and_a_planned_event_comes_with_the_new_day(
     # --- the facilitator plans an event for day 2 before the game starts ---
     open_section(page, "Events")
     events = panel(page, "Events")
-    expect(events.get_by_role("radio", name="Now")).to_be_disabled()
-    events.get_by_label("Day of the event").select_option("2")
-    events.get_by_role("button", name="Plan for day 2: Testing pile-up").click()
+    events.get_by_text("Ready-made events (5)").click()
+    events.get_by_label("When Testing pile-up happens").select_option("2")
+    events.get_by_role("button", name="Plan Testing pile-up").click()
     planned = events.get_by_role("list", name="Planned events")
     expect(planned.get_by_text("Testing pile-up", exact=True)).to_be_visible()
 

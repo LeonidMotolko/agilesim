@@ -62,6 +62,15 @@ def update_card(
     return service.update(session_id, card_id, facilitator.id, body)
 
 
+@router.delete("/sessions/{session_id}/cards", status_code=status.HTTP_204_NO_CONTENT)
+def delete_all_cards(
+    session_id: uuid.UUID, facilitator: CurrentFacilitator, service: CardServiceDep
+) -> Response:
+    """Empty the session's card list, except the emergency card (lobby only)."""
+    service.delete_all(session_id, facilitator.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.delete("/sessions/{session_id}/cards/{card_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_card(
     session_id: uuid.UUID,
