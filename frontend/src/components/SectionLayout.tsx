@@ -38,12 +38,18 @@ export function SectionLayout<T extends string>({
   items,
   active,
   top,
+  variant = "sidebar",
   children,
 }: {
   items: SectionItem<T>[];
   active: T;
   /** The status bar above the sections. */
   top: ReactNode;
+  /**
+   * "sidebar": the sections stand on the left (the facilitator has eleven). "tabs": a row above
+   * the section, so a player's board gets the whole width; the row scrolls on a phone.
+   */
+  variant?: "sidebar" | "tabs";
   /** The open section. */
   children: ReactNode;
 }) {
@@ -52,7 +58,17 @@ export function SectionLayout<T extends string>({
   const shown = useRef(active);
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
   const activeLabel = items.find((item) => item.id === active)?.label ?? "";
+
+  // A phone shows the tabs as one row that scrolls: the open one is never left past its edge.
+  useEffect(() => {
+    const list = listRef.current;
+    const tab = list?.querySelector<HTMLElement>('[aria-current="page"]')?.parentElement;
+    if (list !== null && tab !== null && tab !== undefined) {
+      list.scrollLeft = tab.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2;
+    }
+  }, [active]);
 
   useEffect(() => {
     // The first render (and a reload) keeps the focus where the browser put it.
@@ -81,7 +97,7 @@ export function SectionLayout<T extends string>({
   return (
     <div className="sections">
       <div className="sections-top">{top}</div>
-      <div className="sections-body">
+      <div className={`sections-body sections-${variant}`}>
         <nav
           className="sections-nav"
           aria-label="Session sections"
@@ -99,7 +115,7 @@ export function SectionLayout<T extends string>({
           >
             Sections: {activeLabel}
           </button>
-          <ul id={listId} className="sections-list">
+          <ul id={listId} ref={listRef} className="sections-list">
             {items.map((item) => (
               <li key={item.id}>
                 <Link

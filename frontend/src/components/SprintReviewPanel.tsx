@@ -49,8 +49,8 @@ function ReviewItem({
       </div>
       {editable ? (
         <div className="review-actions">
-          <input
-            type="text"
+          <textarea
+            rows={2}
             aria-label={`Note for ${item.title}`}
             placeholder="Note for the retrospective (optional)"
             maxLength={NOTE_MAX}

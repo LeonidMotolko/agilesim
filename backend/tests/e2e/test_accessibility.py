@@ -131,7 +131,7 @@ def test_an_error_banner_stays_accessible(
     with_axe(page, axe_source, color_scheme).goto("/join")
     page.get_by_label("Join code", exact=True).fill("ZZZZZZ")
     page.get_by_role("button", name="Find my game").click()
-    expect(page.get_by_role("alert")).to_contain_text("Not found")
+    expect(page.get_by_role("alert")).to_contain_text("No game has this code")
 
     assert_accessible(page, f"/join with a wrong code ({color_scheme})")
 

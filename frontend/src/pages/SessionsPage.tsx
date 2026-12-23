@@ -153,182 +153,188 @@ export function SessionsPage() {
   );
 
   return (
-    <section>
+    <section className="sessions-page">
       <h1>Your sessions</h1>
-      <form className="inline-form" onSubmit={handleCreate} noValidate>
-        <FormField
-          label="New session name"
-          value={name}
-          error={nameError}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <div className="field">
-          <label htmlFor="session-template">Game</label>
-          <select
-            id="session-template"
-            value={template}
-            onChange={(event) => setTemplate(event.target.value as SessionTemplate)}
-          >
-            <option value="startup_flow">Startup Flow (Kanban)</option>
-            <option value="legoscrum">LegoScrum (Scrum)</option>
-          </select>
-        </div>
-        {template === "legoscrum" ? (
+      <section className="panel new-session" aria-labelledby="new-session-title">
+        <h2 id="new-session-title">New session</h2>
+        <form className="new-session-form" onSubmit={handleCreate} noValidate>
           <FormField
-            label="Sprints"
-            id="sprint-count"
-            type="number"
-            min={1}
-            max={MAX_SPRINTS}
-            step={1}
-            value={sprints}
-            error={sprintsError}
-            onChange={(event) => setSprints(event.target.value)}
+            label="New session name"
+            value={name}
+            error={nameError}
+            onChange={(event) => setName(event.target.value)}
           />
-        ) : null}
-        {template === "startup_flow" ? (
-          <FormField
-            label="Days"
-            id="total-days"
-            type="number"
-            min={MIN_DAYS}
-            max={MAX_DAYS}
-            step={1}
-            value={days}
-            error={daysError}
-            onChange={(event) => setDays(event.target.value)}
-          />
-        ) : null}
-        {template === "startup_flow" ? (
-          <FormField
-            label="Retrospective after day"
-            id="new-retro-after-day"
-            type="number"
-            min={MIN_DAYS}
-            max={MAX_DAYS}
-            step={1}
-            placeholder="by hand"
-            value={retroDay}
-            error={retroDayError}
-            onChange={(event) => setRetroDay(event.target.value)}
-          />
-        ) : null}
-        {template === "startup_flow" ? (
-          <FormField
-            label="Retrospective minutes"
-            id="new-retro-minutes"
-            type="number"
-            min={1}
-            max={MAX_RETRO_MINUTES}
-            step={1}
-            value={retroMinutes}
-            error={retroMinutesError}
-            onChange={(event) => setRetroMinutes(event.target.value)}
-          />
-        ) : null}
-        <button type="submit" disabled={action.busy}>
-          Create session
-        </button>
-        {template === "legoscrum" ? (
-          <p className="hint session-template-hint">
-            Simplified LegoScrum: you are the Product Owner. Each sprint has planning (3 min),
-            sprinting (8), review (5) and a retrospective (4); the last sprint (of 3 or more) is
-            longer. The teams build on an online whiteboard.
-          </p>
-        ) : null}
-        {template === "startup_flow" ? (
-          <details className="session-settings">
-            <summary>Game settings</summary>
-            <div className="session-settings-fields">
-              <div className="field">
-                <label htmlFor="lead-time-convention">Lead Time</label>
-                <select
-                  id="lead-time-convention"
-                  value={leadTime}
-                  onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
-                >
-                  <option value="difference">Done day minus pull day</option>
-                  <option value="inclusive">Count the pull day too (+1)</option>
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="cycle-time-definition">Cycle Time</label>
-                <select
-                  id="cycle-time-definition"
-                  value={cycleTime}
-                  onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
-                >
-                  <option value="active">Without days waiting in Ready</option>
-                  <option value="elapsed">Same as Lead Time</option>
-                </select>
-              </div>
-              <FormField
-                label="Emergency penalty ($)"
-                id="emergency-penalty"
-                type="number"
-                min={0}
-                max={10000}
-                step={1}
-                value={penalty}
-                error={penaltyError}
-                onChange={(event) => setPenalty(event.target.value)}
-              />
-              <label className="choice">
-                <input
-                  type="checkbox"
-                  checked={bonusCapped}
-                  onChange={(event) => setBonusCapped(event.target.checked)}
+          <div className="field">
+            <label htmlFor="session-template">Game</label>
+            <select
+              id="session-template"
+              value={template}
+              onChange={(event) => setTemplate(event.target.value as SessionTemplate)}
+            >
+              <option value="startup_flow">Startup Flow (Kanban)</option>
+              <option value="legoscrum">LegoScrum (Scrum)</option>
+            </select>
+          </div>
+          {template === "legoscrum" ? (
+            <FormField
+              label="Sprints"
+              id="sprint-count"
+              type="number"
+              min={1}
+              max={MAX_SPRINTS}
+              step={1}
+              value={sprints}
+              error={sprintsError}
+              onChange={(event) => setSprints(event.target.value)}
+            />
+          ) : null}
+          {template === "startup_flow" ? (
+            <FormField
+              label="Days"
+              id="total-days"
+              type="number"
+              min={MIN_DAYS}
+              max={MAX_DAYS}
+              step={1}
+              value={days}
+              error={daysError}
+              onChange={(event) => setDays(event.target.value)}
+            />
+          ) : null}
+          {template === "startup_flow" ? (
+            <FormField
+              label="Retrospective after day"
+              id="new-retro-after-day"
+              type="number"
+              min={MIN_DAYS}
+              max={MAX_DAYS}
+              step={1}
+              placeholder="by hand"
+              value={retroDay}
+              error={retroDayError}
+              onChange={(event) => setRetroDay(event.target.value)}
+            />
+          ) : null}
+          {template === "startup_flow" ? (
+            <FormField
+              label="Retrospective minutes"
+              id="new-retro-minutes"
+              type="number"
+              min={1}
+              max={MAX_RETRO_MINUTES}
+              step={1}
+              value={retroMinutes}
+              error={retroMinutesError}
+              onChange={(event) => setRetroMinutes(event.target.value)}
+            />
+          ) : null}
+          {template === "legoscrum" ? (
+            <p className="hint session-template-hint">
+              Simplified LegoScrum: you are the Product Owner. Each sprint has planning (3 min),
+              sprinting (8), review (5) and a retrospective (4); the last sprint (of 3 or more) is
+              longer. The teams build on an online whiteboard.
+            </p>
+          ) : null}
+          {template === "startup_flow" ? (
+            <details className="session-settings">
+              <summary>Game settings</summary>
+              <div className="session-settings-fields">
+                <div className="field">
+                  <label htmlFor="lead-time-convention">Lead Time</label>
+                  <select
+                    id="lead-time-convention"
+                    value={leadTime}
+                    onChange={(event) => setLeadTime(event.target.value as LeadTimeConvention)}
+                  >
+                    <option value="difference">Done day minus pull day</option>
+                    <option value="inclusive">Count the pull day too (+1)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label htmlFor="cycle-time-definition">Cycle Time</label>
+                  <select
+                    id="cycle-time-definition"
+                    value={cycleTime}
+                    onChange={(event) => setCycleTime(event.target.value as CycleTimeDefinition)}
+                  >
+                    <option value="active">Without days waiting in Ready</option>
+                    <option value="elapsed">Same as Lead Time</option>
+                  </select>
+                </div>
+                <FormField
+                  label="Emergency penalty ($)"
+                  id="emergency-penalty"
+                  type="number"
+                  min={0}
+                  max={10000}
+                  step={1}
+                  value={penalty}
+                  error={penaltyError}
+                  onChange={(event) => setPenalty(event.target.value)}
                 />
-                Cap the refactoring bonus at 6
-              </label>
-              <label className="choice">
-                <input
-                  type="checkbox"
-                  checked={aiFreeText}
-                  onChange={(event) => setAiFreeText(event.target.checked)}
-                />
-                Send my typed text to the AI
-              </label>
-            </div>
-          </details>
-        ) : null}
-      </form>
-      <ErrorBanner error={action.error} />
+                <label className="choice">
+                  <input
+                    type="checkbox"
+                    checked={bonusCapped}
+                    onChange={(event) => setBonusCapped(event.target.checked)}
+                  />
+                  Cap the refactoring bonus at 6
+                </label>
+                <label className="choice">
+                  <input
+                    type="checkbox"
+                    checked={aiFreeText}
+                    onChange={(event) => setAiFreeText(event.target.checked)}
+                  />
+                  Send my typed text to the AI
+                </label>
+              </div>
+            </details>
+          ) : null}
+          <button type="submit" disabled={action.busy}>
+            Create session
+          </button>
+        </form>
+        <ErrorBanner error={action.error} />
+      </section>
 
-      <div className="filters">
-        <FormField
-          label="Search"
-          value={query}
-          placeholder="Name or join code"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="field">
-          <label htmlFor="status-filter">Status</label>
-          <select
-            id="status-filter"
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
-          >
-            <option value="all">All</option>
-            <option value="lobby">Lobby</option>
-            <option value="running">Running</option>
-            <option value="finished">Finished</option>
-          </select>
+      <section className="panel session-list" aria-labelledby="session-list-title">
+        <h2 id="session-list-title">Sessions</h2>
+        <div className="filters">
+          <FormField
+            label="Search"
+            value={query}
+            placeholder="Name or join code"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <div className="field">
+            <label htmlFor="status-filter">Status</label>
+            <select
+              id="status-filter"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+            >
+              <option value="all">All</option>
+              <option value="lobby">Lobby</option>
+              <option value="running">Running</option>
+              <option value="finished">Finished</option>
+            </select>
+          </div>
         </div>
-      </div>
 
-      {sessions.loading && sessions.data === null ? (
-        <LoadingState label="Loading sessions…" />
-      ) : null}
-      <ErrorBanner error={sessions.error} />
-      {sessions.data !== null ? (
-        <SortableTable
-          columns={COLUMNS}
-          rows={rows}
-          rowKey={(row) => row.id}
-          emptyText="No sessions yet. Create the first one above."
-        />
-      ) : null}
+        {sessions.loading && sessions.data === null ? (
+          <LoadingState label="Loading sessions…" />
+        ) : null}
+        <ErrorBanner error={sessions.error} />
+        {sessions.data !== null ? (
+          <SortableTable
+            columns={COLUMNS}
+            rows={rows}
+            rowKey={(row) => row.id}
+            emptyText="No sessions yet. Create the first one."
+          />
+        ) : null}
+      </section>
     </section>
   );
 }

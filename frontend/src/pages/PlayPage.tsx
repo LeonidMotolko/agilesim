@@ -947,11 +947,13 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
     <header className="status-bar play-top">
       <div className="status-bar-title">
         <h1>Your board</h1>
-        <p className="muted">
-          Playing as {playerName}
-          {team !== null ? ` in ${team.name}` : ""}
-        </p>
-        <LiveIndicator status={live.live} />
+        <div className="status-line">
+          <p className="muted">
+            Playing as {playerName}
+            {team !== null ? ` in ${team.name}` : ""}
+          </p>
+          <LiveIndicator status={live.live} />
+        </div>
       </div>
       <DayStrip
         day={data.day}
@@ -996,21 +998,25 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   );
 
   return (
-    <SectionLayout items={items} active={section} top={top}>
+    <SectionLayout items={items} active={section} top={top} variant="tabs">
       {section === "board" ? (
         <>
           {data.retro !== undefined && data.retro !== null && !finished ? (
             <TeamRetro retro={data.retro} />
           ) : null}
+          {/* The notes of the day stand above the desk and the board, so the dice stay in view. */}
+          <div className="day-notes">
+            {finished || locked !== null ? null : (
+              <p className="day-instructions">{DAY_INSTRUCTIONS}</p>
+            )}
+            {todaysEvents.map((event) => (
+              <p key={event.id} className="today-event" role="status">
+                <strong>{event.title}.</strong> {event.description}
+              </p>
+            ))}
+          </div>
           <div className="play">
             <aside className="desk" aria-label="Your desk">
-              {finished ? null : <p className="day-instructions">{DAY_INSTRUCTIONS}</p>}
-              {todaysEvents.map((event) => (
-                <p key={event.id} className="today-event" role="status">
-                  <strong>{event.title}.</strong> {event.description}
-                </p>
-              ))}
-
               <section className="panel" aria-labelledby="dice-title">
                 <h2 id="dice-title">Dice</h2>
                 {data.rules_today.length > 0 && !finished ? (
@@ -1045,6 +1051,7 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
                 busy={action.busy}
                 finished={finished}
                 locked={locked}
+                onClear={() => setSelectedId(null)}
                 onSpend={(card, source, points, help) =>
                   void act(async () => {
                     const result = await api.spend(teamId, {
@@ -1174,6 +1181,7 @@ export function SpendPanel({
   finished = false,
   locked = null,
   onSpend,
+  onClear,
 }: {
   board: Board;
   selectedId: string | null;
@@ -1182,6 +1190,8 @@ export function SpendPanel({
   /** Why nobody can spend now (paused), or null. */
   locked?: string | null;
   onSpend: (card: Card, source: WorkStage, points: number, help: boolean) => void;
+  /** Puts the chosen card back: on a phone the panel then leaves the bottom of the screen. */
+  onClear?: () => void;
 }) {
   // The die the player picked, for the card she picked it for; a new card starts with its own
   // stage's die.
@@ -1257,8 +1267,20 @@ export function SpendPanel({
   }
 
   return (
-    <section className="panel spend" aria-label="Spend points">
-      <h2>Spend points</h2>
+    // On a phone the panel of a chosen card stays at the bottom of the screen (styles.css), so
+    // the player spends points without scrolling away from the board.
+    <section
+      className={`panel spend${card !== undefined ? " spend-open" : ""}`}
+      aria-label="Spend points"
+    >
+      <div className="spend-head">
+        <h2>Spend points</h2>
+        {card !== undefined && onClear !== undefined ? (
+          <button type="button" className="secondary small spend-close" onClick={onClear}>
+            Close
+          </button>
+        ) : null}
+      </div>
       <div className={`spend-target${card !== undefined ? ` stage-${card.stage}` : ""}`}>
         <p className="spend-card">
           {card !== undefined ? (

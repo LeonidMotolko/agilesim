@@ -32,7 +32,7 @@ def test_an_unknown_join_code_is_explained(page: Page) -> None:
     page.get_by_label("Join code", exact=True).fill("ZZZZZZ")
     page.get_by_role("button", name="Find my game").click()
 
-    expect(page.get_by_role("alert")).to_contain_text("Not found")
+    expect(page.get_by_role("alert")).to_contain_text("No game has this code")
 
 
 def test_joining_needs_a_name_and_consent(

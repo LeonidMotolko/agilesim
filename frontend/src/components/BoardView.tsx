@@ -22,7 +22,6 @@ interface BoardViewProps {
   busy?: boolean;
 }
 
-const MAX_SQUARES = 5;
 /** The two columns of a work stage; the API's state "ready" is labelled "Done". */
 const SUB_COLUMNS: { state: "in_progress" | "ready"; label: string }[] = [
   { state: "in_progress", label: stateLabel("in_progress") },
@@ -125,46 +124,30 @@ function squaresOf(card: Card, stage: string) {
   return left === undefined ? null : left;
 }
 
-function WorkSquares({ card }: { card: Card }) {
+/** The work that still comes after the card's stage (all of it for a backlog card). */
+function LaterWork({ card }: { card: Card }) {
+  const from = STAGES.findIndex((stage) => stage.code === card.stage);
+  const later = STAGES.slice(from + 1)
+    .map((stage) => ({ code: stage.code, left: squaresOf(card, stage.code) ?? 0 }))
+    .filter((stage) => stage.left > 0);
+  if (later.length === 0) {
+    return null;
+  }
   return (
-    <ul className="squares" aria-label="Work left">
-      {WORK_STAGES.map((stage) => {
-        const left = squaresOf(card, stage);
-        // With more than MAX_SQUARES left the row shows one box less and a "+n" for the rest,
-        // so it still fits into a narrow column.
-        const shown = left !== null && left > MAX_SQUARES ? MAX_SQUARES - 1 : (left ?? 0);
-        return (
-          <li key={stage} className={`stage-${stage}`}>
-            <span>{stageLabel(stage)}</span>
-            <span className="sq-boxes">
-              {left === null ? (
-                "–"
-              ) : left === 0 ? (
-                <span className="sq-done">
-                  <span aria-hidden="true">✓</span>
-                  <span className="visually-hidden">finished</span>
-                </span>
-              ) : (
-                <>
-                  {Array.from({ length: shown }, (_, index) => (
-                    <i key={index} />
-                  ))}
-                  {left > MAX_SQUARES ? <span className="sq-more">+{left - shown}</span> : null}
-                  <span className="visually-hidden">{left} left</span>
-                </>
-              )}
-            </span>
-          </li>
-        );
-      })}
+    <ul className="later-work" aria-label="Work in the next stages">
+      {later.map((stage) => (
+        <li key={stage.code} className={`stage-${stage.code}`}>
+          {stageLabel(stage.code)} <b>{stage.left}</b>
+        </li>
+      ))}
     </ul>
   );
 }
 
 /**
- * How much work the card still has in its current stage, as a number and a bar (feedback of 13
- * December: "Development 3 left of 5"). The bar fills with the crossed-out squares. The text
- * alone carries the meaning; the bar is decoration for a quick look.
+ * How much work the card still has in its current stage, as a number and as squares (feedback of
+ * 13 December: "Development 3 left of 5"): full squares are left, empty ones are crossed out.
+ * The text alone carries the meaning; the squares are for a quick look.
  */
 export function StageProgress({ card }: { card: Card }) {
   const stage = card.stage;
@@ -175,25 +158,25 @@ export function StageProgress({ card }: { card: Card }) {
   if (total === 0 && left === 0) {
     return <p className="card-progress card-progress-none">No {label} work</p>;
   }
-  const done =
-    total !== undefined && total > 0 ? Math.min(1, Math.max(0, (total - left) / total)) : 0;
   return (
     <div className={`card-progress${left === 0 ? " card-progress-finished" : ""}`}>
       <p className="card-progress-text">
         {left === 0 ? (
-          <>
-            <span>{label}</span> done
-          </>
+          `${label} done`
         ) : (
           <>
-            <span>{label}</span> <strong>{left}</strong> left
-            {total !== undefined ? ` of ${total}` : ""}
+            {label}{" "}
+            <span className="nowrap">
+              <strong>{left}</strong> left{total !== undefined ? ` of ${total}` : ""}
+            </span>
           </>
         )}
       </p>
-      {total !== undefined && total > 0 ? (
-        <span className="card-progress-bar" aria-hidden="true">
-          <i style={{ width: `${Math.round(done * 100)}%` }} />
+      {left > 0 ? (
+        <span className="work-squares" aria-hidden="true">
+          {Array.from({ length: Math.max(total ?? 0, left) }, (_, index) => (
+            <i key={index} className={index < left ? "on" : undefined} />
+          ))}
         </span>
       ) : null}
     </div>
@@ -299,13 +282,17 @@ function CardTile({
         <strong>ID-{card.number}</strong>
         <span className="card-value">${card.value}</span>
       </div>
-      <p className="card-title">{card.title}</p>
-      {isWorkStage(card.stage) ? <StageProgress card={card} /> : null}
-      {isWorkStage(card.stage) ? <WorkSquares card={card} /> : null}
-      <p className="card-badges">
-        {card.is_blocked ? <span className="badge badge-danger">Blocked</span> : null}
-        {card.is_emergency ? <span className="badge badge-danger">Emergency</span> : null}
+      <p className="card-title" title={card.title}>
+        {card.title}
       </p>
+      {isWorkStage(card.stage) ? <StageProgress card={card} /> : null}
+      <LaterWork card={card} />
+      {card.is_blocked || card.is_emergency ? (
+        <p className="card-badges">
+          {card.is_blocked ? <span className="badge badge-danger">Blocked</span> : null}
+          {card.is_emergency ? <span className="badge badge-danger">Emergency</span> : null}
+        </p>
+      ) : null}
       {waiting !== null ? <p className="card-wait">{waiting}</p> : null}
       {onMove !== undefined && (movable || (onSelect !== undefined && canTakePoints(card))) ? (
         <div className="card-actions">
@@ -357,6 +344,70 @@ function CountBadge({
         ))}
       </span>
     </span>
+  );
+}
+
+/**
+ * The columns of the board as tabs, for screens that show one or two columns at a time (hidden by
+ * styles.css where the whole board fits): a tab scrolls its column into view, and the tab of the
+ * column in view is marked.
+ */
+function StageTabs({
+  board,
+  boardRef,
+}: {
+  board: Board;
+  boardRef: RefObject<HTMLDivElement | null>;
+}) {
+  const [active, setActive] = useState<string>(STAGES[0]?.code ?? "");
+
+  useEffect(() => {
+    const root = boardRef.current;
+    if (root === null) {
+      return undefined;
+    }
+    const follow = () => {
+      const left = root.getBoundingClientRect().left;
+      const columns = Array.from(root.querySelectorAll<HTMLElement>("[data-stage]"));
+      const atEnd = root.scrollLeft + root.clientWidth >= root.scrollWidth - 2;
+      const first = columns.find((column) => column.getBoundingClientRect().right > left + 40);
+      const shown = atEnd && root.scrollLeft > 0 ? columns.at(-1) : first;
+      if (shown?.dataset.stage !== undefined) {
+        setActive(shown.dataset.stage);
+      }
+    };
+    root.addEventListener("scroll", follow, { passive: true });
+    return () => root.removeEventListener("scroll", follow);
+  }, [boardRef]);
+
+  const show = (code: string) => {
+    const root = boardRef.current;
+    const column = root?.querySelector<HTMLElement>(`[data-stage="${code}"]`);
+    if (root === null || column === null || column === undefined) {
+      return;
+    }
+    setActive(code);
+    root.scrollTo({
+      left: column.offsetLeft - root.offsetLeft,
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  };
+
+  return (
+    <div className="stage-tabs" role="group" aria-label="Show a column">
+      {STAGES.map((stage) => (
+        <button
+          key={stage.code}
+          type="button"
+          className={`stage-tab stage-${stage.code}`}
+          aria-pressed={active === stage.code}
+          onClick={() => show(stage.code)}
+        >
+          {stage.label}
+          <b>{board.cards.filter((card) => card.stage === stage.code).length}</b>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -438,74 +489,82 @@ export function BoardView({
   }
 
   return (
-    // The board scrolls sideways on narrow screens; tabIndex lets a keyboard user focus it and
-    // scroll with the arrow keys even when no column holds a card yet (WCAG 2.1.1, NFR-07).
-    <div className="board" role="region" aria-label="Board" tabIndex={0} ref={boardRef}>
-      {STAGES.map((stage) => {
-        const cards = board.cards.filter((card) => card.stage === stage.code);
-        const counter = board.wip.find((item) => item.stage === stage.code);
-        const columnClasses = ["column", `stage-${stage.code}`];
-        if (dropTarget === stage.code) {
-          columnClasses.push("column-drop");
-        }
-        if (dropTarget === stage.code && over === stage.code) {
-          columnClasses.push("column-drop-over");
-        }
-        return (
-          <section
-            key={stage.code}
-            className={columnClasses.join(" ")}
-            aria-label={stage.label}
-            onDragOver={(event) => {
-              if (accepts(stage.code, event)) {
-                event.preventDefault(); // allows the drop
-                event.dataTransfer.dropEffect = "move";
-                setOver(stage.code);
-              }
-            }}
-            onDragLeave={(event) => {
-              const next = event.relatedTarget;
-              if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
-                setOver((current) => (current === stage.code ? null : current));
-              }
-            }}
-            onDrop={(event) => {
-              if (dragged !== null && move !== undefined && accepts(stage.code, event)) {
-                event.preventDefault();
-                move(dragged, stage.code);
-              }
-              endDrag();
-            }}
-          >
-            <div className="column-head">
-              <h3>{stage.label}</h3>
-              <CountBadge
-                counter={counter}
-                fallback={cards.length}
-                enforced={board.wip_limits_enabled}
-              />
-            </div>
-            {isWorkStage(stage.code) ? (
-              // A work stage has two columns, as in the supervisor's logging table: the cards
-              // still worked on, and the cards whose work of the stage is done (state "ready").
-              <div className="column-split">
-                {SUB_COLUMNS.map((sub) => (
-                  <div key={sub.state} className="subcolumn">
-                    <h4 className="subcolumn-head">{sub.label}</h4>
-                    {renderCards(
-                      `${stage.label} ${sub.label.toLowerCase()} cards`,
-                      cards.filter((card) => (card.state === "ready") === (sub.state === "ready")),
-                      dropTarget === stage.code && sub.state === "in_progress",
-                    )}
-                  </div>
-                ))}
+    // The frame is the container the layout of the board depends on (styles.css): columns side by
+    // side where they fit, one column at a time with the stage tabs where they do not.
+    <div className="board-frame">
+      <StageTabs board={board} boardRef={boardRef} />
+      {/* The board scrolls sideways on narrow screens; tabIndex lets a keyboard user focus it and
+      scroll with the arrow keys even when no column holds a card yet (WCAG 2.1.1, NFR-07). */}
+      <div className="board" role="region" aria-label="Board" tabIndex={0} ref={boardRef}>
+        {STAGES.map((stage) => {
+          const cards = board.cards.filter((card) => card.stage === stage.code);
+          const counter = board.wip.find((item) => item.stage === stage.code);
+          const columnClasses = ["column", `stage-${stage.code}`];
+          if (dropTarget === stage.code) {
+            columnClasses.push("column-drop");
+          }
+          if (dropTarget === stage.code && over === stage.code) {
+            columnClasses.push("column-drop-over");
+          }
+          return (
+            <section
+              key={stage.code}
+              data-stage={stage.code}
+              className={columnClasses.join(" ")}
+              aria-label={stage.label}
+              onDragOver={(event) => {
+                if (accepts(stage.code, event)) {
+                  event.preventDefault(); // allows the drop
+                  event.dataTransfer.dropEffect = "move";
+                  setOver(stage.code);
+                }
+              }}
+              onDragLeave={(event) => {
+                const next = event.relatedTarget;
+                if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+                  setOver((current) => (current === stage.code ? null : current));
+                }
+              }}
+              onDrop={(event) => {
+                if (dragged !== null && move !== undefined && accepts(stage.code, event)) {
+                  event.preventDefault();
+                  move(dragged, stage.code);
+                }
+                endDrag();
+              }}
+            >
+              <div className="column-head">
+                <h3>{stage.label}</h3>
+                <CountBadge
+                  counter={counter}
+                  fallback={cards.length}
+                  enforced={board.wip_limits_enabled}
+                />
               </div>
-            ) : (
-              renderCards(`${stage.label} cards`, cards, dropTarget === stage.code)
-            )}
-          </section>
-        );
-      })}
+              {isWorkStage(stage.code) ? (
+                // A work stage has two columns, as in the supervisor's logging table: the cards
+                // still worked on, and the cards whose work of the stage is done (state "ready").
+                <div className="column-split">
+                  {SUB_COLUMNS.map((sub) => (
+                    <div key={sub.state} className="subcolumn">
+                      <h4 className="subcolumn-head">{sub.label}</h4>
+                      {renderCards(
+                        `${stage.label} ${sub.label.toLowerCase()} cards`,
+                        cards.filter(
+                          (card) => (card.state === "ready") === (sub.state === "ready"),
+                        ),
+                        dropTarget === stage.code && sub.state === "in_progress",
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                renderCards(`${stage.label} cards`, cards, dropTarget === stage.code)
+              )}
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }

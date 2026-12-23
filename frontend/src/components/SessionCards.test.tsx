@@ -332,7 +332,7 @@ describe("AddCardForm", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "All teams" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Rockets" }));
     fireEvent.change(screen.getByLabelText("Column"), { target: { value: "analysis" } });
-    expect(screen.getByText(/counts as entered today/)).toBeVisible();
+    expect(screen.getByText(/can work on it at once/)).toBeVisible();
     fillCard({ title: "Chatbot", value: "70", analysis: "2" });
     fireEvent.click(screen.getByRole("button", { name: "Add the card" }));
 

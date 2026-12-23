@@ -453,7 +453,7 @@ export interface SessionCard extends CardBody {
 /** A card added during the game goes to the boards of these teams (omitted: all). */
 export interface CardCreate extends CardBody {
   team_ids?: string[];
-  /** Backlog (default) or Analysis in progress (it then counts as entered today). */
+  /** Backlog (default) or Analysis in progress (the team can work on it at once). */
   column?: "backlog" | "analysis";
 }
 

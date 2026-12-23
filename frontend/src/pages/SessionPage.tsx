@@ -417,13 +417,15 @@ function KanbanSession({
       <div className="status-bar-title">
         <h1>{game.name}</h1>
         {/* The game's status stays in view on every section and is read out when it changes. */}
-        <p className="session-chips" aria-live="polite">
-          <span className={`status status-${game.status}`}>{game.status}</span>
-          <span className="chip">{game.total_days} days</span>
-          {game.wip_limits_enabled ? <span className="chip">WIP limits on</span> : null}
-          {game.paused ? <span className="chip chip-paused">Paused</span> : null}
-        </p>
-        <LiveIndicator status={live} />
+        <div className="status-line">
+          <p className="session-chips" aria-live="polite">
+            <span className={`status status-${game.status}`}>{game.status}</span>
+            <span className="chip">{game.total_days} days</span>
+            {game.wip_limits_enabled ? <span className="chip">WIP limits on</span> : null}
+            {game.paused ? <span className="chip chip-paused">Paused</span> : null}
+          </p>
+          <LiveIndicator status={live} />
+        </div>
       </div>
       {finished ? null : (
         <GameTimer
@@ -432,7 +434,8 @@ function KanbanSession({
           waitingMinutes={lobby ? game.timer_minutes : null}
         />
       )}
-      <div className="join-ticket">
+      {/* Large while the players join, small once they play. */}
+      <div className={`join-ticket${lobby ? "" : " join-ticket-small"}`}>
         <span>Join code</span>
         <code className="join-code">{game.join_code}</code>
       </div>

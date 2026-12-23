@@ -54,6 +54,10 @@ function useIsAdmin(token: string | null): boolean {
   return admin !== null && admin.token === token && admin.isAdmin;
 }
 
+function isWide(pathname: string): boolean {
+  return pathname.startsWith("/sessions/") || pathname.startsWith("/play");
+}
+
 export function Layout() {
   const { auth, signOut } = useAuth();
   const navigate = useNavigate();
@@ -74,7 +78,7 @@ export function Layout() {
       <header className="topbar">
         <Link to="/" className="brand">
           <BrandMark />
-          AgileSim
+          <span className="brand-name">AgileSim</span>
         </Link>
         <nav aria-label="Main">
           {auth?.role === "facilitator" ? <NavLink to="/sessions">Sessions</NavLink> : null}
@@ -92,7 +96,8 @@ export function Layout() {
           )}
         </nav>
       </header>
-      <main className="page">
+      {/* A session needs the width for its board; set by the address, so it never jumps. */}
+      <main className={`page${isWide(pathname) ? " page-wide" : ""}`}>
         <Outlet />
       </main>
       <footer className="footer">

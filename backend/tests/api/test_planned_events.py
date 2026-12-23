@@ -1,5 +1,7 @@
 """Events planned for a day (0022): they hit each team by themselves when its day begins."""
 
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -9,10 +11,14 @@ from tests.api.test_game import EMERGENCY_NUMBER, Game, new_game, two_teams
 
 pytestmark = pytest.mark.db
 
-SKIP = {"title": "Test server down", "description": "No tests today.", "effect": "skip_roll"}
+SKIP: dict[str, Any] = {
+    "title": "Test server down",
+    "description": "No tests today.",
+    "effect": "skip_roll",
+}
 
 
-def plan(game: Game, day: int | None, team_ids: list[str] | None = None, **own: object):
+def plan(game: Game, day: int | None, team_ids: list[str] | None = None, **own: Any):
     """Plan a library event (``library_code``) or, by default, an own event."""
     fields = own or {**SKIP, "stage": "testing"}
     return game.trigger(planned=True, planned_day=day, team_ids=team_ids, **fields)

@@ -24,7 +24,7 @@ def test_facilitator_registers_and_lands_on_the_sessions_page(page: Page) -> Non
     register(page, f"{unique('e2e')}@example.com")
 
     expect(page).to_have_url(re.compile(r"/sessions$"))
-    expect(page.get_by_text("No sessions yet. Create the first one above.")).to_be_visible()
+    expect(page.get_by_text("No sessions yet. Create the first one.")).to_be_visible()
 
 
 def test_the_same_email_cannot_register_twice(page: Page, facilitator: Account) -> None:

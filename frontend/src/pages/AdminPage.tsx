@@ -199,24 +199,26 @@ function Sessions() {
                   <td>{row.status}</td>
                   <td>{row.facilitator_name}</td>
                   <td>{row.participants}</td>
-                  <td className="admin-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      aria-expanded={openId === row.id}
-                      aria-label={`Participants of ${row.name}`}
-                      onClick={() => setOpenId(openId === row.id ? null : row.id)}
-                    >
-                      Participants
-                    </button>
-                    {row.status === "finished" ? (
-                      <ConfirmButton
-                        label="Delete session"
-                        question={`Delete ${row.name} with everything in it?`}
-                        busy={action.busy}
-                        onConfirm={() => void remove(row)}
-                      />
-                    ) : null}
+                  <td>
+                    <div className="admin-actions">
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-expanded={openId === row.id}
+                        aria-label={`Participants of ${row.name}`}
+                        onClick={() => setOpenId(openId === row.id ? null : row.id)}
+                      >
+                        Participants
+                      </button>
+                      {row.status === "finished" ? (
+                        <ConfirmButton
+                          label="Delete session"
+                          question={`Delete ${row.name} with everything in it?`}
+                          busy={action.busy}
+                          onConfirm={() => void remove(row)}
+                        />
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}

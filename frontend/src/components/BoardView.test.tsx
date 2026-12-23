@@ -177,7 +177,9 @@ describe("BoardView", () => {
 
   it("shows no buttons to a viewer and a move button to a player", () => {
     const { rerender } = render(<BoardView board={boardOf([card()])} />);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    // The stage tabs only show a column; nothing on a card can be pressed.
+    const ticket = screen.getByText("ID-101").closest("li")!;
+    expect(within(ticket).queryByRole("button")).not.toBeInTheDocument();
 
     const onMove = vi.fn();
     rerender(<BoardView board={boardOf([readyCard()])} onMove={onMove} onSelect={vi.fn()} />);
@@ -228,23 +230,44 @@ describe("BoardView", () => {
     expect(moved).not.toHaveFocus();
   });
 
-  it("shortens a long row of squares to four boxes and the rest as a number", () => {
-    const long = card({ squares_left: { analysis: 8, development: 5, testing: 1 } });
-    const { container } = render(<BoardView board={boardOf([long])} />);
-
-    const rows = container.querySelectorAll(".squares li");
-    expect(rows[0]?.querySelectorAll("i")).toHaveLength(4);
-    expect(rows[0]?.querySelector(".sq-more")).toHaveTextContent("+4");
-    expect(rows[1]?.querySelectorAll("i")).toHaveLength(5);
-    expect(rows[1]?.querySelector(".sq-more")).toBeNull();
-  });
-
-  it("shows the squares left in the card's stage as a number and a bar", () => {
+  it("draws one square per point of the stage, the full ones still to do", () => {
     const { container } = render(<BoardView board={boardOf([card()])} />);
 
-    // Analysis: 1 of 3 squares left, so two thirds of the bar are filled.
+    // Analysis: 1 of 3 squares left. The sentence says it, the squares only repeat it.
+    const row = container.querySelector(".work-squares");
     expect(screen.getByText("ID-101").closest("li")).toHaveTextContent("Analysis 1 left of 3");
-    expect(container.querySelector<HTMLElement>(".card-progress-bar i")?.style.width).toBe("67%");
+    expect(row).toHaveAttribute("aria-hidden", "true");
+    expect(row?.querySelectorAll("i")).toHaveLength(3);
+    expect(row?.querySelectorAll("i.on")).toHaveLength(1);
+  });
+
+  it("lists the work of the later stages as numbers, without the stages already passed", () => {
+    render(
+      <BoardView
+        board={boardOf([
+          card({ stage: "development", squares_left: { analysis: 2, development: 5, testing: 1 } }),
+        ])}
+      />,
+    );
+
+    const later = screen.getByRole("list", { name: "Work in the next stages" });
+    expect(later).toHaveTextContent(/^Testing 1$/);
+  });
+
+  it("brings a column into view from the stage tabs of a narrow board", () => {
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo as typeof Element.prototype.scrollTo;
+    render(<BoardView board={boardOf([card()])} />);
+
+    const tabs = screen.getByRole("group", { name: "Show a column" });
+    expect(within(tabs).getAllByRole("button")).toHaveLength(5);
+    fireEvent.click(within(tabs).getByRole("button", { name: /^Testing/ }));
+
+    expect(scrollTo).toHaveBeenCalledOnce();
+    expect(within(tabs).getByRole("button", { name: /^Testing/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("says when the stage's work is done, when a card has none, and falls back without totals", () => {

@@ -75,7 +75,7 @@ def test_pages_get_a_content_security_policy_and_the_api_does_not(client: TestCl
     policy = page.headers["content-security-policy"]
     assert "script-src 'self'" in policy
     assert "frame-ancestors 'none'" in policy
-    assert "https://fonts.googleapis.com" in policy
+    assert "https:" not in policy  # nothing comes from another server
     assert page.headers["strict-transport-security"] == "max-age=31536000"
     assert "content-security-policy" in asset.headers
     assert "content-security-policy" not in api.headers
