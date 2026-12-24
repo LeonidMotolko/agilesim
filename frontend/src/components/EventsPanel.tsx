@@ -15,12 +15,12 @@ import type {
   TeamState,
   WorkStage,
 } from "../types/api";
-import { assistantErrorText } from "./AssistantPanel";
+import { FreeTextSwitch, assistantErrorText } from "./AssistantPanel";
 import { ErrorBanner } from "./ErrorBanner";
 import { FormField } from "./FormField";
 import { LoadingState } from "./LoadingState";
 import { TeamPicker, teamChoiceProblem, teamIdsOf, type TeamChoice } from "./TeamPicker";
-import { WhenPicker, daysToCome, planFieldsOf, type WhenChoice, planVerb } from "./WhenPicker";
+import { WhenSelect, daysToCome, planFieldsOf, possibleWhen, type WhenChoice } from "./WhenSelect";
 
 // Same ranges as backend/agilesim/rules/events.py.
 export const BLOCK_CARDS_MAX = 3;
@@ -380,52 +380,111 @@ function EventItem({
   );
 }
 
+/** One ready-made event: its own day and its own button. */
+function LibraryItem({
+  item,
+  days,
+  lobby,
+  canAdd,
+  busy,
+  plannedDays,
+  onAdd,
+}: {
+  item: LibraryEvent;
+  days: number[];
+  lobby: boolean;
+  canAdd: boolean;
+  busy: boolean;
+  /** Where this event already stands in the plan: "day 3", "no day yet". */
+  plannedDays: string[];
+  onAdd: (item: LibraryEvent, when: WhenChoice) => void;
+}) {
+  const [wanted, setWanted] = useState<WhenChoice | null>(null);
+  const when = possibleWhen(wanted, days, lobby);
+  const verb = when.timing === "now" ? "Trigger" : "Plan";
+  return (
+    <li className="event">
+      <div className="event-head">
+        <strong>{item.title}</strong>
+        {canAdd ? (
+          <span className="event-add">
+            <WhenSelect
+              id={`when-${item.code}`}
+              label={`When ${item.title} happens`}
+              compact
+              value={when}
+              days={days}
+              lobby={lobby}
+              onChange={setWanted}
+            />
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              aria-label={`${verb} ${item.title}`}
+              onClick={() => onAdd(item, when)}
+            >
+              {verb}
+            </button>
+          </span>
+        ) : null}
+      </div>
+      {plannedDays.length > 0 ? (
+        <p className="card-meta">
+          <span className="chip">In the plan: {plannedDays.join(", ")}</span>
+        </p>
+      ) : null}
+      <p>{item.description}</p>
+      <p className="card-meta event-effect">{item.effect_text}</p>
+    </li>
+  );
+}
+
 /**
  * The scenario's event cards (Marketing push, Integration error, Testing pile-up, Technical
- * debt, Critical bug): the facilitator triggers any of them whenever she wants, for the chosen
- * teams, or plans it for a day.
+ * debt, Critical bug), folded away: none of them happens unless the facilitator adds it. Each
+ * one is triggered or planned on its own, for the chosen teams.
  */
 function EventLibrary({
   library,
-  canTrigger,
-  busy,
-  plan,
-  onTrigger,
+  planned,
+  ...rest
 }: {
   library: LibraryEvent[];
-  canTrigger: boolean;
-  /** The words for planning ("Plan for day 3"), or null when the event applies now. */
-  plan: string | null;
+  planned: GameEvent[];
+  days: number[];
+  lobby: boolean;
+  canAdd: boolean;
   busy: boolean;
-  onTrigger: (item: LibraryEvent) => void;
+  onAdd: (item: LibraryEvent, when: WhenChoice) => void;
 }) {
+  if (library.length === 0) {
+    return null;
+  }
   return (
-    <div className="event-library">
-      <h3>Scenario events</h3>
-      {library.length === 0 ? <p className="card-meta">This scenario has no event cards.</p> : null}
-      <ul className="plain-list">
+    <details className="event-library">
+      <summary>Ready-made events ({library.length})</summary>
+      <p className="hint">
+        Examples from the scenario. None of them happens by itself: choose a day and add the ones
+        you want.
+      </p>
+      <ul className="plain-list" aria-label="Ready-made events">
         {library.map((item) => (
-          <li key={item.code} className="event">
-            <div className="event-head">
-              <strong>{item.title}</strong>
-              {canTrigger ? (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  aria-label={plan === null ? `Trigger ${item.title}` : `${plan}: ${item.title}`}
-                  onClick={() => onTrigger(item)}
-                >
-                  {plan ?? "Trigger"}
-                </button>
-              ) : null}
-            </div>
-            <p>{item.description}</p>
-            <p className="card-meta event-effect">{item.effect_text}</p>
-          </li>
+          <LibraryItem
+            key={item.code}
+            item={item}
+            plannedDays={planned
+              .filter((event) => event.source === "template" && event.title === item.title)
+              .map((event) =>
+                event.planned_day === null || event.planned_day === undefined
+                  ? "no day yet"
+                  : `day ${event.planned_day}`,
+              )}
+            {...rest}
+          />
         ))}
       </ul>
-    </div>
+    </details>
   );
 }
 
@@ -477,7 +536,8 @@ function OwnEventForm({
   aiEnabled,
   aiFreeText,
   teams,
-  when,
+  days,
+  lobby,
   onCreated,
 }: {
   sessionId: string;
@@ -485,9 +545,12 @@ function OwnEventForm({
   aiFreeText: boolean;
   /** The teams the event hits (null: every team playing). */
   teams: TeamChoice;
-  when: WhenChoice;
-  onCreated: (event: GameEvent) => void;
+  days: number[];
+  lobby: boolean;
+  onCreated: (event: GameEvent, when: WhenChoice) => void;
 }) {
+  const [wanted, setWanted] = useState<WhenChoice | null>(null);
+  const when = possibleWhen(wanted, days, lobby);
   const [form, setForm] = useState<EventForm>(EMPTY_FORM);
   const [problem, setProblem] = useState<string | undefined>();
   const [proposal, setProposal] = useState<EventEffectProposal | null>(null);
@@ -533,7 +596,7 @@ function OwnEventForm({
     if (created !== undefined) {
       setForm(EMPTY_FORM);
       setProposal(null);
-      onCreated(created);
+      onCreated(created, when);
     }
   };
 
@@ -566,7 +629,7 @@ function OwnEventForm({
           <p className="hint" id="event-ai-hint">
             {aiFreeText
               ? "The AI reads your title and text and picks an allowed effect; you can change every field before adding the event."
-              : "To let the AI set the effect, switch on “Send my typed text to the AI” in the AI assistant panel."}
+              : "To let the AI set the effect, switch on “Send my typed text to the AI” below."}
           </p>
           {ai.busy ? <LoadingState label="The AI is choosing the effect…" /> : null}
           {ai.error !== null ? (
@@ -660,10 +723,19 @@ function OwnEventForm({
           />
         )
       ) : null}
+      <WhenSelect
+        id="own-event-when"
+        label="When it happens"
+        value={when}
+        days={days}
+        lobby={lobby}
+        onChange={setWanted}
+      />
+      <p className="hint">{whenHint(when)}</p>
       <ErrorBanner error={problem ?? null} />
       <ErrorBanner error={create.error} />
       <button type="submit" disabled={create.busy || ai.busy}>
-        {when.timing === "now" ? "Add event" : `${planVerb(when)}: this event`}
+        {when.timing === "now" ? "Add event" : "Plan event"}
       </button>
     </form>
   );
@@ -675,10 +747,12 @@ export function proposalBody(
   title: string,
   description: string,
   when: WhenChoice = NOW,
+  forAll = false,
 ): EventCreate | LibraryEventTrigger {
   const plan = planFieldsOf(when);
+  const target = forAll ? {} : { team_ids: proposal.team_ids };
   if (proposal.kind === "library" && proposal.library_code !== null) {
-    return { library_code: proposal.library_code, team_ids: proposal.team_ids, ...plan };
+    return { library_code: proposal.library_code, ...target, ...plan };
   }
   return {
     title: title.trim(),
@@ -688,7 +762,7 @@ export function proposalBody(
     amount: proposal.amount,
     points: proposal.points,
     from_ai: true,
-    team_ids: proposal.team_ids,
+    ...target,
     ...plan,
   };
 }
@@ -702,23 +776,33 @@ export function proposalBody(
 function EventProposalBox({
   sessionId,
   teams,
-  when,
+  days,
+  lobby,
   hintAllowed,
+  onOptIn,
   onTriggered,
 }: {
   sessionId: string;
   /** The teams the event would hit (null: every team playing). */
   teams: TeamChoice;
-  when: WhenChoice;
+  days: number[];
+  /** Before the start there are no boards: the proposal is an event to plan. */
+  lobby: boolean;
   /** The AI opt-in: the typed wish may go to the AI. */
   hintAllowed: boolean;
-  onTriggered: (event: GameEvent) => void;
+  /** The opt-in was switched here; the session has to be loaded again. */
+  onOptIn: () => void;
+  onTriggered: (event: GameEvent, when: WhenChoice) => void;
 }) {
+  const [wanted, setWanted] = useState<WhenChoice | null>(null);
+  const when = possibleWhen(wanted, days, lobby);
   const [hint, setHint] = useState("");
   const [proposal, setProposal] = useState<EventProposal | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [outcome, setOutcome] = useState<"triggered" | "dropped" | null>(null);
+  // "All teams" stays "all": a team that joins the lobby later gets the planned event too.
+  const [forAll, setForAll] = useState(true);
   const action = useAction();
   const own = proposal?.kind === "own";
   const open = proposal !== null && outcome === null;
@@ -731,6 +815,7 @@ function EventProposalBox({
     );
     if (result !== undefined) {
       setProposal(result);
+      setForAll(teams === null);
       setTitle(result.title);
       setDescription(result.description);
       setOutcome(null);
@@ -744,7 +829,7 @@ function EventProposalBox({
     const created = await action.run(async () => {
       const event = await api.createEvent(
         sessionId,
-        proposalBody(proposal, title, description, when),
+        proposalBody(proposal, title, description, when, lobby && forAll),
       );
       // The event is in the game now; recording the decision on the draft is only bookkeeping
       // (US-24 measures), so a failure there must not report the trigger as failed.
@@ -761,7 +846,7 @@ function EventProposalBox({
     });
     if (created !== undefined) {
       setOutcome("triggered");
-      onTriggered(created);
+      onTriggered(created, when);
     }
   };
 
@@ -781,8 +866,9 @@ function EventProposalBox({
     <div className="event-ai event-proposal">
       <h3>Let the AI propose an event</h3>
       <p className="hint">
-        The AI picks a scenario event or an own event that fits the chosen teams now. Nothing
-        happens until you trigger it.
+        {lobby
+          ? "The AI picks a scenario event or writes one of its own; then you choose its day. Nothing happens until you plan it."
+          : "The AI picks a scenario event or writes one of its own that fits the chosen teams now. Nothing happens until you trigger or plan it."}
       </p>
       <label htmlFor="proposal-hint">Your wish (optional)</label>
       <input
@@ -791,12 +877,11 @@ function EventProposalBox({
         value={hint}
         disabled={!hintAllowed}
         onChange={(change) => setHint(change.target.value)}
-        placeholder={
-          hintAllowed
-            ? "For example: something about testing"
-            : "Needs “Send my typed text to the AI”"
-        }
+        placeholder="For example: something about testing"
       />
+      {hintAllowed ? null : (
+        <FreeTextSwitch sessionId={sessionId} checked={false} onChanged={onOptIn} />
+      )}
       <button
         type="button"
         className="secondary"
@@ -855,6 +940,16 @@ function EventProposalBox({
           ) : null}
           <p className="card-meta">Why: {proposal.reason}</p>
           {open ? (
+            <WhenSelect
+              id="proposal-when"
+              label="When the proposed event happens"
+              value={when}
+              days={days}
+              lobby={lobby}
+              onChange={setWanted}
+            />
+          ) : null}
+          {open ? (
             <div className="card-actions">
               <button
                 type="button"
@@ -863,9 +958,7 @@ function EventProposalBox({
                 }
                 onClick={() => void trigger()}
               >
-                {when.timing === "now"
-                  ? "Trigger the proposed event"
-                  : `${planVerb(when)}: this proposal`}
+                {when.timing === "now" ? "Trigger the proposed event" : "Plan the proposed event"}
               </button>
               <button
                 type="button"
@@ -887,6 +980,18 @@ function EventProposalBox({
       ) : null}
     </div>
   );
+}
+
+/** What the chosen moment means, under the choice. */
+function whenHint(when: WhenChoice): string {
+  switch (when.timing) {
+    case "now":
+      return "It hits the chosen teams at once, on the day each team is on.";
+    case "day":
+      return `It hits each chosen team by itself when that team begins day ${when.day}.`;
+    default:
+      return "It waits under “Planned events” until you give it a day.";
+  }
 }
 
 /** Where and when an event goes, for the announcement after it was added. */
@@ -911,6 +1016,7 @@ export function EventsPanel({
   aiFreeText = false,
   version,
   onChange,
+  onSessionChanged,
 }: {
   sessionId: string;
   /** The teams of the session, for the team picker and the days in the log. */
@@ -925,6 +1031,8 @@ export function EventsPanel({
   version?: string | null;
   /** Called after an event is triggered, applied, dismissed or added (the step bar reloads). */
   onChange?: () => void;
+  /** Called after the AI opt-in was switched on here (the session has to be loaded again). */
+  onSessionChanged?: () => void;
 }) {
   const load = useCallback((signal: AbortSignal) => api.listEvents(sessionId, signal), [sessionId]);
   const loadLibrary = useCallback(
@@ -937,7 +1045,6 @@ export function EventsPanel({
   const assistant = useAsync(loadAssistant);
   const action = useAction();
   const [choice, setChoice] = useState<TeamChoice>(null);
-  const [wanted, setWanted] = useState<WhenChoice | null>(null);
   const [problem, setProblem] = useState<string | undefined>();
   const [notice, setNotice] = useState("");
   const canAdd = running || lobby;
@@ -949,12 +1056,6 @@ export function EventsPanel({
     chosenTeams.map((team) => team.current_day),
     totalDays,
   );
-  const when = possible(
-    wanted ?? { timing: lobby ? "day" : "now", day: days[0] ?? 1 },
-    days,
-    lobby,
-  );
-
   const refresh = () => {
     events.reload();
     onChange?.();
@@ -968,7 +1069,7 @@ export function EventsPanel({
     refresh();
   };
 
-  const trigger = async (item: LibraryEvent) => {
+  const addReadyMade = async (item: LibraryEvent, when: WhenChoice) => {
     const found = teamChoiceProblem(choice);
     setProblem(found);
     if (found !== undefined) {
@@ -986,7 +1087,7 @@ export function EventsPanel({
     );
   };
 
-  const created = (event: GameEvent) => {
+  const created = (event: GameEvent, when: WhenChoice) => {
     setNotice(doneText(event.title, choice, when, teams));
     refresh();
   };
@@ -1004,9 +1105,9 @@ export function EventsPanel({
       <h2 id="events-title">Events</h2>
       <p className="hint">
         {lobby
-          ? "Plan the events of the game before it starts; you can change the plan while the teams play."
+          ? "Plan the events of the game before it starts. Nothing happens unless you add it, and each event has its own day."
           : running
-            ? "Choose the teams and the moment, then trigger a scenario event or add your own."
+            ? "Write your own event, let the AI propose one or take a ready-made one. Each has its own day."
             : "The game is over. This is what happened to the teams."}
       </p>
       {canAdd ? (
@@ -1020,7 +1121,6 @@ export function EventsPanel({
               setProblem(undefined);
             }}
           />
-          <WhenPicker value={when} days={days} nowAllowed={running} onChange={setWanted} />
         </div>
       ) : null}
       <ErrorBanner error={problem ?? null} />
@@ -1064,33 +1164,38 @@ export function EventsPanel({
           </ul>
         </>
       ) : null}
+      {canAdd ? (
+        <OwnEventForm
+          sessionId={sessionId}
+          aiEnabled={assistant.data?.enabled === true}
+          aiFreeText={aiFreeText}
+          teams={choice}
+          days={days}
+          lobby={lobby}
+          onCreated={created}
+        />
+      ) : null}
+      {canAdd && assistant.data?.enabled === true ? (
+        <EventProposalBox
+          sessionId={sessionId}
+          teams={choice}
+          days={days}
+          lobby={lobby}
+          hintAllowed={aiFreeText}
+          onOptIn={() => onSessionChanged?.()}
+          onTriggered={created}
+        />
+      ) : null}
       <ErrorBanner error={library.error} />
       {library.data !== null ? (
         <EventLibrary
           library={library.data}
-          canTrigger={canAdd}
-          plan={when.timing === "now" ? null : planVerb(when)}
+          planned={planned}
+          days={days}
+          lobby={lobby}
+          canAdd={canAdd}
           busy={action.busy}
-          onTrigger={(item) => void trigger(item)}
-        />
-      ) : null}
-      {running && assistant.data?.enabled === true ? (
-        <EventProposalBox
-          sessionId={sessionId}
-          teams={choice}
-          when={when}
-          hintAllowed={aiFreeText}
-          onTriggered={created}
-        />
-      ) : null}
-      {canAdd ? (
-        <OwnEventForm
-          sessionId={sessionId}
-          aiEnabled={running && assistant.data?.enabled === true}
-          aiFreeText={aiFreeText}
-          teams={choice}
-          when={when}
-          onCreated={created}
+          onAdd={(item, when) => void addReadyMade(item, when)}
         />
       ) : null}
       <h3>Events so far</h3>
@@ -1114,16 +1219,4 @@ export function EventsPanel({
       </ul>
     </section>
   );
-}
-
-/** The wanted moment, or the nearest one that is still possible for the chosen teams. */
-function possible(when: WhenChoice, days: number[], lobby: boolean): WhenChoice {
-  const first = days[0];
-  if (when.timing === "now") {
-    return lobby ? { timing: "later", day: first ?? 1 } : when;
-  }
-  if (when.timing === "day" && !days.includes(when.day)) {
-    return first === undefined ? { timing: "later", day: 1 } : { timing: "day", day: first };
-  }
-  return when;
 }

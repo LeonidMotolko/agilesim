@@ -408,10 +408,8 @@ function StageTabs({
       return;
     }
     setActive(code);
-    root.scrollTo({
-      left: column.offsetLeft - root.offsetLeft,
-      behavior: prefersReducedMotion() ? "auto" : "smooth",
-    });
+    // At once, like a tab: an animation could be cut short by the next change of the board.
+    root.scrollTo({ left: column.offsetLeft - root.offsetLeft });
   };
 
   return (

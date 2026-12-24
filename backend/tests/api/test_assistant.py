@@ -760,14 +760,59 @@ def test_any_library_event_can_be_proposed_on_any_day(
     assert response.json()["affected"][0]["cards"] == cards
 
 
-def test_events_are_proposed_only_while_the_game_runs(client: TestClient, db, use_llm):
+def test_no_event_is_proposed_after_the_game(game: Game, use_llm):
     llm = use_llm(tool_reply("submit_event", LIBRARY_EVENT))
+    finish = f"/v1/sessions/{game.session_id}/finish"
+    assert game.client.post(finish, headers=game.facilitator).status_code == 200
+
+    response = propose(game)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "The game is over"
+    assert llm.requests == []
+
+
+@pytest.mark.parametrize("answer", [LIBRARY_EVENT, OWN_EVENT])
+def test_the_ai_proposes_an_event_in_the_lobby_to_plan(
+    client: TestClient, db: Session, use_llm, answer: dict[str, Any]
+):
+    llm = use_llm(tool_reply("submit_event", answer))
     lobby = new_game(client, db, start=False)
 
     response = propose(lobby)
 
-    assert response.status_code == 409
-    assert llm.requests == []
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["affected"] == []  # there are no boards yet
+    assert "The game has not started" in str(llm.requests[0])
+    assert lobby.events() == []  # still a proposal
+    chosen = (
+        {"library_code": body["library_code"]}
+        if body["kind"] == "library"
+        else {
+            key: body[key]
+            for key in ("title", "description", "effect", "stage", "amount", "points")
+        }
+        | {"from_ai": True}
+    )
+    planned = trigger(lobby, {**chosen, "planned": True, "planned_day": 2})
+    assert planned.status_code == 201, planned.text
+    assert planned.json()["planned_day"] == 2
+
+
+def test_the_ai_proposes_an_event_before_the_first_team_is_there(client: TestClient, use_llm):
+    use_llm(tool_reply("submit_event", LIBRARY_EVENT))
+    facilitator = register_facilitator(client, "early@x.com")
+    session = client.post("/v1/sessions", json={"name": "Early"}, headers=facilitator).json()
+
+    response = client.post(
+        f"/v1/sessions/{session['id']}/assistant/event-proposal",
+        json={"hint": ""},
+        headers=facilitator,
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["team_ids"] == []
 
 
 def test_an_approved_proposal_keeps_the_edited_wording_and_changes_no_board(game: Game, use_llm):
@@ -921,7 +966,7 @@ def test_an_effect_that_stays_outside_the_catalogue_is_refused(game, use_llm, wr
     )
 
 
-def test_the_effect_needs_the_opt_in_and_a_running_game(client: TestClient, db, use_llm):
+def test_the_effect_needs_the_opt_in_and_works_in_the_lobby(client: TestClient, db, use_llm):
     use_llm(tool_reply("submit_event_effect", SKIP_TESTING))
     without_opt_in = new_game(client, db)
     other = register_facilitator(client, "lobby@x.com")
@@ -930,16 +975,27 @@ def test_the_effect_needs_the_opt_in_and_a_running_game(client: TestClient, db, 
     ).json()
 
     refused = event_effect(without_opt_in)
-    not_running = client.post(
+    in_lobby = client.post(
         f"/v1/sessions/{lobby['id']}/assistant/event-effect", json={"text": "x"}, headers=other
     )
 
     assert refused.status_code == 409
     assert refused.json()["error"]["message"] == FREE_TEXT_OFF
-    assert not_running.status_code == 409
-    assert not_running.json()["error"]["message"] == (
-        "Events can be added only while the game is running"
-    )
+    assert in_lobby.status_code == 200, in_lobby.text
+    assert in_lobby.json()["effect"] == "skip_roll"
+
+
+def test_the_effect_is_not_asked_after_the_game(client: TestClient, db, use_llm):
+    llm = use_llm(tool_reply("submit_event_effect", SKIP_TESTING))
+    game = new_game(client, db, settings={"ai_free_text": True})
+    finish = f"/v1/sessions/{game.session_id}/finish"
+    assert game.client.post(finish, headers=game.facilitator).status_code == 200
+
+    response = event_effect(game)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "The game is over"
+    assert llm.requests == []
 
 
 def test_the_effect_without_a_key_answers_503_and_checks_the_text(game, use_llm):

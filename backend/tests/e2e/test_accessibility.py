@@ -186,7 +186,9 @@ def test_the_game_screens_are_accessible(
     )
     expect(dashboard.get_by_role("row").filter(has_text=team)).to_be_visible(timeout=SLOW)
     open_section(page, "Events")
+    page.get_by_text("Ready-made events (5)").click()
     expect(page.get_by_role("button", name="Trigger Marketing push")).to_be_visible()
+    assert_accessible(page, "facilitator, day 1, ready-made events" + theme)
     # Every section during the game: the teams panel, the board viewer, the events library
     # with its team picker, "Add a card", the results and the settings with the exports.
     audit_sections(page, FACILITATOR_SECTIONS, "facilitator, day 1" + theme)

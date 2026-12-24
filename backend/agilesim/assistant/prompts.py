@@ -2,7 +2,7 @@
 
 from typing import Any
 
-PROMPT_VERSION = "2026-12-23.1"
+PROMPT_VERSION = "2026-12-24.1"
 
 SYSTEM_PROMPT = """\
 You are the AgileSim facilitator assistant. You help the facilitator of "Startup Flow", a Kanban \
@@ -36,12 +36,24 @@ short lists; no tables.
 
 # Template 1: proposing an event (fast model, answers through submit_event). No day schedule: the
 # AI picks one library event or an own event for the chosen teams; the facilitator decides.
+# The two moments: during the game, and in the lobby, where events are only planned (0022).
+EVENT_MOMENT_RUNNING = (
+    "The facilitator can trigger it now, on the current day of each team, or plan it for a later "
+    "day. Choose what best fits a problem in the data."
+)
+EVENT_MOMENT_LOBBY = (
+    "The game has not started: the facilitator plans the event for a later day, so there is no "
+    "game data and no board yet. Choose a surprise that lets the teams discover something about "
+    "flow, bottlenecks or limits, and not one that is already among the events of the session. "
+    "Name no card numbers and claim nothing about how the teams play; the reason says what the "
+    "teams can learn from the event."
+)
 EVENT_PROPOSAL_TEMPLATE = """\
-Propose one event that the facilitator of this Startup Flow session (a game of {days} days) can \
-trigger now. It would hit these teams, each on its own current day (JSON, team: day):
+Propose one event for this Startup Flow session (a game of {days} days). {moment} It would hit \
+these teams (JSON, team: its current day):
 {teams}
 
-Choose what best fits a problem in the data, either:
+Choose either:
 - "library": one event card of the scenario, by its code; any of them can be used on any day. \
 The library (JSON, from the scenario; affected_cards are computed by the system):
 {library}
@@ -61,7 +73,7 @@ Rules: do not invent another effect, money, dice values or card numbers; cards o
 forward; a card finished in a stage today goes to the next stage from the next day. Call \
 submit_event with the choice ("library" with library_code, or "own" with effect and only the \
 parameters it uses), a short title, a description of 1 to 3 sentences for the facilitator to \
-read aloud, and the reason: which problem in the data the event points at.
+read aloud, and the reason: which problem in the data, or which lesson, the event points at.
 """
 
 # Template 2: retrospective feedback for one team (fast model, answers through submit_retro; the
@@ -97,8 +109,9 @@ Call submit_retro right away, without any text before it.
 EVENT_EFFECT_TEMPLATE = """\
 The facilitator of a Startup Flow session (a Kanban dice game: every team rolls one die per \
 work stage each day; points cross out work squares on cards; a game of {days} days, each team \
-at its own pace) wrote an event of her own. It applies at once to the current day of every team \
-she chooses. Turn it into exactly one effect the server can enforce, from this catalogue:
+at its own pace) wrote an event of her own. It lasts one day of every team \
+she chooses: the current one, or the day she plans it for. Turn it into exactly one effect the \
+server can enforce, from this catalogue:
 
 - block_top_card: blocks the `amount` most valuable cards (in progress or done) in `stage` of \
 every chosen team (amount 1 to 3, default 1) until `points` points of that stage are spent on each \

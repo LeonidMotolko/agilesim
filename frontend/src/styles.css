@@ -579,6 +579,15 @@ select {
   text-overflow: ellipsis;
 }
 
+input:not([type="checkbox"]):not([type="radio"]):disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--muted);
+  background: var(--surface-2);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
 /* a field and a select side by side are equally high */
 select,
 .field > input {
@@ -3269,6 +3278,40 @@ button.danger {
   border-bottom: 1px solid var(--line);
 }
 
+/* the decisions on all proposals stay at the bottom of the window while the list scrolls by */
+.proposal-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+  padding: 0.6rem 0;
+  background: var(--surface-2);
+  border-top: 2px solid var(--ink);
+}
+
+.proposal-bar .hint,
+.proposal-bar .card-actions,
+.cards-total p {
+  margin: 0;
+}
+
+.proposal .card-actions button {
+  scroll-margin-bottom: 9rem;
+}
+
+.cards-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0.7rem 0 1rem;
+}
+
 .proposal-accepted .proposal-text {
   font-weight: 600;
 }
@@ -3307,24 +3350,29 @@ button.danger {
   border: 1px solid var(--line);
 }
 
-.when-options {
+.event-add {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.1rem 1.1rem;
+  gap: 0.4rem;
 }
 
-.when-options select,
+.when-select.field {
+  max-width: 16rem;
+  margin-bottom: 0;
+}
+
+.event-add select,
 .event-day select {
+  min-height: 0;
   padding: 0.3rem 0.6rem;
-}
-
-.when-picker .hint {
-  margin-top: 0.3rem;
 }
 
 .events-panel h3 {
   margin-top: 1.6rem;
+}
+
+.events-panel .event-ai h3 {
+  margin-top: 0.3rem;
 }
 
 .plain-list .event-planned {
@@ -3337,8 +3385,16 @@ button.danger {
   margin-bottom: 0.3rem;
 }
 
-.event-library h3 {
-  margin-bottom: 0.3rem;
+.event-proposal,
+.event-library {
+  margin-top: 1.6rem;
+}
+
+.event-library summary {
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .event-library ul {

@@ -176,6 +176,19 @@ class CardService:
         self._session.execute(sa.delete(ScenarioCard).where(ScenarioCard.id == card.id))
         self._session.commit()
 
+    def delete_all(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> None:
+        """Empty the list, so that the facilitator can write her own cards from scratch. The
+        emergency card stays: it belongs to the Critical bug event and is not in the backlog."""
+        game, scenario = self._own_list(session_id, facilitator_id)
+        if game.status is not SessionStatus.LOBBY:
+            raise ConflictError(LOBBY_ONLY)
+        self._session.execute(
+            sa.delete(ScenarioCard).where(
+                ScenarioCard.scenario_id == scenario.id, ScenarioCard.is_emergency.is_(False)
+            )
+        )
+        self._session.commit()
+
     # ------------------------------------------------------------------ helpers
 
     def _owned(self, session_id: uuid.UUID, facilitator_id: uuid.UUID) -> GameSession:

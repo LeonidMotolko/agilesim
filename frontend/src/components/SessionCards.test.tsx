@@ -20,6 +20,7 @@ vi.mock("../services/api", () => ({
     addCards: vi.fn(),
     updateCard: vi.fn(),
     deleteCard: vi.fn(),
+    deleteAllCards: vi.fn(),
     proposeCards: vi.fn(),
   },
 }));
@@ -278,6 +279,44 @@ describe("CardsEditor", () => {
     expect(
       screen.queryByRole("region", { name: "Generate cards with AI" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("accepts or drops all proposed cards at once", async () => {
+    render(<CardsEditor sessionId="s1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Generate with AI" }));
+    fireEvent.change(screen.getByLabelText("What cards do you want?"), {
+      target: { value: "cards" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Drop all" }));
+    expect(screen.getByText("0 accepted, 3 dropped, 0 to decide.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Drop all" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Accept all" }));
+    // One card can still be changed afterwards.
+    fireEvent.click(screen.getByRole("button", { name: "Drop card 2, KYC check" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add accepted cards (2)" }));
+
+    await waitFor(() =>
+      expect(api.addCards).toHaveBeenCalledWith("s1", [PROPOSALS.cards[0], PROPOSALS.cards[2]]),
+    );
+  });
+
+  it("removes all cards after asking, and says how many a game needs", async () => {
+    vi.mocked(api.deleteAllCards).mockResolvedValue(undefined as never);
+    render(<CardsEditor sessionId="s1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove all cards" }));
+    expect(api.deleteAllCards).not.toHaveBeenCalled();
+
+    vi.mocked(api.listCards).mockResolvedValue([]);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, remove all cards" }));
+
+    await waitFor(() => expect(api.deleteAllCards).toHaveBeenCalledWith("s1"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Remove all cards" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/needs at least 5 cards to start/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Cards" })).toHaveFocus();
   });
 
   it("says when the cards come from the template instead of the AI", async () => {

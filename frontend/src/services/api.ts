@@ -230,6 +230,7 @@ export const api = {
   updateCard: (sessionId: string, cardId: string, body: CardBody) =>
     put<SessionCard>(`/sessions/${sessionId}/cards/${cardId}`, body),
   /** Lobby only (409 otherwise). */
+  deleteAllCards: (sessionId: string) => remove(`/sessions/${sessionId}/cards`),
   deleteCard: (sessionId: string, cardId: string) =>
     remove(`/sessions/${sessionId}/cards/${cardId}`),
 

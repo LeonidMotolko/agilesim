@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../services/api";
@@ -32,6 +32,7 @@ vi.mock("../services/api", () => ({
     dismissEvent: vi.fn(),
     eventEffect: vi.fn(),
     proposeEvent: vi.fn(),
+    updateSettings: vi.fn(),
     reviewDraft: vi.fn(),
   },
 }));
@@ -645,9 +646,7 @@ describe("EventsPanel", () => {
     typeEvent("Outage", "The server is down.");
 
     expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(
-      /switch on “Send my typed text to the AI” in the AI assistant panel/,
-    );
+    expect(button).toHaveAccessibleDescription(/switch on “Send my typed text to the AI” below/);
     expect(api.eventEffect).not.toHaveBeenCalled();
   });
 
@@ -684,23 +683,30 @@ describe("EventsPanel", () => {
     skipped_teams: {},
   };
 
-  it("plans a scenario event for a day that can still come", async () => {
+  it("gives every ready-made event its own day (24 December)", async () => {
     vi.mocked(api.createEvent).mockResolvedValue(PLANNED);
     render(<EventsPanel sessionId="s1" teams={TEAMS} running totalDays={8} />);
     await screen.findByText("Marketing push");
 
-    fireEvent.click(screen.getByRole("radio", { name: "On a day" }));
-    const day = screen.getByRole("combobox", { name: "Day of the event" });
+    const day = screen.getByRole("combobox", { name: "When Marketing push happens" });
     // Rockets is on day 3 and Comets on day 5: the first day that can come is day 4.
     expect(Array.from(day.querySelectorAll("option"), (option) => option.textContent)).toEqual([
+      "Now",
       "Day 4",
       "Day 5",
       "Day 6",
       "Day 7",
       "Day 8",
+      "Decide later",
     ]);
     fireEvent.change(day, { target: { value: "6" } });
-    fireEvent.click(screen.getByRole("button", { name: "Plan for day 6: Marketing push" }));
+    // The choice of one event leaves the others and the own event alone.
+    expect(screen.getByRole("combobox", { name: "When Integration error happens" })).toHaveValue(
+      "now",
+    );
+    expect(screen.getByRole("button", { name: "Trigger Integration error" })).toBeEnabled();
+    expect(screen.getByRole("combobox", { name: "When it happens" })).toHaveValue("now");
+    fireEvent.click(screen.getByRole("button", { name: "Plan Marketing push" }));
 
     await waitFor(() =>
       expect(api.createEvent).toHaveBeenCalledWith("s1", {
@@ -747,13 +753,57 @@ describe("EventsPanel", () => {
       />,
     );
 
-    expect(
-      await screen.findByRole("button", { name: "Plan for day 1: Marketing push" }),
-    ).toBeEnabled();
-    expect(screen.getByRole("radio", { name: "Now" })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: "On a day" })).toBeChecked();
-    expect(screen.getByRole("combobox", { name: "Day of the event" })).toHaveValue("1");
+    expect(await screen.findByRole("button", { name: "Plan Marketing push" })).toBeEnabled();
+    const day = screen.getByRole("combobox", { name: "When it happens" });
+    expect(day).toHaveValue("1");
+    expect(within(day).queryByRole("option", { name: "Now" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /now$/ })).not.toBeInTheDocument();
+  });
+
+  it("lets the AI propose an event in the lobby and plans it for every team (24 December)", async () => {
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.createEvent).mockResolvedValue(PLANNED);
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running={false} lobby totalDays={8} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Propose an event" }));
+    fireEvent.change(
+      await screen.findByRole("combobox", { name: "When the proposed event happens" }),
+      { target: { value: "6" } },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Plan the proposed event" }));
+
+    // No team list: a team that joins the lobby later gets the event as well.
+    await waitFor(() =>
+      expect(api.createEvent).toHaveBeenCalledWith("s1", {
+        library_code: "integration_error",
+        planned: true,
+        planned_day: 6,
+      }),
+    );
+  });
+
+  it("shows on a ready-made event where it already stands in the plan", async () => {
+    vi.mocked(api.listEvents).mockResolvedValue([
+      { ...PLANNED, title: "Marketing push", source: "template", planned_day: 4 },
+    ]);
+    render(<EventsPanel sessionId="s1" teams={TEAMS} running totalDays={8} />);
+
+    expect(await screen.findByText("In the plan: day 4")).toBeInTheDocument();
+  });
+
+  it("offers the AI opt-in where the wish is typed", async () => {
+    const onSessionChanged = vi.fn();
+    vi.mocked(api.assistantStatus).mockResolvedValue(ENABLED);
+    vi.mocked(api.updateSettings).mockResolvedValue({} as never);
+    render(
+      <EventsPanel sessionId="s1" teams={TEAMS} running onSessionChanged={onSessionChanged} />,
+    );
+
+    expect(await screen.findByLabelText("Your wish (optional)")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Send my typed text to the AI" }));
+
+    await waitFor(() => expect(onSessionChanged).toHaveBeenCalled());
+    expect(api.updateSettings).toHaveBeenCalledWith("s1", { ai_free_text: true });
   });
 
   it("tells which team a planned event could not hit, and why", async () => {
