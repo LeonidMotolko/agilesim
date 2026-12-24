@@ -6,7 +6,7 @@ old layout: no page may scroll sideways, and what a player needs next has to be 
 
 from collections.abc import Callable
 
-from playwright.sync_api import Locator, Page, ViewportSize, expect
+from playwright.sync_api import Locator, Page, Route, ViewportSize, expect
 
 from tests.e2e.conftest import (
     SLOW,
@@ -88,11 +88,24 @@ def test_no_page_scrolls_sideways_and_the_board_fits(
         == 0
     )
 
-    # --- choosing a card does not move the board under the finger ---
-    player.get_by_role("button", name="Roll the Analysis die").click()
+    # --- the answer to a roll that comes late does not pull the page back to the dice ---
     work = card.get_by_role("button", name="Work on it")
     spend = player.get_by_role("button", name="Spend", exact=True)
     stages = player.get_by_role("group", name="Show a column")
+    player.set_viewport_size(TABLET)
+    held: list[Route] = []
+    player.route("**/dice", lambda route: held.append(route))
+    with player.expect_request("**/dice"):
+        player.get_by_role("button", name="Roll the Analysis die").click()
+    stages.get_by_role("button", name="Analysis").click()
+    card.evaluate("(e) => scrollBy(0, e.getBoundingClientRect().top - 200)")
+    settled_top(card)
+    held[0].continue_()  # only now the server hears of the roll
+    expect(player.get_by_role("img", name="Analysis die shows")).to_be_attached(timeout=SLOW)
+    settled_top(card)
+    expect(work).to_be_in_viewport(ratio=1)
+
+    # --- choosing a card does not move the board under the finger ---
     for size in (TABLET, SMALL_LAPTOP):
         player.set_viewport_size(size)
         if size is TABLET:

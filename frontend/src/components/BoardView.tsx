@@ -408,8 +408,7 @@ function StageTabs({
       return;
     }
     setActive(code);
-    // At once: a live update during a smooth scroll makes the browser snap back to the column
-    // it came from.
+    // At once, like a tab: an animation could be cut short by the next change of the board.
     root.scrollTo({ left: column.offsetLeft - root.offsetLeft });
   };
 

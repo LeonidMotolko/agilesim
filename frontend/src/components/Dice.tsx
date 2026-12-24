@@ -72,7 +72,9 @@ export function DieTray({ stage, die, disabled, noRoll, onRoll }: DieTrayProps) 
   useEffect(() => {
     if (die !== undefined && focusFace.current) {
       focusFace.current = false;
-      faceRef.current?.focus();
+      // The answer can come after the player has gone down to the board: the focus must not pull
+      // the page back up.
+      faceRef.current?.focus({ preventScroll: true });
     }
   }, [die]);
 

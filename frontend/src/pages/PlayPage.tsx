@@ -329,7 +329,7 @@ export function CloseDayBar({
   const close = async () => {
     // The button is disabled on the new day, which drops the focus: the heading takes it.
     if (await onCloseDay()) {
-      headingRef.current?.focus();
+      headingRef.current?.focus({ preventScroll: true });
     }
   };
 
@@ -453,7 +453,7 @@ export function CaptainPanel({
     // The button stays but is disabled on the new day until its conditions are met, which
     // drops the focus: the heading of the panel takes it (WCAG 2.4.3).
     if (await onCloseDay()) {
-      headingRef.current?.focus();
+      headingRef.current?.focus({ preventScroll: true });
     }
   };
 
@@ -877,7 +877,7 @@ function TeamPlay({ teamId, sessionId, participantId, playerName, rejoinToken }:
   const wasPlaying = useRef(false);
   useEffect(() => {
     if (finished && wasPlaying.current && document.activeElement === document.body) {
-      overRef.current?.focus();
+      overRef.current?.focus({ preventScroll: true });
     }
     wasPlaying.current = data !== null && !finished;
   }, [data, finished]);
